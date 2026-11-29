@@ -1,6 +1,5 @@
 """Colour themes: tokens, palette, stylesheet and the painted icons that depend on them."""
 
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -47,10 +46,9 @@ THEMES: dict[str, dict[str, str]] = {
 def glyph_path(name: str, colour: str, points: list[QPointF]) -> str:
     """Return a cached stroked-line glyph in the given colour, for stylesheet images."""
     location = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation)
+    # No shared /tmp fallback: another user could plant files there. Without a
+    # writable cache the stylesheet simply goes without the drawn glyph.
     candidates = [Path(location)] if location else []
-    fallback = Path(tempfile.gettempdir()) / "appglider"
-    if fallback not in candidates:
-        candidates.append(fallback)
     filename = f"{name}-{colour.lstrip('#')}.png"
     for folder in candidates:
         path = folder / filename

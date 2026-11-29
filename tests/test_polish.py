@@ -328,21 +328,15 @@ class StylesheetPathTests(unittest.TestCase):
 
     def test_glyph_path_handles_empty_or_unwritable_cache_dir(self) -> None:
         QApplication.instance() or QApplication([])
+        with patch("appglider.ui.theme.QStandardPaths.writableLocation", return_value=""):
+            sheet = stylesheet(THEMES["Light"], "#2f6fed", False)
+        self.assertNotIn('url("")', sheet)
         with tempfile.TemporaryDirectory() as temp:
-            temp_dir = Path(temp) / "tmp"
-            temp_dir.mkdir()
-            with (
-                patch("appglider.ui.theme.QStandardPaths.writableLocation", return_value=""),
-                patch("appglider.ui.theme.tempfile.gettempdir", return_value=str(temp_dir)),
-            ):
-                sheet = stylesheet(THEMES["Light"], "#2f6fed", False)
-            self.assertIn((temp_dir / "appglider").as_posix(), sheet)
             with (
                 patch(
                     "appglider.ui.theme.QStandardPaths.writableLocation",
-                    return_value=str(temp_dir / "blocked"),
+                    return_value=str(Path(temp) / "blocked"),
                 ),
-                patch("appglider.ui.theme.tempfile.gettempdir", return_value=str(temp_dir)),
                 patch("pathlib.Path.mkdir", side_effect=OSError("read-only")),
             ):
                 sheet = stylesheet(THEMES["Light"], "#2f6fed", False)
