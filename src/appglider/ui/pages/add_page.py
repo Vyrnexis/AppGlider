@@ -475,7 +475,7 @@ class AddPage(QScrollArea):
         def operation(cancel: Event, progress: Progress) -> TaskResult:
             target = app
             try:
-                release = latest_release(target, cancel, self.library.data_dir / "release-cache")
+                release = latest_release(target, cancel, self.library.cache_dir)
             except RepositoryMoved as moved:
                 # Add it under its new address, so the old name is never used again.
                 target = custom_app(moved.new, app.name, app.include_prereleases, app.build_variant)
@@ -485,7 +485,7 @@ class AddPage(QScrollArea):
                     raise ValueError(
                         f"{moved} Already in your library as {known[target.repo.casefold()]}."
                     ) from moved
-                release = latest_release(target, cancel, self.library.data_dir / "release-cache")
+                release = latest_release(target, cancel, self.library.cache_dir)
             result = TaskResult(
                 "Release inspected.",
                 {target.id: release},
@@ -624,7 +624,7 @@ class AddPage(QScrollArea):
             self.say(result.message, error=True)
             return
         if target is not None:
-            remember_release(target, self.release, self.library.data_dir / "release-cache")
+            remember_release(target, self.release, self.library.cache_dir)
         self.version_label.set_version(
             f"v{self.release.version} · Linux {architecture()}",
             self.release.prerelease,
