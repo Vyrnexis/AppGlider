@@ -5,7 +5,21 @@ from unittest.mock import patch
 
 from PySide6.QtCore import QCoreApplication, QEvent, QThreadPool
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+_set_style_sheet = QApplication.setStyleSheet
+
+
+def _set_changed_style_sheet(app: QApplication, sheet: str) -> None:
+    # Every test window applies the theme, and Qt repolishes every widget even when the
+    # sheet is the one already set: half the cost of building a window. Widgets made
+    # after the sheet was set are styled when shown, so skipping an unchanged sheet
+    # changes nothing a test can see; a different sheet is still applied.
+    if sheet != app.styleSheet():
+        _set_style_sheet(app, sheet)
+
+
+QApplication.setStyleSheet = _set_changed_style_sheet  # type: ignore[method-assign]
 
 
 def search(window, text):
