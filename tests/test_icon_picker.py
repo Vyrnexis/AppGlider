@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QTimer
 from PySide6.QtGui import QColor, QImage
@@ -68,6 +69,15 @@ class IconPickerTests(unittest.TestCase):
         dialog = IconPickerDialog([("vector.svg", svg)], self.parent)
         self.addCleanup(dialog.deleteLater)
         self.assertTrue(dialog.icons.item(0).icon().isNull())
+
+    def test_choose_icon_candidate_deletes_dialog_after_exec(self) -> None:
+        with (
+            patch.object(IconPickerDialog, "exec", side_effect=RuntimeError("boom")),
+            patch.object(IconPickerDialog, "deleteLater") as delete,
+        ):
+            with self.assertRaises(RuntimeError):
+                choose_icon_candidate(self.parent, ICONS)
+        delete.assert_called_once_with()
 
 
 if __name__ == "__main__":

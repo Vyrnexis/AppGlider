@@ -66,6 +66,9 @@ class IconPickerDialog(QDialog):
 def choose_icon_candidate(parent: QWidget, icons: list[tuple[str, bytes]]) -> int | None:
     """Ask which icon to use; return its index, or None when cancelled."""
     dialog = IconPickerDialog(icons, parent)
-    if dialog.exec() != QDialog.DialogCode.Accepted:
-        return None
-    return dialog.chosen()
+    try:
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dialog.chosen()
+    finally:
+        dialog.deleteLater()

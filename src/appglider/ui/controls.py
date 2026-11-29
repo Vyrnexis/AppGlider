@@ -53,9 +53,12 @@ class MessageBox(QMessageBox):
         default: QMessageBox.StandardButton,
     ) -> QMessageBox.StandardButton:
         box = cls(icon, title, text, buttons, parent)
-        box.setDefaultButton(default)
-        box.exec()
-        return box.standardButton(box.clickedButton())
+        try:
+            box.setDefaultButton(default)
+            box.exec()
+            return box.standardButton(box.clickedButton())
+        finally:
+            box.deleteLater()
 
     @classmethod
     def question(
@@ -98,19 +101,22 @@ class MessageBox(QMessageBox):
         checkbox starts as `checked`.
         """
         box = cls(QMessageBox.Icon.Warning, title, text, parent=parent)
-        box.setAccessibleName(title)
-        box.setAccessibleDescription(text)
-        tick: QCheckBox | None = None
-        if checkbox_label:
-            tick = QCheckBox(checkbox_label)
-            tick.setChecked(checked)
-            box.setCheckBox(tick)
-        action = box.addButton(action_label, QMessageBox.ButtonRole.DestructiveRole)
-        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
-        box.setDefaultButton(cancel)
-        box.setEscapeButton(cancel)
-        box.exec()
-        return box.clickedButton() is action, bool(tick is not None and tick.isChecked())
+        try:
+            box.setAccessibleName(title)
+            box.setAccessibleDescription(text)
+            tick: QCheckBox | None = None
+            if checkbox_label:
+                tick = QCheckBox(checkbox_label)
+                tick.setChecked(checked)
+                box.setCheckBox(tick)
+            action = box.addButton(action_label, QMessageBox.ButtonRole.DestructiveRole)
+            cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+            box.setDefaultButton(cancel)
+            box.setEscapeButton(cancel)
+            box.exec()
+            return box.clickedButton() is action, bool(tick is not None and tick.isChecked())
+        finally:
+            box.deleteLater()
 
     @classmethod
     def warning(

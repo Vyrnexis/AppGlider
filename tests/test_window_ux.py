@@ -117,6 +117,17 @@ class ConfirmTests(WindowCase):
             result = MessageBox.confirm(None, "T", "Body", "Uninstall", "Also remove")
         self.assertEqual(result, (True, True))
 
+    def test_ask_and_confirm_delete_the_box_after_exec(self) -> None:
+        with (
+            patch.object(QMessageBox, "exec", side_effect=RuntimeError("boom")),
+            patch.object(MessageBox, "deleteLater") as delete,
+        ):
+            with self.assertRaises(RuntimeError):
+                MessageBox.question(None, "T", "Body")
+            with self.assertRaises(RuntimeError):
+                MessageBox.confirm(None, "T", "Body", "Uninstall")
+        self.assertEqual(delete.call_count, 2)
+
 
 class UninstallTests(WindowCase):
     def test_uninstall_keeps_the_card_by_default(self) -> None:
