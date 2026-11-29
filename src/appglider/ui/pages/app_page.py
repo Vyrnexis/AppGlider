@@ -1221,7 +1221,7 @@ class AppPage(QScrollArea):
     def inspect_build(self, app: App, variant: str) -> None:
         target = replace(app, build_variant=variant)
         outcome: dict[str, Any] = {}
-        cache_dir = self.launcher.library.data_dir / "release-cache"
+        cache_dir = self.launcher.library.cache_dir
 
         def operation(cancel: Event, progress: Progress) -> TaskResult:
             try:
@@ -1300,7 +1300,7 @@ class AppPage(QScrollArea):
                 launcher.footer.setText(f"Build preference could not be saved: {reason}")
                 MessageBox.warning(self, "Cannot save the build", reason)
                 return
-        remember_release(target, release, launcher.library.data_dir / "release-cache")
+        remember_release(target, release, launcher.library.cache_dir)
         launcher.catalog_changed()
         installed = launcher.installed.get(app.id)
         if changed and installed and not release.newer_than(installed.version):

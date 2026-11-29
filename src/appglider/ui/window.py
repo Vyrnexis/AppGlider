@@ -375,7 +375,7 @@ class LauncherWindow(TrayMixin):
         QApplication.styleHints().colorSchemeChanged.connect(self.system_theme_changed)
         self.build_tray()
         self.apply_theme()
-        restore_rate_limits(self.library.data_dir / "release-cache")
+        restore_rate_limits(self.library.cache_dir)
         self.update_timer = QTimer(self)
         self.update_timer.timeout.connect(self.scheduled_check)
         # Automatic checks that found no network (at login, after a resume) try again soon.
@@ -1507,7 +1507,7 @@ class LauncherWindow(TrayMixin):
                         self.check_errors.pop(app.id, None)
                         self.cards[app.id] = self.create_row(app)
                 self.apps = apps
-            cache_dir = self.library.data_dir / "release-cache"
+            cache_dir = self.library.cache_dir
             for app in apps:
                 if app.manual:
                     continue  # no repository, so no release information
@@ -1630,9 +1630,7 @@ class LauncherWindow(TrayMixin):
         def operation(cancel: Event, progress: Progress) -> TaskResult:
             info = self.library.following_moves(
                 app,
-                lambda app: discover_releases(
-                    app, cancel, self.library.data_dir / "release-cache", force=True
-                ),
+                lambda app: discover_releases(app, cancel, self.library.cache_dir, force=True),
             )
             return TaskResult("Release checked.", release_infos={app.id: info})
 
@@ -1869,7 +1867,7 @@ class LauncherWindow(TrayMixin):
                 self.apply_release_info(app)
             release = result.releases.get(app.id)
             if release is not None:
-                info = remember_release(app, release, self.library.data_dir / "release-cache")
+                info = remember_release(app, release, self.library.cache_dir)
                 if info is not None:
                     self.release_infos[app.id] = info
         self.check_errors.update(result.errors)
@@ -2116,7 +2114,7 @@ class LauncherWindow(TrayMixin):
         tag, version = self.self_state.tag, self.self_state.version
         if self.busy or not version:
             return
-        cache_dir = self.library.data_dir / "release-cache"
+        cache_dir = self.library.cache_dir
 
         def operation(cancel: Event, progress: Progress) -> TaskResult:
             done = self_update.download_update(image, tag, cache_dir, cancel, progress)
@@ -2240,7 +2238,7 @@ class LauncherWindow(TrayMixin):
             info = self.library.following_moves(
                 app,
                 lambda app: discover_releases(
-                    app, cancel, self.library.data_dir / "release-cache", force=force, cheap=True
+                    app, cancel, self.library.cache_dir, force=force, cheap=True
                 ),
             )
             return TaskResult("Release checked.", release_infos={app.id: info})
@@ -2356,7 +2354,7 @@ class LauncherWindow(TrayMixin):
 
         def install(app: App, cancel: Event, progress: Progress) -> TaskResult:
             progress(f"Checking {app.name} release…", 0, 0)
-            release = latest_release(app, cancel, self.library.data_dir / "release-cache")
+            release = latest_release(app, cancel, self.library.cache_dir)
             if installed and not release.newer_than(installed.version):
                 return TaskResult(
                     f"{app.name} is already up to date.",
@@ -2400,7 +2398,7 @@ class LauncherWindow(TrayMixin):
         steps = self.update_steps.step
 
         def update(app: App, cancel: Event, progress: Progress, found: list[str]) -> Release:
-            release = latest_release(app, cancel, self.library.data_dir / "release-cache")
+            release = latest_release(app, cancel, self.library.cache_dir)
             if release.newer_than(versions[app.id]):
                 self.library.install(
                     app,

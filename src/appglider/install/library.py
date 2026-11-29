@@ -969,6 +969,11 @@ class Library(ShortcutsMixin):
                 held.discard(path)
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
+    @property
+    def cache_dir(self) -> Path:
+        """Where release information from GitHub is cached."""
+        return self.data_dir / "release-cache"
+
     def scan(self, *, records: dict[str, Installed] | None = None) -> dict[str, Installed]:
         return {
             key: value
