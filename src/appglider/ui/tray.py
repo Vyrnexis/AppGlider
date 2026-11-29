@@ -55,6 +55,8 @@ class TrayMixin(QMainWindow):
 
         def update_groups(self) -> tuple[list[App], list[App]]: ...
 
+        def updatable_apps(self, waiting: Iterable[App]) -> list[App]: ...
+
         @property
         def busy(self) -> bool: ...
 
@@ -96,11 +98,7 @@ class TrayMixin(QMainWindow):
         )
         # With no apps installed it checks only AppGlider itself.
         self.tray_check_action.setEnabled(not self.checks.busy)
-        ready = [
-            app
-            for app in self.update_groups()[0]
-            if app.id in self.releases and self.installed[app.id].managed
-        ]
+        ready = self.updatable_apps(self.update_groups()[0])
         self.tray_update_action.setText(f"Update all ({len(ready)})")
         self.tray_update_action.setVisible(bool(ready))
         self.tray_update_action.setEnabled(not self.busy)

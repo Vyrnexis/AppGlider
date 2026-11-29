@@ -1085,9 +1085,7 @@ class LauncherWindow(TrayMixin):
         self.options_button.setEnabled(len(self.apps) > 1 and not self.busy)
         self.options_button.setToolTip(WAIT_TIP if self.busy else SORT_TIP)
         ready, choose = self.update_groups()
-        actionable = any(
-            app.id in self.releases and self.installed[app.id].managed for app in ready
-        )
+        actionable = bool(self.updatable_apps(ready))
         self.update_all_button.setVisible(actionable or bool(choose))
         self.update_all_button.setText("Update all" if actionable or not choose else "Choose build")
         self.update_all_button.setEnabled(not self.busy)
@@ -1212,6 +1210,12 @@ class LauncherWindow(TrayMixin):
                 (choose if self.status_for(app).mode == "build" else ready).append(app)
         return ready, choose
 
+    def updatable_apps(self, waiting: Iterable[App]) -> list[App]:
+        """Those of `waiting`, apps with an update, that Update all can install."""
+        return [
+            app for app in waiting if app.id in self.releases and self.installed[app.id].managed
+        ]
+
     def update_check_button(self) -> None:
         """Check for updates stays available with no apps: it then checks AppGlider itself."""
         self.check_button.setEnabled(not self.checks.busy)
@@ -1226,10 +1230,7 @@ class LauncherWindow(TrayMixin):
     def banner_action(self) -> None:
         """The banner's main button: Update all, or Choose build when only those are waiting."""
         ready, choose = self.update_groups()
-        actionable = any(
-            app.id in self.releases and self.installed[app.id].managed for app in ready
-        )
-        if actionable or not choose:
+        if self.updatable_apps(ready) or not choose:
             self.update_all()
         else:
             self.choose_build(choose[0].id)
@@ -2387,14 +2388,9 @@ class LauncherWindow(TrayMixin):
 
     def update_all(self) -> None:
         # In the order the list shows, so rows leave it from the top.
-        apps = [
-            app
-            for app in self.sorted_apps(self.apps)
-            if self.has_update(app.id)
-            and app.id in self.releases
-            and self.installed[app.id].managed
-        ]
-
+        apps = self.updatable_apps(
+            app for app in self.sorted_apps(self.apps) if self.has_update(app.id)
+        )
         if not apps or self.busy:
             return
         versions = {app.id: self.installed[app.id].version for app in apps}
