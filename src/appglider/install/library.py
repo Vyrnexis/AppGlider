@@ -1902,6 +1902,9 @@ class Library(ShortcutsMixin):
             folder = self._manual_folder(root, version, digest)
         self._require_closed(current, old.path, folder / source.name, "the new file")
         activated = False
+        # Only what this call made is undone: another replace may have taken the same folder.
+        made_folder = not os.path.lexists(folder)
+        placed: Path | None = None
         try:
             placed = place_appimage(source, folder, cancel)
             if identify:
@@ -1980,8 +1983,10 @@ class Library(ShortcutsMixin):
         except BaseException:
             if not activated:
                 with contextlib.suppress(OSError):
-                    (folder / source.name).unlink(missing_ok=True)
-                    folder.rmdir()
+                    if placed is not None:
+                        placed.unlink(missing_ok=True)
+                    if made_folder:
+                        folder.rmdir()
             raise
 
     def remove_file_app(self, app: App) -> None:

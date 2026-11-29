@@ -193,6 +193,26 @@ class ReplaceTests(Base):
         self.assertEqual(back.previous, record.path)
         self.assertEqual(previous_copy(back).version, "1.3.0")  # type: ignore[union-attr]
 
+    def test_a_failed_replace_leaves_a_file_another_replace_placed(self) -> None:
+        app, _ = self.add()
+        newer = self.source("Sketchpad-1.3.0-x86_64.AppImage", b"two")
+        root = self.library.records()[app.id].path.parent.parent
+        theirs = root / "1.3.0" / newer.name  # placed by a concurrent replace of the same file
+        real = Library._manual_folder
+
+        def taken(folder_root, version, digest):
+            folder = real(folder_root, version, digest)
+            folder.mkdir()
+            theirs.write_bytes(newer.read_bytes())
+            return folder
+
+        with (
+            patch.object(Library, "_manual_folder", side_effect=taken),
+            self.assertRaisesRegex(ValueError, "already exists"),
+        ):
+            self.library.replace_file(app, newer, "1.3.0")
+        self.assertTrue(theirs.is_file())
+
     def test_replace_with_the_same_file_or_an_unknown_version(self) -> None:
         app, source = self.add()
         with self.assertRaisesRegex(ValueError, "already in use"):
