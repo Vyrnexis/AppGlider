@@ -593,8 +593,7 @@ class AppPageTests(unittest.TestCase):
         with patch("appglider.ui.pages.app_page.discover_icons", side_effect=lookup):
             self.page.find_icons_action.trigger()
             wait_until(lambda: started.is_set(), timeout=3)
-            QTest.qWait(30)
-            self.assertIn("7 pages so far", self.window.footer.text())
+            wait_until(lambda: "7 pages so far" in self.window.footer.text())
             self.assertTrue(self.window.progress_bar.isVisibleTo(self.window))
             self.assertFalse(self.page.icon_button.isEnabled())
             self.window.cancel_task()

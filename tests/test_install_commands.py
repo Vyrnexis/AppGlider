@@ -61,9 +61,11 @@ class CommandBase(unittest.TestCase):
     def cancel_when_started(self, marker: Path, cancel: Event) -> threading.Thread:
         def wait() -> None:
             deadline = time.monotonic() + 10
-            while not marker.exists() and time.monotonic() < deadline:
+            # The shell creates the file before it writes the number into it.
+            while time.monotonic() < deadline:
+                if marker.exists() and marker.read_text().strip():
+                    break
                 time.sleep(0.02)
-            time.sleep(0.2)
             cancel.set()
 
         thread = threading.Thread(target=wait)

@@ -1,6 +1,7 @@
 """A second launch wakes the running instance instead of opening another window."""
 
 import os
+import select
 import stat
 import tempfile
 import threading
@@ -61,7 +62,11 @@ class SingleInstanceTests(unittest.TestCase):
             self.assertTrue(first.acquire())
             self.addCleanup(first.release)
             self.assertFalse(second.acquire(wake=False))
-            QTest.qWait(300)
+            # A wake-up would have connected before acquire returned: nothing is queued.
+            server = first._server
+            assert server is not None
+            self.assertEqual(select.select([server], [], [], 0)[0], [])
+            self.qt.processEvents()
             self.assertEqual(woken, [])
 
     def test_without_a_runtime_folder_the_socket_is_in_a_private_folder(self) -> None:

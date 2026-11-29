@@ -1014,7 +1014,7 @@ class LibraryTests(unittest.TestCase):
         def hold() -> None:
             with self.library._lock():
                 holder.set()
-                time.sleep(0.2)
+                time.sleep(0.05)
 
         worker = Thread(target=hold)
         worker.start()
