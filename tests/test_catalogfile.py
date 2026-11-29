@@ -5,7 +5,7 @@ from pathlib import Path
 
 from catalog_fixture import APPS
 
-from appglider.core.catalog import custom_app
+from appglider.core.catalog import custom_app, valid_repo
 from appglider.core.catalogfile import (
     MAX_APPS,
     MAX_BYTES,
@@ -74,6 +74,12 @@ build = "Other-x86_64.AppImage"
             parse("format = 1\n#" + "x" * MAX_BYTES)
         with self.assertRaisesRegex(CatalogError, "UTF-8"):
             parse(b"format = 1\nname = '\xff'")
+
+    def test_one_repository_rule_is_shared(self) -> None:
+        self.assertTrue(valid_repo("owner/app.name"))
+        for value in ("owner/.", "owner/..", "-owner/app", "owner/app/extra", "owner"):
+            with self.subTest(value=value):
+                self.assertFalse(valid_repo(value))
 
     def test_reported_problems_never_carry_control_characters(self) -> None:
         catalog = parse(

@@ -90,6 +90,15 @@ def valid_description(value: object) -> bool:
 
 GITHUB_HOSTS_SLASH = ("github.com/", "www.github.com/")
 REPOSITORY_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")
+MAX_APPS = 100  # repositories in one list: the saved custom list or a catalog file
+
+
+def valid_repo(value: str) -> bool:
+    """An owner/name GitHub allows; "." and ".." match the pattern but are never names."""
+    return REPOSITORY_PATTERN.fullmatch(value) is not None and value.split("/")[1] not in (
+        ".",
+        "..",
+    )
 
 
 def custom_app(
@@ -283,8 +292,8 @@ def _load_apps(path: Path) -> tuple[App, ...]:
         if path.stat().st_size > 1024 * 1024:
             raise ValueError("The repository list is too large.")
         data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, list) or len(data) > 100:
-            raise ValueError("Expected a list of up to 100 repositories.")
+        if not isinstance(data, list) or len(data) > MAX_APPS:
+            raise ValueError(f"Expected a list of up to {MAX_APPS} repositories.")
         apps: list[App] = []
         for item in data:
             if isinstance(item, dict) and "file" in item:

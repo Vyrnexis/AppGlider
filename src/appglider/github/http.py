@@ -15,7 +15,7 @@ from urllib.parse import quote, unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, OpenerDirector, Request, build_opener
 
 from appglider import APP_VERSION
-from appglider.core.catalog import App
+from appglider.core.catalog import App, valid_repo
 from appglider.core.catalogfile import MAX_BYTES
 from appglider.core.storage import atomic_bytes, atomic_json
 from appglider.github import status as github_status
@@ -379,7 +379,7 @@ def web_listing(repo: str, path: str, cancel: Event) -> tuple[list[dict[str, str
     body, final = _fetch(url, {"Accept": "application/json"}, MAX_LISTING)
     parts = urlsplit(final).path.split("/")
     current = "/".join(parts[1:3]) if len(parts) > 3 and parts[3] == "tree" else repo
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}", current):
+    if not valid_repo(current):
         current = repo
     try:
         items = json.loads(body)["payload"]["codeViewTreeRoute"]["tree"]["items"]

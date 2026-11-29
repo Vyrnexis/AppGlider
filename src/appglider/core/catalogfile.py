@@ -8,17 +8,17 @@ from urllib.parse import quote, unquote, urlsplit
 
 from appglider.core.catalog import (
     GITHUB_HOSTS_SLASH,
+    MAX_APPS,
     MAX_DESCRIPTION,
-    REPOSITORY_PATTERN,
     App,
     custom_app,
     default_description,
+    valid_repo,
 )
 
 EXAMPLE_CATALOG = Path(__file__).parent.parent / "assets" / "catalogs" / "artcraft.toml"
 FORMAT = 1
 MAX_BYTES = 256 * 1024
-MAX_APPS = 100
 
 TOP_KEYS = {"format", "name", "app"}
 APP_KEYS = {"repo", "name", "description", "stable_only", "build"}
@@ -63,10 +63,8 @@ def catalog_address(text: str) -> str:
             "Use a link to a file on github.com or raw.githubusercontent.com. " + FILE_LINK_HINT
         )
     parts = parsed.path.split("/")[1:]
-    if len(parts) < 2 or not REPOSITORY_PATTERN.fullmatch(f"{parts[0]}/{parts[1]}"):
+    if len(parts) < 2 or not valid_repo(f"{parts[0]}/{parts[1]}"):
         raise ValueError("The address does not name a GitHub repository. " + FILE_LINK_HINT)
-    if parts[1] in (".", ".."):
-        raise ValueError("The address is invalid.")
     rest = parts[2:]
     if host != RAW_HOST:
         if len(rest) < 3 or rest[0] not in ("blob", "raw"):
