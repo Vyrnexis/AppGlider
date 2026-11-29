@@ -4,7 +4,7 @@ import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from appglider.core.catalog import (
     GITHUB_HOSTS_SLASH,
@@ -69,11 +69,13 @@ def catalog_address(text: str) -> str:
         rest = rest[1:]
     if len(rest) < 2:
         raise ValueError(FILE_LINK_HINT)
-    for part in rest:
-        decoded = unquote(part)
-        if not part or decoded in (".", "..") or _control(decoded):
+    decoded = [unquote(part) for part in rest]
+    for part, text in zip(rest, decoded, strict=True):
+        if not part or text in (".", "..") or _control(text) or "/" in text or "\\" in text:
             raise ValueError("The address is invalid.")
-    return f"https://{RAW_HOST}/{parts[0]}/{parts[1]}/" + "/".join(rest)
+    # Browsers show spaces and accented letters decoded; send them encoded.
+    path = "/".join(quote(text, safe="") for text in decoded)
+    return f"https://{RAW_HOST}/{parts[0]}/{parts[1]}/{path}"
 
 
 class CatalogError(ValueError):

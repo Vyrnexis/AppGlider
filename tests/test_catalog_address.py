@@ -44,6 +44,10 @@ class AddressTests(unittest.TestCase):
             catalog_address("github.com/owner/repo/blob/v1.0/lists/my%20apps.toml"),
             "https://raw.githubusercontent.com/owner/repo/v1.0/lists/my%20apps.toml",
         )
+        self.assertEqual(
+            catalog_address("github.com/owner/repo/blob/main/my apps/café.toml"),
+            "https://raw.githubusercontent.com/owner/repo/main/my%20apps/caf%C3%A9.toml",
+        )
 
     def test_refused_forms_raise_a_plain_sentence(self) -> None:
         for text in (
@@ -56,6 +60,8 @@ class AddressTests(unittest.TestCase):
             "https://github.com/owner/repo/blob/main/../apps.toml",
             "https://github.com/owner/repo/blob/main/./apps.toml",
             "https://github.com/owner/repo/blob/main/%2e%2e/apps.toml",
+            "https://github.com/owner/repo/blob/main/lists%2F..%2Fapps.toml",
+            "https://github.com/owner/repo/blob/main/lists%5Capps.toml",
             "https://github.com/owner/repo/blob/main//apps.toml",
             "https://github.com/owner/repo/blob/main/apps\x00.toml",
             "https://github.com/owner/repo/blob/main/apps\n.toml",
