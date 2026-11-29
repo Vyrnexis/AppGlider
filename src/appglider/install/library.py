@@ -1410,13 +1410,18 @@ class Library(ShortcutsMixin):
         stage: Path | None = None
         try:
             if not plan.exists:
-                fd, temporary = tempfile.mkstemp(prefix=".download-", dir=plan.root)
+                # Named and made executable like the final file, so the before-install
+                # command sees the same kind of file as for an app added from a file.
+                fd, temporary = tempfile.mkstemp(
+                    prefix=".download-", suffix=".AppImage", dir=plan.root
+                )
                 os.close(fd)
                 stage = Path(temporary)
                 if shutil.disk_usage(plan.root).free < release.size + FREE_SPACE_MARGIN:
                     raise ValueError("There is not enough free disk space for this download.")
                 download(release, stage, cancel, progress, version_installed=bool(plan.old))
                 check_appimage(stage)
+                stage.chmod(0o755)
             run_before(
                 self.commands,
                 app,
@@ -1427,8 +1432,6 @@ class Library(ShortcutsMixin):
                 progress,
                 "Your current version was kept." if plan.old else f"{app.name} was not installed.",
             )
-            if stage is not None:
-                stage.chmod(0o755)
             check_cancel(cancel)
             # Reading the menu metadata runs the AppImage's own runtime, so it happens here,
             # on the verified file, rather than while the library lock is held.

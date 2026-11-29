@@ -92,8 +92,17 @@ class PlaceholderAndEnvironmentTests(CommandBase):
         self.assertEqual(len(lines), 2)
         self.assertTrue(lines[0].startswith("--path="))
         self.assertIn(".download-", lines[0])  # the staged file, before activation
+        self.assertTrue(lines[0].endswith(".AppImage"))
         self.assertEqual(lines[1], "extra")
         self.assertTrue(installed.path.is_file())
+
+    def test_the_staged_file_is_executable_for_the_before_command(self) -> None:
+        out = self.root / "mode.txt"
+        self.library.commands = InstallCommands(
+            before=self.script("rec.sh", f'test -x "$1" && echo yes > {shlex.quote(str(out))}')
+        )
+        self.install("1.0.0")
+        self.assertEqual(out.read_text(), "yes\n")
 
     def test_path_is_appended_when_there_is_no_placeholder(self) -> None:
         out = self.root / "argv.txt"
