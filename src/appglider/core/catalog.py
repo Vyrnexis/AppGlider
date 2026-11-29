@@ -150,11 +150,20 @@ def custom_app(
     )
 
 
+def name_fits(name: str) -> bool:
+    """Whether a file name is valid UTF-8 within Linux's NAME_MAX, which counts bytes."""
+    try:
+        return len(name.encode("utf-8")) <= 255
+    except UnicodeEncodeError:  # a lone surrogate, which later strict writes would refuse
+        return False
+
+
 def valid_file_name(value: object) -> bool:
     """A plain AppImage file name: no folders, no control characters."""
     return (
         isinstance(value, str)
-        and 9 < len(value.encode("utf-8", "surrogatepass")) <= 255  # NAME_MAX counts bytes
+        and name_fits(value)
+        and len(value) > 9
         and value.casefold().endswith(".appimage")
         and not value.startswith(".")
         and not any(ord(c) < 32 or ord(c) == 127 or c in "/\\" for c in value)
@@ -210,7 +219,7 @@ def load_build_preferences(path: Path) -> dict[str, str]:
     try:
         if path.stat().st_size > 1024 * 1024:
             raise ValueError("The build preferences file is too large.")
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or any(
             not isinstance(key, str) or len(key) > 256 or not valid_build_variant(value)
             for key, value in data.items()
@@ -227,7 +236,7 @@ def _load_flags(path: Path, label: str) -> dict[str, bool]:
     try:
         if path.stat().st_size > 1024 * 1024:
             raise ValueError(f"The {label} file is too large.")
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or any(
             not isinstance(key, str) or len(key) > 256 or type(value) is not bool
             for key, value in data.items()
@@ -273,7 +282,7 @@ def _load_apps(path: Path) -> tuple[App, ...]:
     try:
         if path.stat().st_size > 1024 * 1024:
             raise ValueError("The repository list is too large.")
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, list) or len(data) > 100:
             raise ValueError("Expected a list of up to 100 repositories.")
         apps: list[App] = []

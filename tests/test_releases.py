@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 from test_library import APP, appimage_bytes, release_for
 
-from appglider.core.catalog import custom_app
+from appglider.core.catalog import custom_app, valid_file_name
 from appglider.core.storage import atomic_json
 from appglider.github import assets, download, http, pages, versions
 
@@ -155,6 +155,18 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(versions.Cancelled):
                 http.read_metadata("https://api.github.com/", cancel)
             opener.return_value.open.assert_not_called()
+
+    def test_byte_order_marks_and_names_too_long_for_linux_are_handled(self):
+        without = replace(self.release, sha256="")
+        manifest = f"\ufeff{self.release.sha256}  {self.release.name}\n".encode()
+        with patch.object(http, "read_metadata", return_value=manifest):
+            self.assertEqual(assets.with_checksum(APP, "v1.2.3", without, Event()), self.release)
+        long_name = "\u00e9" * 120 + "-x86_64.AppImage"  # under 255 letters, over 255 bytes
+        data = {"tag_name": "v1.2.3", "assets": [{"name": long_name}]}
+        with self.assertRaisesRegex(ValueError, "invalid AppImage filename"):
+            assets.select_release(APP, data, "x86_64")
+        self.assertFalse(valid_file_name("App\udcff-x86_64.AppImage"))
+        self.assertTrue(valid_file_name("App\u00e9-x86_64.AppImage"))
 
     def test_interrupted_download_reports_a_plain_error(self):
         class Broken(io.BytesIO):

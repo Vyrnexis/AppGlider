@@ -39,7 +39,7 @@ def cached_release(app: App, cache_dir: Path) -> Release | None:
         path = release_cache_path(app, cache_dir)
         if path.stat().st_size > MAX_METADATA:
             return None
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return None
         checked_at = data.get("checked_at")

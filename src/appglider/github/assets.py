@@ -12,7 +12,7 @@ from threading import Event
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
-from appglider.core.catalog import App
+from appglider.core.catalog import App, name_fits
 from appglider.github import http, versions
 from appglider.github.http import MissingResource, RepositoryMoved
 from appglider.github.versions import check_cancel, release_version, stems, version_key
@@ -141,7 +141,7 @@ def select_asset(app: App, assets: list[Any], version: str, arch: str) -> dict[s
         # The same rule as the library's ownership check, so a bare ".AppImage" is skipped.
         if not isinstance(name, str) or PurePosixPath(name).suffix.lower() != ".appimage":
             continue
-        if len(name) > 512 or any(ord(c) < 32 or ord(c) == 127 or c in "/\\" for c in name):
+        if not name_fits(name) or any(ord(c) < 32 or ord(c) == 127 or c in "/\\" for c in name):
             raise ValueError("The release has an invalid AppImage filename.")
         architectures = {ARCH_LABELS[m[0].lower()] for m in ARCH_PATTERN.finditer(name)}
         if architectures == {arch}:
@@ -318,7 +318,7 @@ def with_checksum(app: App, tag: str, release: Release, cancel: Event) -> Releas
     url = f"https://github.com/{app.repo}/releases/download/{quote(tag, safe='')}/SHA256SUMS.txt"
     check_cancel(cancel)
     try:
-        manifest = http.read_metadata(url, cancel).decode("utf-8")
+        manifest = http.read_metadata(url, cancel).decode("utf-8-sig")
     except MissingResource as error:
         raise ValueError(
             "No GitHub SHA-256 digest or SHA256SUMS.txt is available for this AppImage."

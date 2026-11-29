@@ -429,7 +429,7 @@ def feed_tags(app: App, cache_dir: Path, cancel: Event) -> list[str] | None:
     saved_etag, saved_tags = "", None
     with contextlib.suppress(OSError, ValueError, TypeError):
         if path.stat().st_size <= MAX_METADATA:
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
             if (
                 isinstance(data, dict)
                 and isinstance(data.get("etag"), str)
@@ -497,7 +497,7 @@ def _etag_entries() -> tuple[dict[str, Any], dict[str, int]]:
     try:
         if _ETAG_FILE.stat().st_size > MAX_METADATA:
             return {}, {}
-        data = json.loads(_ETAG_FILE.read_text())
+        data = json.loads(_ETAG_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}, {}
     if not isinstance(data, dict):
@@ -605,7 +605,7 @@ def restore_rate_limits(cache_dir: Path) -> None:
     try:
         limits_path = cache_dir / "limits.json"
         if limits_path.stat().st_size <= MAX_METADATA:
-            limits = json.loads(limits_path.read_text())
+            limits = json.loads(limits_path.read_text(encoding="utf-8"))
             if isinstance(limits, dict):
                 for host, until in limits.items():
                     if (

@@ -65,7 +65,7 @@ def cached_info(app: App, cache_dir: Path) -> ReleaseInfo | None:
         path = info_path(app, cache_dir)
         if path.stat().st_size > http.MAX_METADATA:
             return None
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or data.get("build_variant", "") != app.build_variant:
             return None
         checked_at = data["checked_at"]

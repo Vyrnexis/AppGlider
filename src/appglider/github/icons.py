@@ -332,7 +332,7 @@ def discover_icons(
     for path in sorted(path for path in files if path.endswith(".desktop"))[:2]:
         try:
             config = configparser.ConfigParser(interpolation=None, strict=False)
-            config.read_string(read_file(path).decode("utf-8"))
+            config.read_string(read_file(path).decode("utf-8-sig"))
             name = config.get("Desktop Entry", "Icon").strip().lower()
             if name.endswith((".png", ".svg", ".xpm", ".ico")):
                 name = name.rsplit(".", 1)[0]
