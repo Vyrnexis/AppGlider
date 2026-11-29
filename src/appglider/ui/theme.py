@@ -314,6 +314,10 @@ def stylesheet(tokens: dict[str, str], accent: str, dark: bool) -> str:
             QPushButton#segment[segment="last"] {{ border-top-right-radius: 7px;
                 border-bottom-right-radius: 7px; border-left: none; }}
             QPushButton#segment:checked {{ background: {raised}; color: {foreground}; }}
+            QPushButton#segment[segment="last"]:hover {{ border-left: 1px solid {accent};
+                padding-left: 11px; }}
+            QPushButton#segment:focus {{ border: 2px solid {accent}; }}
+            QPushButton#segment[segment="last"]:focus {{ border-left: 2px solid {accent}; }}
             QFrame#updatesBanner {{ background: {tint(warn, 0.14)};
                 border: 1px solid {tint(warn, 0.45)}; border-radius: 10px; }}
             QFrame#updatesBanner QLabel {{ color: {foreground}; }}
