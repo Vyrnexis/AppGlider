@@ -190,15 +190,17 @@ def request(url: str, *, method: str = "GET", etag: str = "", cancel: Event | No
     raise AssertionError("unreachable")  # pragma: no cover
 
 
-_OPENER: tuple[Callable[..., OpenerDirector], OpenerDirector] | None = None
+_OPENERS: dict[type[HTTPRedirectHandler], tuple[Callable[..., OpenerDirector], OpenerDirector]] = {}
 
 
-def _opener() -> OpenerDirector:
-    """Share one stateless opener between threads; rebuild if the factory is replaced."""
-    global _OPENER
-    if _OPENER is None or _OPENER[0] is not build_opener:
-        _OPENER = (build_opener, build_opener(GitHubRedirect()))
-    return _OPENER[1]
+def _opener(handler: type[HTTPRedirectHandler] | None = None) -> OpenerDirector:
+    """Share one stateless opener per redirect rule; rebuild if the factory is replaced."""
+    kind = handler or GitHubRedirect
+    cached = _OPENERS.get(kind)
+    if cached is None or cached[0] is not build_opener:
+        cached = (build_opener, build_opener(kind()))
+        _OPENERS[kind] = cached
+    return cached[1]
 
 
 def _open(req: Request, host: str) -> Any:
@@ -247,7 +249,7 @@ def redirect_location(url: str) -> str | None:
         return None
     req = Request(url, headers={"User-Agent": f"AppGlider/{APP_VERSION}"}, method="HEAD")
     try:
-        build_opener(NoRedirect()).open(req, timeout=10).close()
+        _opener(NoRedirect).open(req, timeout=10).close()
     except HTTPError as error:
         location = error.headers.get("Location", "") if error.code in (301, 302, 303) else ""
         error.close()
@@ -328,7 +330,7 @@ def _fetch(url: str, headers: dict[str, str], limit: int) -> tuple[bytes, str]:
         raise ValueError("Refusing an untrusted download location.")
     req = Request(url, headers={"User-Agent": f"AppGlider/{APP_VERSION}", **headers})
     try:
-        with build_opener(GitHubRedirect()).open(req, timeout=20) as reply:
+        with _opener().open(req, timeout=20) as reply:
             body: bytes = reply.read(limit + 1)
             incomplete = len(body) <= limit and _incomplete(reply, body)
             final: str = reply.geturl()
@@ -409,7 +411,7 @@ def feed_request(repo: str, etag: str) -> tuple[int, bytes, str] | None:
     if etag:
         headers["If-None-Match"] = etag
     try:
-        with build_opener(NoRedirect()).open(Request(url, headers=headers), timeout=20) as reply:
+        with _opener(NoRedirect).open(Request(url, headers=headers), timeout=20) as reply:
             body = reply.read(MAX_FEED + 1)
             if len(body) > MAX_FEED:
                 return None

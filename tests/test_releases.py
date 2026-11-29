@@ -715,6 +715,9 @@ class ReleaseTests(unittest.TestCase):
             first, second = http._opener(), http._opener()
             self.assertIs(first, second)
             build.assert_called_once()
+            self.assertIs(http._opener(http.NoRedirect), http._opener(http.NoRedirect))
+            self.assertEqual(build.call_count, 2)
+            self.assertIsInstance(build.call_args.args[0], http.NoRedirect)
         with (
             tempfile.TemporaryDirectory() as temp,
             patch.dict(http._RETRY_AFTER, {"api.github.com": time.time() + 60}, clear=True),
