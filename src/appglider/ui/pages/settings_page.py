@@ -881,6 +881,8 @@ class SettingsPage(QWidget):
         if not idle and self.folder.text() != self.applied_folder:
             self.folder.setText(self.applied_folder)
             self.folder_note.hide()
+            self.folder_error.setText("")
+            self.folder_error.hide()
         if self.isVisible() and self.current_section() == "Storage":
             self.update_space_used()
 

@@ -208,6 +208,17 @@ class PolishTests(unittest.TestCase):
             page.update_state()
         self.assertEqual(page.folder.text(), applied)
 
+    def test_busy_hides_folder_error_when_resetting_an_invalid_edit(self) -> None:
+        page = self.window.settings_page
+        page.folder.setText(str(Path(self.temp.name) / "missing"))
+        page.folder.editingFinished.emit()
+        self.assertFalse(page.folder_error.isHidden())
+        with patch.object(self.window, "task", object()):
+            page.update_state()
+        self.assertEqual(page.folder.text(), page.applied_folder)
+        self.assertTrue(page.folder_error.isHidden())
+        self.assertEqual(page.folder_error.text(), "")
+
     def test_command_rows_save_and_apply(self) -> None:
         page = self.window.settings_page
         page.before_command.setText("  echo {file}  ")
