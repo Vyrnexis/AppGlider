@@ -406,6 +406,21 @@ class FolderAndCatalogTests(SettingsBase):
             page.update_space_used()
         free.assert_called_once_with(Path.home() / "apps")
 
+    def test_space_used_skips_startup_build_and_unchanged_refreshes(self) -> None:
+        with patch("appglider.ui.pages.settings_page.drive_free_space") as free:
+            fresh = SettingsPage(self.window)
+            self.addCleanup(fresh.deleteLater)
+        free.assert_not_called()
+
+        self.window.open_settings("Storage")
+        with patch(
+            "appglider.ui.pages.settings_page.drive_free_space", return_value=1_000_000_000
+        ) as free:
+            self.window.refresh()
+            free.assert_not_called()
+            self.window.scan_installed()
+            free.assert_called_once()
+
     def test_catalog_wording_does_not_mention_toml(self) -> None:
         page = self.page
         for widget in (page.import_button, page.export_button):

@@ -68,7 +68,7 @@ from appglider.github.download import Progress
 from appglider.github.http import catalog_bytes
 from appglider.install import self_update
 from appglider.install.hooks import InstallCommands, command_problem
-from appglider.install.library import appimagelauncher_folder, previous_copy
+from appglider.install.library import Installed, appimagelauncher_folder, previous_copy
 from appglider.ui.controls import MessageBox, Segmented, SpaceBar, SpaceSwatch, Switch
 from appglider.ui.errors import describe_error
 from appglider.ui.jobs import Task, TaskResult
@@ -671,10 +671,23 @@ class SettingsPage(QWidget):
 
         column.addWidget(space_frame)
         self.space_shown: tuple[str, tuple[tuple[str, str, int, int, int], ...]] | None = None
-        self.update_space_used()
+        self.space_inputs: (
+            tuple[str, int, tuple[tuple[str, Installed], ...], tuple[tuple[str, str], ...]] | None
+        ) = None
+
+    def _space_inputs(
+        self,
+    ) -> tuple[str, int, tuple[tuple[str, Installed], ...], tuple[tuple[str, str], ...]]:
+        return (
+            self.applied_folder,
+            id(self.launcher.installed),
+            tuple(self.launcher.installed.items()),
+            tuple((app.id, app.name) for app in self.launcher.apps),
+        )
 
     def update_space_used(self) -> None:
         """Refresh the space used panel with current stats from disk."""
+        self.space_inputs = self._space_inputs()
         folder = Path(self.applied_folder).expanduser()
         free_bytes = drive_free_space(folder)
         free_part = (
@@ -883,7 +896,11 @@ class SettingsPage(QWidget):
             self.folder_note.hide()
             self.folder_error.setText("")
             self.folder_error.hide()
-        if self.isVisible() and self.current_section() == "Storage":
+        if (
+            self.isVisible()
+            and self.current_section() == "Storage"
+            and self._space_inputs() != self.space_inputs
+        ):
             self.update_space_used()
 
     def showEvent(self, event: QShowEvent) -> None:
