@@ -1765,6 +1765,8 @@ class LauncherWindow(TrayMixin):
     def refresh_desktop_database(self) -> None:
         """Let the desktop notice changed menu entries; the tool can take seconds."""
         library = self.library
+        # Fire and forget on purpose: nothing waits for the tool, and nothing could be done
+        # about its failure, so the Lookup is not kept and its signals are not connected.
         QThreadPool.globalInstance().start(Lookup(lambda cancel: library.update_desktop_database()))
 
     def task_progress(self, message: str, received: int, total: int) -> None:
