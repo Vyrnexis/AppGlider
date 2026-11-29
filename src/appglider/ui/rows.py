@@ -234,7 +234,7 @@ class AppRow(QFrame):
         identity = QVBoxLayout()
         identity.setSpacing(1)
         identity.addStretch()
-        name = QPushButton(app.name)
+        name = QPushButton(app.name.replace("&", "&&"))
         self.name_button = name
         name.setObjectName("appName")
         name.setAccessibleName(f"View {app.name} details")

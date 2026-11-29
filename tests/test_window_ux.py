@@ -5,6 +5,7 @@ import os
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
@@ -360,6 +361,14 @@ class AppRowTests(unittest.TestCase):
         self.assertEqual(row.chip.textFormat(), Qt.TextFormat.PlainText)
         row.set_state(Installed(Path("/x"), "<a href='http://x'>v1</a>", True), None, False)
         self.assertEqual(row.installed_version.text(), "<a href='http://x'>v1</a>")
+
+    def test_ampersand_in_app_name_is_escaped_only_on_the_button(self) -> None:
+        row = AppRow(replace(APP, name="Notes & Tasks"))
+        self.addCleanup(row.deleteLater)
+        self.assertEqual(row.name_button.text(), "Notes && Tasks")
+        self.assertEqual(row.name_button.toolTip(), "Notes & Tasks")
+        self.assertEqual(row.name_button.accessibleName(), "View Notes & Tasks details")
+        self.assertEqual(row.name_button.shortcut().toString(), "")
 
 
 if __name__ == "__main__":
