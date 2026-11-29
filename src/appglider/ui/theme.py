@@ -349,8 +349,8 @@ def stylesheet(tokens: dict[str, str], accent: str, dark: bool) -> str:
             QPushButton, QToolButton {{ background: {surface}; color: {foreground};
                 border: 1px solid {border}; border-radius: 7px; padding: 9px 14px; }}
             QPushButton:hover, QToolButton:hover {{ border-color: {accent}; color: {link}; }}
-            QPushButton:focus, QToolButton:focus, QLineEdit:focus, QComboBox:focus {{
-                border: 2px solid {accent}; }}
+            QPushButton:focus, QToolButton:focus, QLineEdit:focus, QComboBox:focus,
+            QPlainTextEdit:focus, QListWidget:focus {{ border: 2px solid {accent}; }}
             QPushButton:disabled {{ color: {muted}; background: {background}; }}
             QPushButton#primary {{ background: {fill}; color: {on_accent};
                 border-color: {fill}; font-weight: 600; }}
@@ -388,7 +388,7 @@ def stylesheet(tokens: dict[str, str], accent: str, dark: bool) -> str:
             QPushButton#segmentedButton:checked {{ background: {raised}; color: {foreground}; }}
             QPushButton#segmentedButton:focus {{ border: 2px solid {accent}; }}
             QPushButton#segmentedButton:disabled {{ background: transparent; color: {faint}; }}
-            QPushButton#segmentedButton:checked:disabled {{ background: {raised}; }}
+            QPushButton#segmentedButton:checked:disabled {{ background: {raised}; color: {muted}; }}
             QAbstractButton#switch {{ qproperty-trackOn: {fill}; qproperty-trackOff: {raised};
                 qproperty-knob: {on_accent}; qproperty-ring: {accent}; }}
             SpaceBar, SpaceSwatch, QWidget#spaceBar, QWidget#spaceSwatch {{
@@ -425,8 +425,9 @@ def stylesheet(tokens: dict[str, str], accent: str, dark: bool) -> str:
             {swatches}
             QLabel#savedNote {{ color: {ok}; font-size: 13px; }}
             QLabel#settingError {{ color: {danger}; font-size: 12px; }}
-            QLineEdit, QComboBox {{ background: {surface}; color: {foreground};
-                border: 1px solid {border}; border-radius: 7px; padding: 9px; }}
+            QLineEdit, QComboBox, QPlainTextEdit, QListWidget {{ background: {surface};
+                color: {foreground}; border: 1px solid {border}; border-radius: 7px;
+                padding: 9px; }}
             QComboBox {{ min-height: 20px; }}
             QComboBox::drop-down {{ border: none; width: 28px; }}
             QComboBox::down-arrow {{ image: url("{css_path(chevron_path(foreground))}");

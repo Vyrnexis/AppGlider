@@ -380,6 +380,13 @@ class FocusTests(SettingsBase):
             sheet = stylesheet(THEMES[name], "#3563d8", dark)
             self.assertIn("QPushButton#sectionNav:focus", sheet)
             self.assertIn("QPushButton#swatch:focus", sheet)
+            self.assertIn("QPlainTextEdit:focus, QListWidget:focus", sheet)
+            self.assertIn("QLineEdit, QComboBox, QPlainTextEdit, QListWidget", sheet)
+            self.assertIn(
+                f"QPushButton#segmentedButton:checked:disabled {{ background: "
+                f"{THEMES[name]['raised']}; color: {THEMES[name]['muted']}; }}",
+                sheet,
+            )
 
     def test_tab_moves_the_focus_through_the_section_buttons_and_swatches(self) -> None:
         page = self.page
