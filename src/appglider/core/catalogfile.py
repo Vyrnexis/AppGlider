@@ -34,6 +34,11 @@ def _control(text: str) -> bool:
     return any(ord(c) < 32 or ord(c) == 127 for c in text)
 
 
+def _printable(text: str) -> str:
+    """Text from the file with control characters (terminal escapes, line breaks) shown as ?."""
+    return "".join("?" if ord(c) < 32 or 127 <= ord(c) < 160 else c for c in text)
+
+
 def catalog_address(text: str) -> str:
     """The raw.githubusercontent.com address of a catalog file linked on GitHub.
 
@@ -166,18 +171,20 @@ def parse(data: bytes | str) -> ParsedCatalog:
         raise CatalogError("Entries must be written as [[app]] tables.")
     if len(tables) > MAX_APPS:
         raise CatalogError(f"The catalog lists more than {MAX_APPS} apps.")
-    ignored = sorted(document.keys() - TOP_KEYS)
+    ignored = sorted(_printable(key) for key in document.keys() - TOP_KEYS)
     entries: list[CatalogEntry] = []
     skipped: list[str] = []
     seen: set[str] = set()
     for number, table in enumerate(tables, 1):
         if isinstance(table, dict):
-            ignored.extend(f"app {number}: {key}" for key in sorted(table.keys() - APP_KEYS))
+            ignored.extend(
+                f"app {number}: {_printable(key)}" for key in sorted(table.keys() - APP_KEYS)
+            )
         entry, problem = _entry(number, table, seen)
         if entry is not None:
             entries.append(entry)
         else:
-            skipped.append(problem)
+            skipped.append(_printable(problem))
     return ParsedCatalog(title, tuple(entries), tuple(skipped), tuple(ignored))
 
 

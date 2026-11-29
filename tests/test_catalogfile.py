@@ -75,6 +75,22 @@ build = "Other-x86_64.AppImage"
         with self.assertRaisesRegex(CatalogError, "UTF-8"):
             parse(b"format = 1\nname = '\xff'")
 
+    def test_reported_problems_never_carry_control_characters(self) -> None:
+        catalog = parse(
+            """
+format = 1
+"top\\u001b[2J" = 1
+[[app]]
+repo = "\\u001b[31mowner/evil\\r\\nOK"
+"key\\u009b1m" = 2
+"""
+        )
+        reported = [*catalog.skipped, *catalog.ignored]
+        self.assertEqual(len(reported), 3)
+        for text in reported:
+            self.assertFalse(any(ord(c) < 32 or 127 <= ord(c) < 160 for c in text), text)
+        self.assertIn("?[31mowner/evil??OK", catalog.skipped[0])
+
     def test_bad_entries_are_skipped_and_reported_while_good_ones_stay(self) -> None:
         catalog = parse(
             """
