@@ -939,6 +939,55 @@ class LibraryTests(unittest.TestCase):
             fetch.assert_not_called()
         self.assertNotIn(APP.id, self.library.records())
 
+    def test_existing_files_are_hashed_outside_the_lock_and_rechecked_cheaply(self) -> None:
+        self.install("1.0.0")
+        second = self.install("1.1.0")
+        self.library.rollback(APP)
+        real = hashlib.file_digest
+        held: list[bool] = []
+
+        def digest(handle, name):
+            other = Library(self.library.data_dir, self.library.apps_dir)
+            try:
+                with other._lock(timeout=0):
+                    held.append(False)
+            except ValueError:
+                held.append(True)
+            return real(handle, name)
+
+        with patch("appglider.install.library.hashlib.file_digest", side_effect=digest):
+            again = self.install("1.1.0")  # the kept copy is hashed, then reused
+        self.assertEqual(again.path, second.path)
+        self.assertEqual(held, [False])
+
+    def test_an_existing_file_with_another_checksum_is_kept(self) -> None:
+        self.install("1.0.0")
+        second = self.install("1.1.0")
+        self.library.rollback(APP)
+        second.path.write_bytes(appimage_bytes(b"tampered"))
+        with self.assertRaisesRegex(ValueError, "different checksum; it was kept"):
+            self.install("1.1.0")
+        self.assertEqual(second.path.read_bytes(), appimage_bytes(b"tampered"))
+
+    def test_an_existing_file_changed_after_hashing_is_not_activated(self) -> None:
+        first = self.install("1.0.0")
+        second = self.install("1.1.0")
+        self.library.rollback(APP)
+        real = Library._verify_existing
+
+        def verify(library, release, destination):
+            stamp = real(library, release, destination)
+            os.utime(destination, ns=(1, 1))  # changed between the hash and activation
+            return stamp
+
+        with (
+            patch.object(Library, "_verify_existing", verify),
+            self.assertRaisesRegex(ValueError, "existing version changed"),
+        ):
+            self.install("1.1.0")
+        self.assertEqual(self.library.scan()[APP.id].path, first.path)
+        self.assertTrue(second.path.is_file())
+
     def test_lock_waits_briefly_then_reports_another_launcher(self) -> None:
         with self.library._lock():
             with self.assertRaisesRegex(ValueError, "Another launcher"):

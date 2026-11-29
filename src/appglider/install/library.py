@@ -86,6 +86,32 @@ def _valid_version_folder(name: str) -> bool:
     return bool(re.fullmatch(VERSION, name) or re.fullmatch(LEGACY_FOLDER, name))
 
 
+# What a file's identity, size and change time were when it was hashed. Hashing runs outside
+# the library lock (a large AppImage takes longer than other changes wait for it), so the
+# result is trusted under the lock only while the stamp still matches.
+_Stamp = tuple[int, int, int]
+
+
+def _stamp(info: os.stat_result) -> _Stamp:
+    return info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _hash_file(path: Path) -> tuple[_Stamp, str]:
+    with path.open("rb") as handle:
+        before = _stamp(os.fstat(handle.fileno()))
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        if _stamp(os.fstat(handle.fileno())) != before:
+            raise OSError(f"{path.name} changed while it was read.")
+    return before, digest
+
+
+def _current_stamp(path: Path) -> _Stamp | None:
+    try:
+        return _stamp(path.stat())
+    except OSError:
+        return None
+
+
 @dataclass(frozen=True)
 class Orphan:
     """A library entry for an application this catalog does not currently know."""
@@ -161,6 +187,7 @@ class _InstallPlan:
     destination: Path
     exists: bool
     made_root: bool
+    stamp: _Stamp | None = None  # of `destination` when it existed and was verified
 
 
 # Folders next to an AppImage that its runtime uses as home and settings (portable mode).
@@ -1335,20 +1362,19 @@ class Library(ShortcutsMixin):
             if destination.is_symlink():
                 raise ValueError("The installed file is a symbolic link.")
             exists = destination.exists()
-            if exists:
-                self._verify_existing(release, destination)
         except BaseException:
             if made_root:
                 self._remove_empty_root(root)
             raise
         return _InstallPlan(root, old, destination, exists, made_root)
 
-    def _verify_existing(self, release: Release, destination: Path) -> None:
-        with destination.open("rb") as source:
-            digest = hashlib.file_digest(source, "sha256").hexdigest()
-        if digest != release.sha256 or destination.stat().st_size != release.size:
+    def _verify_existing(self, release: Release, destination: Path) -> _Stamp:
+        """Check a file already at `destination` is this release; runs outside the lock."""
+        stamp, digest = _hash_file(destination)
+        if digest != release.sha256 or stamp[1] != release.size:
             raise ValueError("The existing version has a different checksum; it was kept.")
         check_appimage(destination)
+        return stamp
 
     def _remove_empty_root(self, root: Path) -> None:
         # Drop the ownership marker and folder only when nothing else is left inside.
@@ -1373,6 +1399,8 @@ class Library(ShortcutsMixin):
         # The download runs outside the library lock so other changes are not blocked by it.
         with self._lock():
             plan = self._prepare_install(app, release)
+        if plan.exists:
+            plan = replace(plan, stamp=self._verify_existing(release, plan.destination))
         if plan.old and plan.exists and plan.old.path == plan.destination:
             check_cancel(cancel)
             return plan.old
@@ -1468,13 +1496,15 @@ class Library(ShortcutsMixin):
         try:
             version_dir.mkdir(exist_ok=True)
             if destination.exists():
-                if plan.exists:
-                    # Hashed when prepared; only re-check what could change cheaply.
-                    check_appimage(destination)
-                    if destination.stat().st_size != release.size:
-                        raise ValueError("The existing version changed; it was kept.")
-                else:
-                    self._verify_existing(release, destination)
+                # Hashed before the lock was taken; only a cheap re-check happens here.
+                if not plan.exists:
+                    raise ValueError(
+                        f"The library changed while {app.name} was downloading. "
+                        "Try the update again."
+                    )
+                if _current_stamp(destination) != plan.stamp:
+                    raise ValueError("The existing version changed; it was kept.")
+                check_appimage(destination)
             elif stage is not None:
                 os.replace(stage, destination)
                 created = True
@@ -1650,18 +1680,35 @@ class Library(ShortcutsMixin):
             raise ValueError("The version is not one AppGlider can read.")
         return version
 
-    def _same_file(self, digest: str, size: int) -> tuple[str, Path] | None:
+    @staticmethod
+    def _hash_installed(records: dict[str, Installed], size: int) -> dict[Path, tuple[_Stamp, str]]:
+        """Digests of the managed files of this size; runs outside the lock."""
+        hashed: dict[Path, tuple[_Stamp, str]] = {}
+        for record in records.values():
+            path = record.path
+            with contextlib.suppress(OSError):
+                if record.managed and path not in hashed and path.stat().st_size == size:
+                    hashed[path] = _hash_file(path)
+        return hashed
+
+    @staticmethod
+    def _hashed_digest(path: Path, size: int, hashed: dict[Path, tuple[_Stamp, str]]) -> str | None:
+        """The digest of `path` from `hashed`, under the lock; None when its size differs."""
+        stamp = _current_stamp(path)
+        if stamp is None or stamp[1] != size:
+            return None
+        known = hashed.get(path)
+        if known is None or known[0] != stamp:
+            raise ValueError("The library changed while the file was checked. Try again.")
+        return known[1]
+
+    def _same_file(
+        self, digest: str, size: int, hashed: dict[Path, tuple[_Stamp, str]]
+    ) -> tuple[str, Path] | None:
         """The app whose installed file has these exact contents, if any."""
         names = {app.id: app.name for app in self.apps}
         for app_id, record in self.records().items():
-            try:
-                if not record.managed or record.path.stat().st_size != size:
-                    continue
-                with record.path.open("rb") as handle:
-                    found = hashlib.file_digest(handle, "sha256").hexdigest()
-            except OSError:
-                continue
-            if found == digest:
+            if record.managed and self._hashed_digest(record.path, size, hashed) == digest:
                 return names.get(app_id, app_id), record.path
         return None
 
@@ -1702,12 +1749,14 @@ class Library(ShortcutsMixin):
         version = self._manual_version(version)
         png = normalise_icon(icon) if icon is not None else None
         digest = self._source_digest(source)
+        size = source.stat().st_size
+        hashed = self._hash_installed(self.records(), size)
         with self._lock():
             if len(self.apps) >= MAX_APPS:
                 raise ValueError(f"The library supports up to {MAX_APPS} apps.")
             if any(known.id == app.id for known in self.apps):
                 raise ValueError("This app is already in the library.")
-            same = self._same_file(digest, source.stat().st_size)
+            same = self._same_file(digest, size, hashed)
             if same is not None:
                 raise ValueError(f"{source.name} is already in the library as {same[0]}.")
             root = self.apps_dir.resolve() / app.id
@@ -1836,6 +1885,10 @@ class Library(ShortcutsMixin):
         if not valid_file_name(source.name):
             raise ValueError("Choose a file whose name ends in .AppImage.")
         digest = self._source_digest(source)
+        size = source.stat().st_size
+        hashed = self._hash_installed(
+            {key: value for key, value in self.records().items() if key == app.id}, size
+        )
         with self._lock():
             current = next((known for known in self.apps if known.id == app.id), None)
             if current is None or not current.manual:
@@ -1844,10 +1897,8 @@ class Library(ShortcutsMixin):
             if old is None or not old.managed:
                 raise ValueError(f"{current.name} is not installed.")
             root = self._owned(current, old.path)
-            if old.path.is_file() and old.path.stat().st_size == source.stat().st_size:
-                with old.path.open("rb") as handle:
-                    if hashlib.file_digest(handle, "sha256").hexdigest() == digest:
-                        raise ValueError("This is the file already in use.")
+            if self._hashed_digest(old.path, size, hashed) == digest:
+                raise ValueError("This is the file already in use.")
             folder = self._manual_folder(root, version, digest)
         self._require_closed(current, old.path, folder / source.name, "the new file")
         activated = False
