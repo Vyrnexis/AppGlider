@@ -83,7 +83,13 @@ class GitHubRedirect(HTTPRedirectHandler):
     ) -> Request | None:
         if not valid_url(newurl):
             raise ValueError("GitHub redirected to an untrusted download location.")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urlsplit(req.full_url).netloc != urlsplit(newurl).netloc:
+            # Credentials and cache validators belong to the host they were meant for.
+            for name in list(new.headers):
+                if name.lower() in ("authorization", "if-none-match"):
+                    del new.headers[name]
+        return new
 
 
 class NoRedirect(HTTPRedirectHandler):

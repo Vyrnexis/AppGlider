@@ -42,7 +42,8 @@ def use_token(token: str) -> None:
 
     def open_with_token(req: Request, host: str) -> Any:
         if host == "api.github.com":
-            req.add_header("Authorization", f"Bearer {token}")
+            # Unredirected, so a redirect to another host never carries the token.
+            req.add_unredirected_header("Authorization", f"Bearer {token}")
         return plain_open(req, host)
 
     http._open = open_with_token

@@ -151,6 +151,27 @@ class TokenTests(unittest.TestCase):
             check_catalog.http._open(Request("https://github.com/x"), "github.com")
         self.assertEqual(seen, {"api.github.com": "Bearer secret", "github.com": None})
 
+    def test_redirects_to_another_host_drop_credentials_and_validators(self) -> None:
+        import io
+        from email.message import Message
+        from urllib.request import Request
+
+        req = Request(
+            "https://api.github.com/repos/owner/app/releases/latest",
+            headers={"Authorization": "Bearer secret", "If-None-Match": '"e"', "User-Agent": "x"},
+        )
+        redirect = check_catalog.http.GitHubRedirect()
+        moved = redirect.redirect_request(
+            req, io.BytesIO(), 302, "Found", Message(), "https://github.com/owner/app"
+        )
+        self.assertIsNone(moved.get_header("Authorization"))
+        self.assertIsNone(moved.get_header("If-none-match"))
+        self.assertEqual(moved.get_header("User-agent"), "x")
+        same = redirect.redirect_request(
+            req, io.BytesIO(), 301, "Moved", Message(), "https://api.github.com/repositories/1"
+        )
+        self.assertEqual(same.get_header("Authorization"), "Bearer secret")
+
 
 if __name__ == "__main__":
     unittest.main()
