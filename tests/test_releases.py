@@ -215,6 +215,66 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn("https://api.github.com/0", entries)
         self.assertNotIn("https://api.github.com/big", entries)
 
+    def test_truncated_and_non_json_bodies_are_rejected_and_never_cached(self):
+        url = "https://api.github.com/repos/owner/app/releases/latest"
+        etags = self.cache / "etags.json"
+
+        def partial(*, length_attr=None, content_length=None, body=b'{"tag_name": "v1'):
+            headers = {"ETag": '"bad"'}
+            if content_length is not None:
+                headers["Content-Length"] = content_length
+            reply = Response(url, headers)
+            reply.write(body)
+            reply.seek(0)
+            if length_attr is not None:
+                reply.length = length_attr
+            return reply
+
+        with (
+            patch.object(http, "_ETAG_FILE", etags),
+            patch.object(http, "_ETAG_CACHE", None),
+        ):
+            for reply in (partial(length_attr=20), partial(content_length="100")):
+                with (
+                    patch.object(http, "request", return_value=reply),
+                    self.assertRaises(http.Unreachable),
+                ):
+                    http.read_metadata(url)
+                self.assertFalse(etags.exists())
+            with patch.object(http, "request", return_value=partial(body=b"<html>bad</html>")):
+                self.assertEqual(http.read_metadata(url), b"<html>bad</html>")
+            self.assertFalse(etags.exists())
+            http._remember_etag(url, '"good"', b'{"tag_name": "v1"}')
+            http._remember_etag(url, '"bad"', b"{truncated")
+            self.assertEqual(json.loads(etags.read_text())[url]["etag"], '"good"')
+            etags.write_text(json.dumps({url: {"etag": '"poison"', "body": "{truncated"}}))
+            with patch.object(
+                http, "request", return_value=partial(body=b'{"tag_name": "v2"}')
+            ) as req:
+                self.assertEqual(http.read_metadata(url), b'{"tag_name": "v2"}')
+                req.assert_called_once_with(url, etag="")
+
+        class TruncatedReply(io.BytesIO):
+            def __init__(self):
+                super().__init__(b"<feed>")
+                self.headers = {"ETag": 'W/"x"', "Content-Length": "50"}
+                self.length = 44
+
+            def __enter__(self):
+                return self
+
+            def geturl(self):
+                return "https://raw.githubusercontent.com/o/r/HEAD/a.png"
+
+        class TruncatedOpener:
+            def open(self, req, timeout):
+                return TruncatedReply()
+
+        with patch.object(http, "build_opener", return_value=TruncatedOpener()):
+            self.assertIsNone(http.feed_request("owner/repo", ""))
+            with self.assertRaises(http.Unreachable):
+                http.raw_bytes("owner/repo", "a.png", 100, Event())
+
     def test_download_rejects_a_mismatched_content_length_before_reading(self):
         response = Response("x", {"Content-Length": str(self.release.size + 1)})
         with patch.object(http, "request", return_value=response):

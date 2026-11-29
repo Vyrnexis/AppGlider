@@ -270,6 +270,21 @@ MAX_FEED = 8 * 1024 * 1024
 FEED_LINK = re.compile(r'<link[^>]*rel="alternate"[^>]*href="([^"]+)"')
 
 
+def _incomplete(response: Any, body: bytes) -> bool:
+    """True when the response declared more bytes than arrived before EOF."""
+    remaining = getattr(response, "length", None)
+    if type(remaining) is int and remaining > 0:
+        return True
+    headers = getattr(response, "headers", None)
+    length = headers.get("Content-Length") if headers is not None else None
+    if isinstance(length, str):
+        try:
+            return int(length) != len(body)
+        except ValueError:
+            return True
+    return False
+
+
 def _fetch(url: str, headers: dict[str, str], limit: int) -> tuple[bytes, str]:
     """Read a small GitHub web resource without the API.
 
@@ -282,6 +297,7 @@ def _fetch(url: str, headers: dict[str, str], limit: int) -> tuple[bytes, str]:
     try:
         with build_opener(GitHubRedirect()).open(req, timeout=20) as reply:
             body: bytes = reply.read(limit + 1)
+            incomplete = len(body) <= limit and _incomplete(reply, body)
             final: str = reply.geturl()
     except HTTPError as error:
         code = error.code
@@ -291,6 +307,8 @@ def _fetch(url: str, headers: dict[str, str], limit: int) -> tuple[bytes, str]:
         raise Unreachable from error
     if len(body) > limit:
         raise ValueError("The file is larger than the allowed size.")
+    if incomplete:
+        raise Unreachable
     return body, final
 
 
@@ -360,6 +378,8 @@ def feed_request(repo: str, etag: str) -> tuple[int, bytes, str] | None:
             body = reply.read(MAX_FEED + 1)
             if len(body) > MAX_FEED:
                 return None
+            if _incomplete(reply, body):
+                raise Unreachable
             return 200, body, reply.headers.get("ETag", "")
     except HTTPError as error:
         code = error.code
@@ -458,6 +478,15 @@ def _etag_entries() -> tuple[dict[str, Any], dict[str, int]]:
     return data, sizes
 
 
+def _valid_json(body: bytes) -> str | None:
+    try:
+        text = body.decode("utf-8")
+        json.loads(text)
+    except ValueError:
+        return None
+    return text
+
+
 def _remember_etag(url: str, etag: str | None, body: bytes) -> None:
     """Keep API bodies by ETag so a later 304 (free of rate limit) can reuse them."""
     global _ETAG_CACHE
@@ -465,12 +494,18 @@ def _remember_etag(url: str, etag: str | None, body: bytes) -> None:
         return
     with _ETAG_LOCK:
         entries, sizes = _etag_entries()
+        can_store = bool(etag and len(etag) <= 256 and len(body) <= ETAG_BODY_LIMIT)
+        if not can_store and url not in entries:
+            return
+        text = _valid_json(body)
+        if text is None:
+            return
         entries.pop(url, None)
         sizes.pop(url, None)
-        if etag and len(etag) <= 256 and len(body) <= ETAG_BODY_LIMIT:
-            with contextlib.suppress(UnicodeDecodeError):
-                entries[url] = {"etag": etag, "body": body.decode()}
-                sizes[url] = _entry_size(url, entries[url])
+        if can_store:
+            assert etag is not None
+            entries[url] = {"etag": etag, "body": text}
+            sizes[url] = _entry_size(url, entries[url])
         total = sum(sizes.values())
         while len(entries) > ETAG_ENTRIES or total > MAX_METADATA:
             oldest = next(iter(entries))
@@ -495,9 +530,12 @@ def read_metadata(url: str) -> bytes:
             and isinstance(stored.get("body"), str)
         ):
             stored = None
+        elif _valid_json(stored["body"].encode("utf-8")) is None:
+            stored = None
     try:
         with request(url, etag=stored["etag"] if stored else "") as response:
             data: bytes = response.read(MAX_METADATA + 1)
+            incomplete = len(data) <= MAX_METADATA and _incomplete(response, data)
             etag = response.headers.get("ETag") if hasattr(response, "headers") else None
     except HTTPError as error:
         if error.code == 304 and stored:
@@ -510,6 +548,8 @@ def read_metadata(url: str) -> bytes:
         raise Unreachable from error
     if len(data) > MAX_METADATA:
         raise MetadataTooLarge("The release metadata is too large.")
+    if incomplete:
+        raise Unreachable
     if urlsplit(url).netloc == "api.github.com":
         _remember_etag(url, etag, data)
     return data
