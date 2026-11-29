@@ -229,6 +229,8 @@ def paint_space_segments(
         return
     width = rect.width()
     height = rect.height()
+    if width <= 0 or height <= 0:
+        return
     radius = 3.0
     total_w = width * min(1.0, total_bytes / scale)
     if total_w <= 0:
@@ -257,16 +259,17 @@ def paint_space_segments(
         painter.drawRoundedRect(in_use_rect, r, r)
 
     if kept_rect is not None and kept_rect.width() > 0:
-        outline = QColor(accent)
-        outline.setAlphaF(0.4)
-        pen = QPen(outline, 1.0)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        brush = QBrush(accent, Qt.BrushStyle.BDiagPattern)
-        painter.setPen(pen)
-        painter.setBrush(brush)
         adjusted_rect = kept_rect.adjusted(0.5, 0.5, -0.5, -0.5)
-        r = min(radius, adjusted_rect.width() / 2, adjusted_rect.height() / 2)
-        painter.drawRoundedRect(adjusted_rect, r, r)
+        if adjusted_rect.width() > 0 and adjusted_rect.height() > 0:
+            outline = QColor(accent)
+            outline.setAlphaF(0.4)
+            pen = QPen(outline, 1.0)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            brush = QBrush(accent, Qt.BrushStyle.BDiagPattern)
+            painter.setPen(pen)
+            painter.setBrush(brush)
+            r = min(radius, adjusted_rect.width() / 2, adjusted_rect.height() / 2)
+            painter.drawRoundedRect(adjusted_rect, r, r)
 
 
 class SpaceBar(QWidget):

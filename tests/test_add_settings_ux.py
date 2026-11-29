@@ -12,7 +12,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import test_manual_apps as manual
 from catalog_fixture import APPS, stock
 from gui_helpers import close_window
-from PySide6.QtCore import QSettings, QStandardPaths, Qt
+from PySide6.QtCore import QRectF, QSettings, QStandardPaths, Qt
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 from test_file_flow import GuiBase
@@ -21,6 +22,7 @@ from test_repositories import CUSTOM, custom_release
 from appglider import APP_ICON
 from appglider.github.icons import IconCandidate, normalise_icon
 from appglider.install.library import Library
+from appglider.ui.controls import paint_space_segments
 from appglider.ui.pages import add_page as add_module
 from appglider.ui.pages.add_page import FILE_NOTE, start_folder
 from appglider.ui.pages.catalog_preview import CatalogPreviewDialog
@@ -421,6 +423,30 @@ class CatalogPreviewTests(unittest.TestCase):
         self.assertTrue(empty.add_button.isDefault())
         self.assertEqual(empty.add_button.text(), "Close")
         self.assertTrue(empty.add_button.isEnabled())
+
+    def test_paint_space_segments_guards_non_positive_rects(self) -> None:
+        image = QImage(200, 16, QImage.Format.Format_ARGB32)
+        painter = QPainter(image)
+        drawn: list[tuple[QRectF, float, float]] = []
+        try:
+            with patch.object(
+                painter,
+                "drawRoundedRect",
+                side_effect=lambda rect, rx, ry: drawn.append((rect, rx, ry)),
+            ):
+                blue = QColor("#3563d8")
+                paint_space_segments(painter, QRectF(0, 0, 200, 8), 190, 10, 8888, blue)
+                paint_space_segments(painter, QRectF(0, 0, 200, 0.5), 0, 100, 100, blue)
+                paint_space_segments(painter, QRectF(0, 0, 200, 0), 100, 0, 100, blue)
+                paint_space_segments(painter, QRectF(0, 0, 0, 8), 100, 100, 100, blue)
+        finally:
+            painter.end()
+        self.assertTrue(drawn)
+        for rect, rx, ry in drawn:
+            self.assertGreater(rect.width(), 0)
+            self.assertGreater(rect.height(), 0)
+            self.assertGreaterEqual(rx, 0)
+            self.assertGreaterEqual(ry, 0)
 
 
 if __name__ == "__main__":
