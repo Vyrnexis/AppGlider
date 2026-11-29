@@ -2,6 +2,7 @@
 
 from PySide6.QtCore import Property, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPaintEvent, QPalette, QPen
+from PySide6.QtGui import Qt as GuiQt
 from PySide6.QtWidgets import (
     QAbstractButton,
     QButtonGroup,
@@ -22,6 +23,13 @@ def repolish(widget: QWidget) -> None:
     """Re-apply the stylesheet after a dynamic property or object name changed."""
     widget.style().unpolish(widget)
     widget.style().polish(widget)
+
+
+def plain_tooltip(text: str) -> str:
+    """Escape tooltip text that Qt would treat as rich text so markup renders literally."""
+    if text and GuiQt.mightBeRichText(text):
+        return GuiQt.convertFromPlainText(text, Qt.WhiteSpaceMode.WhiteSpaceNormal)
+    return text
 
 
 class MessageBox(QMessageBox):

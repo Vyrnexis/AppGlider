@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from appglider.ui.controls import plain_tooltip
+
 ICON_SIZE = 64
 
 
@@ -41,7 +43,7 @@ class IconPickerDialog(QDialog):
             pixmap = QPixmap()
             pixmap.loadFromData(png, "PNG")
             item = QListWidgetItem(QIcon(pixmap), Path(name).name)
-            item.setToolTip(name)
+            item.setToolTip(plain_tooltip(name))
             item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
             self.icons.addItem(item)
         if icons:

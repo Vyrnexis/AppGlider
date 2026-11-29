@@ -153,6 +153,19 @@ class AddPageTests(GuiBase):
         self.assertEqual(page.icon_choices.currentIndex(), 2)
         self.assertEqual(page.selected_icon, png)
 
+    def test_add_page_build_and_icon_tooltips_escape_rich_text(self) -> None:
+        page = self.page
+        self.window.open_add_app()
+        page.show_build_choices((("*.AppImage", "<b>evil</b>.AppImage"),))
+        build_tip = page.build_combo.itemData(1, Qt.ItemDataRole.ToolTipRole)
+        self.assertNotIn("<b>", build_tip)
+        self.assertIn("&lt;b&gt;", build_tip)
+        png = normalise_icon(APP_ICON.read_bytes())
+        page.set_icon_options((IconCandidate("<b>icon</b>.png", png),))
+        icon_tip = page.icon_choices.itemData(0, Qt.ItemDataRole.ToolTipRole)
+        self.assertNotIn("<b>", icon_tip)
+        self.assertIn("&lt;b&gt;", icon_tip)
+
     def test_one_primary_button_and_a_tooltip_on_the_disabled_add(self) -> None:
         page = self.page
         self.window.open_add_app()

@@ -22,7 +22,7 @@ from test_library import APP, appimage_bytes, release_for
 from appglider.github.download import download
 from appglider.install.library import Installed, Library
 from appglider.instance import SingleInstance
-from appglider.ui.controls import WAIT_TIP, MessageBox
+from appglider.ui.controls import WAIT_TIP, MessageBox, plain_tooltip
 from appglider.ui.jobs import TaskResult
 from appglider.ui.rows import AppRow
 from appglider.ui.window import LauncherWindow, update_all_message, when_text
@@ -393,6 +393,18 @@ class AppRowTests(unittest.TestCase):
         row.set_state(installed, None, busy=True, working="updating")
         self.assertFalse(row.launch_action.isEnabled())
         self.assertEqual(row.launch_action.toolTip(), WAIT_TIP)
+
+    def test_untrusted_tooltips_escape_rich_text(self) -> None:
+        self.assertEqual(plain_tooltip("plain"), "plain")
+        evil = '<a href="http://x.test"><b>click</b></a>'
+        escaped = plain_tooltip(evil)
+        self.assertIn("&lt;a ", escaped)
+        self.assertNotIn("<a ", escaped)
+        row = AppRow(replace(APP, name="<b>Evil</b>", description="<img src=/x>"))
+        self.addCleanup(row.deleteLater)
+        self.assertNotIn("<b>", row.name_button.toolTip())
+        self.assertNotIn("<img", row.subtitle.toolTip())
+        self.assertNotIn("<b>", row.more_button.toolTip())
 
 
 if __name__ == "__main__":

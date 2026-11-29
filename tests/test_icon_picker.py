@@ -79,6 +79,13 @@ class IconPickerTests(unittest.TestCase):
                 choose_icon_candidate(self.parent, ICONS)
         delete.assert_called_once_with()
 
+    def test_icon_tooltip_escapes_rich_text(self) -> None:
+        dialog = IconPickerDialog([("<b>evil</b>.png", png("#ff0000"))], self.parent)
+        self.addCleanup(dialog.deleteLater)
+        tip = dialog.icons.item(0).toolTip()
+        self.assertNotIn("<b>", tip)
+        self.assertIn("&lt;b&gt;", tip)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -48,7 +48,7 @@ from appglider.github.icons import icon_pixmap
 from appglider.github.release_info import ReleaseInfo
 from appglider.install.library import Installed, previous_copy
 from appglider.ui.app_status import app_status, version_text
-from appglider.ui.controls import WAIT_TIP, repolish
+from appglider.ui.controls import WAIT_TIP, plain_tooltip, repolish
 
 
 def icon_label(app: App, size: int, path: Path | None = None) -> QLabel:
@@ -77,7 +77,7 @@ class ElidedLabel(QLabel):
 
     def set_full_text(self, text: str) -> None:
         self.full_text = text
-        self.setToolTip(text)
+        self.setToolTip(plain_tooltip(text))
         self.elide()
 
     def elide(self) -> None:
@@ -238,7 +238,7 @@ class AppRow(QFrame):
         self.name_button = name
         name.setObjectName("appName")
         name.setAccessibleName(f"View {app.name} details")
-        name.setToolTip(app.name)
+        name.setToolTip(plain_tooltip(app.name))
         name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         name.setCursor(Qt.CursorShape.PointingHandCursor)
         name.clicked.connect(lambda: self.details_requested.emit(app.id))
@@ -292,7 +292,7 @@ class AppRow(QFrame):
         more.setObjectName("rowMenu")
         more.setFixedSize(32, 32)
         more.setAccessibleName(f"More actions for {app.name}")
-        more.setToolTip(f"More actions for {app.name}")
+        more.setToolTip(plain_tooltip(f"More actions for {app.name}"))
         more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(more)
         menu.addAction("Open details").triggered.connect(
@@ -373,7 +373,7 @@ class AppRow(QFrame):
         if state not in CHIP_STATES:
             raise ValueError(f"Unknown chip state: {state}")
         self.chip.setText(text)
-        self.chip.setToolTip(tooltip)
+        self.chip.setToolTip(plain_tooltip(tooltip))
         self.chip.setAccessibleDescription(tooltip)
         if self.chip.property("state") != state:
             self.chip.setProperty("state", state)
@@ -442,9 +442,11 @@ class AppRow(QFrame):
                 version_text(installed.version) if installed.version else "—"
             )
             self.installed_version.setToolTip(
-                ("" if installed.version else "Version not reported by the file\n")
-                + f"Installed with AppGlider\n{installed.path}"
-                + ("\nPreview version" if installed.prerelease else "")
+                plain_tooltip(
+                    ("" if installed.version else "Version not reported by the file\n")
+                    + f"Installed with AppGlider\n{installed.path}"
+                    + ("\nPreview version" if installed.prerelease else "")
+                )
             )
         else:
             self.installed_version.setText("—")
@@ -485,7 +487,7 @@ class AppRow(QFrame):
         }[self.mode]
         self.action_button.setText(text)
         self.action_button.setAccessibleName(accessible)
-        self.action_button.setToolTip(tooltip)
+        self.action_button.setToolTip(plain_tooltip(tooltip))
         object_name = "primary" if self.mode in ("update", "build") else ""
         if self.action_button.objectName() != object_name:
             self.action_button.setObjectName(object_name)
@@ -509,7 +511,7 @@ class AppRow(QFrame):
     def set_reorder(self, enabled: bool, hint: str = "") -> None:
         """Show the drag handle: live when `enabled`, else dimmed with `hint` as its tooltip."""
         self.handle.locked = not enabled and bool(hint)
-        self.handle.setToolTip("Drag to reorder" if enabled else hint)
+        self.handle.setToolTip(plain_tooltip("Drag to reorder" if enabled else hint))
         self.handle.setCursor(
             Qt.CursorShape.OpenHandCursor if enabled else Qt.CursorShape.ArrowCursor
         )

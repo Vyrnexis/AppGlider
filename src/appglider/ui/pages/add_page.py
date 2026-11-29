@@ -36,7 +36,7 @@ from appglider.github.icons import (
 from appglider.github.release_info import remember_release
 from appglider.github.versions import architecture
 from appglider.install.place import FileDetails, describe_appimage
-from appglider.ui.controls import MessageBox, Segmented
+from appglider.ui.controls import MessageBox, Segmented, plain_tooltip
 from appglider.ui.errors import describe_error
 from appglider.ui.jobs import Task, TaskResult
 from appglider.ui.pages.app_page import (
@@ -404,7 +404,9 @@ class AddPage(QScrollArea):
         for pattern, filename in choices:
             self.build_combo.addItem(variant_label(pattern), pattern)
             self.build_combo.setItemData(
-                self.build_combo.count() - 1, filename, Qt.ItemDataRole.ToolTipRole
+                self.build_combo.count() - 1,
+                plain_tooltip(filename),
+                Qt.ItemDataRole.ToolTipRole,
             )
         self.build_combo.setCurrentIndex(max(0, self.build_combo.findData(selected)))
         self.build_combo.blockSignals(False)
@@ -899,7 +901,9 @@ class AddPage(QScrollArea):
         for icon in icons:
             self.icon_choices.addItem(Path(icon.name).name)
             self.icon_choices.setItemData(
-                self.icon_choices.count() - 1, icon.name, Qt.ItemDataRole.ToolTipRole
+                self.icon_choices.count() - 1,
+                plain_tooltip(icon.name),
+                Qt.ItemDataRole.ToolTipRole,
             )
         self.icon_choices.addItem("AppGlider default")
         select = select if 0 <= select < len(icons) else 0
