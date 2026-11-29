@@ -2,6 +2,16 @@
 
 What changed in each release of AppGlider, newest first. Releases up to 0.3.0 were published as AppHarbour. Full notes for each release are on the [Releases page](https://github.com/Vyrnexis/AppGlider/releases). Ideas that may come next are on the [roadmap](roadmap.md).
 
+## 1.0.3 — 29 November 2026
+
+- **Safer installs and updates.** If replacing an app fails, only the file AppGlider placed is undone. The previous copy is kept until it is no longer running, and reinstalling a missing file keeps it too. Files left behind by a crash or an interrupted download are cleaned up at startup, and uninstalling removes only AppGlider's own menu entries.
+- **Tighter security.** The connection that stops AppGlider opening twice is private to you and checks who is connecting. Your GitHub token is no longer sent when a download is redirected to another site, and text from catalog files and repositories is always shown as plain text.
+- **Steadier release checks.** Cached releases are kept when GitHub has a brief problem, moved repositories are noticed, each check shows its result as soon as it ends, and **Cancel** also stops retries.
+- **Quitting waits for unfinished work.** AppGlider waits for a file copy or catalog download before it closes, and quits by itself if a task finishes while you are being asked.
+- **Clearer messages.** Uninstall says when an app's portable data was kept, and a first download that fails says nothing was installed.
+- **Easier to use with a keyboard and in the light theme.** Every button shows a full focus ring, including **All** and **Installed** on the Library page, and the pin star is easier to see in the light theme.
+- Searching the library waits for a pause in typing, and the library is read once per scan, so large libraries feel quicker.
+
 ## 1.0.2 — 24 November 2026
 
 - **Release notes show in full** ([#17](https://github.com/Vyrnexis/AppGlider/issues/17)). Notes that fold their change list into a collapsible section, or mention something like `<repo>` as plain text, no longer show empty bullets or stop part way. The section's title becomes a bold line above its list.
