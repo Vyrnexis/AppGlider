@@ -104,7 +104,12 @@ def latest_release(app: App, cancel: Event, cache_dir: Path | None = None) -> Re
     except RateLimited:
         if cache_dir is not None:
             save_rate_limits(cache_dir)
-        release = pages.page_release(app, cancel)
+        try:
+            release = pages.page_release(app, cancel)
+        except RateLimited:
+            if cache_dir is not None:
+                save_rate_limits(cache_dir)  # the public pages' cooldown too
+            raise
         github_status.release_result("Public GitHub pages", app.repo, time.time())
     check_cancel(cancel)
     if cache_dir is not None:

@@ -234,7 +234,11 @@ def discover_releases(
         github_status.release_result("GitHub API", app.repo, info.checked_at)
     except http.RateLimited:
         http.save_rate_limits(cache_dir)
-        info = inspect_entries(app, pages.page_entries(app, cancel), cancel, public=True)
+        try:
+            info = inspect_entries(app, pages.page_entries(app, cancel), cancel, public=True)
+        except http.RateLimited:
+            http.save_rate_limits(cache_dir)  # the public pages' cooldown too
+            raise
         github_status.release_result("Public GitHub pages", app.repo, info.checked_at)
     check_cancel(cancel)
     with contextlib.suppress(OSError):

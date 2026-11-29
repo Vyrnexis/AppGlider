@@ -669,6 +669,22 @@ class ReleaseTests(unittest.TestCase):
             opener.assert_not_called()
             fallback.assert_called_once()
 
+    def test_a_rate_limited_public_fallback_saves_its_cooldown_too(self):
+        until = time.time() + 600
+
+        def limited(app, cancel):
+            http._RETRY_AFTER["github.com"] = until
+            raise http.RateLimited("github.com", until)
+
+        http._RETRY_AFTER["api.github.com"] = until
+        with (
+            patch.object(pages, "page_release", side_effect=limited),
+            self.assertRaises(http.RateLimited),
+        ):
+            download.latest_release(APP, Event(), self.cache)
+        saved = json.loads((self.cache / "limits.json").read_text())
+        self.assertEqual(saved["github.com"], until)
+
     def test_cache_write_failure_does_not_block_release_lookup(self):
         with (
             patch.object(assets, "api_release", return_value=self.release),
