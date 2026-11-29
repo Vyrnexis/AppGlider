@@ -39,7 +39,7 @@ class IconPickerDialog(QDialog):
         self.icons.setSpacing(4)
         for name, png in icons:
             pixmap = QPixmap()
-            pixmap.loadFromData(png)
+            pixmap.loadFromData(png, "PNG")
             item = QListWidgetItem(QIcon(pixmap), Path(name).name)
             item.setToolTip(name)
             item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)

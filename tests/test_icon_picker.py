@@ -63,6 +63,12 @@ class IconPickerTests(unittest.TestCase):
         self.assertFalse(dialog.use_button.isEnabled())
         self.assertIsNone(dialog.chosen())
 
+    def test_only_png_bytes_are_decoded(self) -> None:
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>'
+        dialog = IconPickerDialog([("vector.svg", svg)], self.parent)
+        self.addCleanup(dialog.deleteLater)
+        self.assertTrue(dialog.icons.item(0).icon().isNull())
+
 
 if __name__ == "__main__":
     unittest.main()
