@@ -281,12 +281,9 @@ def stylesheet(tokens: dict[str, str], accent: str, dark: bool) -> str:
             QLabel {{ background: transparent; }}
             QLabel#pageTitle {{ font-size: 20px; font-weight: 700; }}
             QLabel#welcomeTitle {{ font-size: 27px; font-weight: 650; }}
-            QLabel#sectionTitle {{ font-size: 18px; font-weight: 650; }}
             QLabel#spaceTotal {{ font-size: 20px; font-weight: 700; }}
-            QPushButton#compact {{ padding: 6px 12px; }}
-            QToolButton#checkNow, QToolButton#libraryOptions {{ padding: 0;
+            QToolButton#checkNow {{ padding: 0;
                 min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px; }}
-            QToolButton#libraryOptions {{ font-size: 16px; }}
             QFrame#sidebar {{ background: {surface}; border: none;
                 border-right: 1px solid {border}; }}
             QLabel#brand {{ font-size: 16px; font-weight: 700; }}
@@ -338,7 +335,6 @@ def stylesheet(tokens: dict[str, str], accent: str, dark: bool) -> str:
             QLabel#muted, QLabel#footer {{ color: {muted}; }}
             QLabel#footer {{ font-size: 12px; padding-top: 8px; }}
             QLabel#emptyState {{ font-size: 17px; color: {muted}; }}
-            QLabel#versionCaption {{ color: {muted}; font-size: 12px; }}
             QFrame#appList {{ background: {surface}; border: 1px solid {border};
                 border-radius: 10px; }}
             QFrame#appRow {{ background: transparent; border: none; }}
