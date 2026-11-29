@@ -140,12 +140,15 @@ hold, build, What's new or Versions.
   `<apps>/<id>/<version>/<file>.AppImage` under the usual `.appglider` marker, so Uninstall,
   Force close, launch options, icon, menu shortcut, pin and ordering work as for any install.
   The original is not changed. A file whose bytes (SHA-256) equal an installed file is refused.
-- **Name, version, icon** come from inside the AppImage (`read_identity` in
-  `install/desktopentry.py`, using the same `--appimage-extract` as menu details): the
-  `.desktop` file's `Name` and `X-AppImage-Version`, and its icon. The version falls back to the
-  file name (`release_version`), then to unknown (shown as `?`; the folder is
-  `0.0+<8 hex digits of the SHA-256>`). A file that is not executable is first copied to a
-  temporary executable file for this reading. The name can be edited before adding.
+- **Name, version, icon** are read from inside the chosen file by `describe_appimage`
+  (`install/place.py`), which extracts the `.desktop` file (`Name` and `X-AppImage-Version`)
+  and icon with `unsquashfs` at the squashfs offset in the ELF header — the picked AppImage is
+  never run. The version falls back to the file name (`release_version`), then to unknown
+  (shown as `?`; the folder is `0.0+<8 hex digits of the SHA-256>`). When `unsquashfs` is
+  unavailable or cannot read the image, the name and version come from the file name instead and
+  a note says so; only after the file is added (or replaced) does `read_identity`
+  (`install/desktopentry.py`) run `--appimage-extract` on the placed copy to fill in missing
+  details. The name can be edited before adding.
 - **Replace with a newer file…** (App page, Preferences) copies another file in, keeps the old
   one as the roll-back copy exactly as an update does (the copy before that is removed) and
   moves portable-mode folders with it. The repository entry's `file` follows the new name.
