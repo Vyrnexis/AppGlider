@@ -72,6 +72,7 @@ LOCK_WAIT_SECONDS = 3.0
 FORCE_CLOSE_GRACE = 2.0
 
 _T = TypeVar("_T")
+_Preference = TypeVar("_Preference", bool, str)
 
 
 def _is_stale_file(path: Path, now: float) -> bool:
@@ -203,17 +204,27 @@ class Library(ManualFilesMixin):
         self._catalog = (stamps, apps)
         return apps
 
-    def _save_build_variant(self, app_id: str, variant: str) -> None:
-        if not valid_build_variant(variant):
-            raise ValueError("Invalid AppImage build preference.")
-        path = self.data_dir / "build-preferences.json"
-        preferences = load_build_preferences(path)
-        if variant:
-            preferences[app_id] = variant
+    def _save_preference(
+        self,
+        file: str,
+        load: Callable[[Path], dict[str, _Preference]],
+        app_id: str,
+        value: _Preference,
+    ) -> None:
+        """Keep one app's choice in a preference file; a false or empty one is the default."""
+        path = self.data_dir / file
+        preferences = load(path)
+        if value:
+            preferences[app_id] = value
         else:
             preferences.pop(app_id, None)
         if preferences or path.exists():
             atomic_json(path, preferences)
+
+    def _save_build_variant(self, app_id: str, variant: str) -> None:
+        if not valid_build_variant(variant):
+            raise ValueError("Invalid AppImage build preference.")
+        self._save_preference("build-preferences.json", load_build_preferences, app_id, variant)
 
     def set_build_variant(self, app_id: str, variant: str) -> None:
         with self._lock():
@@ -224,14 +235,7 @@ class Library(ManualFilesMixin):
     def _save_release_preference(self, app_id: str, include: bool) -> None:
         if type(include) is not bool:
             raise ValueError("Invalid release preference.")
-        path = self.data_dir / "release-preferences.json"
-        preferences = load_release_preferences(path)
-        if include:
-            preferences[app_id] = True
-        else:
-            preferences.pop(app_id, None)
-        if preferences or path.exists():
-            atomic_json(path, preferences)
+        self._save_preference("release-preferences.json", load_release_preferences, app_id, include)
 
     def set_release_preference(self, app_id: str, include: bool) -> None:
         with self._lock():
@@ -242,14 +246,7 @@ class Library(ManualFilesMixin):
     def _save_update_hold(self, app_id: str, held: bool) -> None:
         if type(held) is not bool:
             raise ValueError("Invalid update hold.")
-        path = self.data_dir / "update-holds.json"
-        holds = load_update_holds(path)
-        if held:
-            holds[app_id] = True
-        else:
-            holds.pop(app_id, None)
-        if holds or path.exists():
-            atomic_json(path, holds)
+        self._save_preference("update-holds.json", load_update_holds, app_id, held)
 
     def set_update_hold(self, app_id: str, held: bool) -> None:
         with self._lock():
@@ -324,10 +321,7 @@ class Library(ManualFilesMixin):
         with self._lock():
             if app not in self.apps:
                 raise ValueError("This repository is not in the library.")
-            directory = self.data_dir / "icons"
-            if directory.is_symlink():
-                raise ValueError("The icon folder is a symbolic link; it was left untouched.")
-            atomic_bytes(directory / f"{app.id}.png", png)
+            self._write_icon(app, png)
 
     def _write_icon(self, app: App, png: bytes) -> None:
         directory = self.data_dir / "icons"
@@ -1393,11 +1387,7 @@ class Library(ManualFilesMixin):
                 self._metadata_path(app).unlink(missing_ok=True)
             shortcut = self.desktop_dir / f"appglider-{app.id}.desktop"
             try:
-                if (
-                    not shortcut.is_symlink()
-                    and shortcut.is_file()
-                    and "X-AppGlider=true" in shortcut.read_text().splitlines()
-                ):
+                if self._owned_shortcut(shortcut):
                     shortcut.unlink()
             except OSError as error:
                 errors.append(f"{shortcut}: {error}")
