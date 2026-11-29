@@ -15,7 +15,7 @@ from unittest.mock import Mock, PropertyMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from catalog_fixture import APPS, STARTER_ENTRIES, stock
-from gui_helpers import close_window
+from gui_helpers import close_window, search
 from PySide6.QtCore import (
     QCoreApplication,
     QEvent,
@@ -494,9 +494,9 @@ class LibraryTests(unittest.TestCase):
             [action.text() for action in window.tray_apps_menu.actions()],
             [APPS[3].name, APP.name],
         )
-        window.search.setText("craft")
+        search(window, "craft")
         self.assertEqual(self.shown()[0], APPS[3].id)
-        window.search.setText(APP.name)
+        search(window, APP.name)
         self.assertEqual(self.shown(), [APP.id])
 
     def test_unreadable_pinned_settings_mean_nothing_is_pinned(self) -> None:
@@ -761,11 +761,11 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue(handle.isVisibleTo(row))
         self.assertEqual(handle.toolTip(), "Drag to reorder")
         icon_x = row.icon.x()
-        window.search.setText(row.app.name)
+        search(window, row.app.name)
         self.qt.processEvents()
         self.assertTrue(handle.isHidden())
         self.assertEqual(row.icon.x(), icon_x)  # the hidden handle keeps its space
-        window.search.clear()
+        search(window, "")
         self.qt.processEvents()
         self.assertTrue(handle.isVisibleTo(row))
         start = QPoint(7, 14)
@@ -812,9 +812,9 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual(self.settings.value("library/order"), order)
             self.assertTrue(keep.hasFormat(ORDER_MIME))
 
-        window.search.setText("craft")
+        search(window, "craft")
         assert_disabled()
-        window.search.clear()
+        search(window, "")
         self.assertTrue(window.reorder_enabled())
         self.assertTrue(window.cards[names[1]].move_up_action.isEnabled())
         window.filter_installed.click()
@@ -1277,19 +1277,30 @@ class LibraryTests(unittest.TestCase):
                 self.assertFalse(self.window.cards[app.id].shortcut_action.isEnabled())
 
     def test_search_by_name_description_repository_and_clear(self) -> None:
-        self.window.search.setText("  SOLIDcraft  ")
+        search(self.window, "  SOLIDcraft  ")
         self.assertEqual(self.visible_ids(), {"solidcraft"})
-        self.window.search.setText("CAD")
+        search(self.window, "CAD")
         self.assertEqual(self.visible_ids(), {"cadcraft", "solidcraft"})
-        self.window.search.setText("tangency-labs")
+        search(self.window, "tangency-labs")
         self.assertEqual(self.visible_ids(), {"solidcraft"})
-        self.window.search.setText("no matching app")
+        search(self.window, "no matching app")
         self.assertFalse(self.visible_ids())
         self.assertTrue(self.window.empty.isVisible())
         self.assertIn("No apps match", self.window.empty.text())
-        self.window.search.clear()
+        search(self.window, "")
         self.assertEqual(len(self.visible_ids()), 14)
         self.assertFalse(self.window.empty.isVisible())
+
+    def test_typing_a_search_refreshes_once_after_a_pause(self) -> None:
+        window = self.window
+        window.search_timer.timeout.disconnect()
+        refreshed = Mock()
+        window.search_timer.timeout.connect(refreshed)
+        for text in ("s", "so", "sol"):
+            window.search.setText(text)
+        refreshed.assert_not_called()
+        search(window, "soli")
+        refreshed.assert_called_once()
 
     def test_empty_filters_and_return_to_library(self) -> None:
         self.assertEqual(self.window.filter_all.text(), "All")
@@ -1420,7 +1431,7 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(card.installed_version.text(), "v0.16.1")
         self.assertEqual(card.chip.text(), "↑ v0.16.2")
 
-        self.window.search.setText("photocraft")
+        search(self.window, "photocraft")
         self.assertFalse(self.visible_ids())
         self.assertEqual(self.window.library_count.text(), "14")
         self.assertEqual(self.window.filter_installed.text(), "Installed (1)")
@@ -1444,7 +1455,7 @@ class LibraryTests(unittest.TestCase):
                 self.assertLessEqual(row.geometry().right(), self.window.app_list.width())
                 if index:
                     self.assertGreaterEqual(row.y(), rows[index - 1].geometry().bottom())
-        self.window.search.setText("PhotoCraft")
+        search(self.window, "PhotoCraft")
         self.assertIs(self.window.app_list.rows[0], first_row)
 
     def test_row_controls_stay_in_one_line_at_narrow_and_wide_widths(self) -> None:

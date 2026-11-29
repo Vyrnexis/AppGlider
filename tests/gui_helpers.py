@@ -3,7 +3,18 @@
 from unittest.mock import patch
 
 from PySide6.QtCore import QCoreApplication, QEvent, QThreadPool
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
+
+
+def search(window, text):
+    """Type a search and wait until the list has followed it."""
+    window.search.setText(text)
+    for _ in range(500):
+        if not window.search_timer.isActive():
+            return
+        QTest.qWait(10)
+    raise AssertionError("The search was not applied")
 
 
 def close_window(window):

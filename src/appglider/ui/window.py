@@ -129,6 +129,7 @@ SORT_TIP = "Sort A–Z. To set your own order, drag rows by their handle."
 FIRST_HIDE_KEY = "tray/hint-seen"
 # Waits before automatic checks retry when GitHub was unreachable, e.g. at login.
 OFFLINE_RETRY_SECONDS = (15, 30, 60, 120, 300)
+SEARCH_DELAY_MS = 120  # the pause in typing after which the list follows the search
 
 
 class OrphansDialog(QDialog):
@@ -359,7 +360,12 @@ class LauncherWindow(TrayMixin):
         self.build_welcome(layout)
         self.build_footer(body_layout)
         self.cards: dict[str, AppRow] = {}
-        self.search.textChanged.connect(self.refresh)
+        # A refresh does more than filter the rows, so it waits for a pause in typing.
+        self.search_timer = QTimer(self)
+        self.search_timer.setSingleShot(True)
+        self.search_timer.setInterval(SEARCH_DELAY_MS)
+        self.search_timer.timeout.connect(self.refresh)
+        self.search.textChanged.connect(lambda text: self.search_timer.start())
         self.filter_installed.toggled.connect(self.refresh)
         QApplication.styleHints().colorSchemeChanged.connect(self.system_theme_changed)
         self.build_tray()

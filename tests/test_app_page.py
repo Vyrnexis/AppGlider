@@ -14,7 +14,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from catalog_fixture import APPS, stock
-from gui_helpers import close_window
+from gui_helpers import close_window, search
 from PySide6.QtCore import QSettings, Qt, QThreadPool, QUrl
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
@@ -169,7 +169,7 @@ class AppPageTests(unittest.TestCase):
         window = self.window
         self.install("1.0.0")
         window.filter_installed.setChecked(True)
-        window.search.setText("photo")
+        search(window, "photo")
         self.qt.processEvents()
         self.assertEqual([row.app.id for row in window.app_list.rows], [APP.id])
         window.cards[APP.id].details_requested.emit(APP.id)

@@ -13,7 +13,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from catalog_fixture import stock
-from gui_helpers import close_window
+from gui_helpers import close_window, search
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QCheckBox, QMessageBox
@@ -298,7 +298,7 @@ class WindowBehaviourTests(WindowCase):
 
     def test_escape_clears_a_search_before_anything_else(self) -> None:
         self.window.search.setFocus()
-        self.window.search.setText("zzz")
+        search(self.window, "zzz")
         self.window.go_back()
         self.assertEqual(self.window.search.text(), "")
 
