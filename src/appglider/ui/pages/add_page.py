@@ -394,6 +394,8 @@ class AddPage(QScrollArea):
             self.build_combo.clear()
             self.build_combo.blockSignals(False)
             self.build_group.hide()
+        if self.task is None and not self.reading_file:
+            self.set_busy(False)
 
     def show_build_choices(self, choices: tuple[tuple[str, str], ...], selected: str = "") -> None:
         self.build_combo.blockSignals(True)

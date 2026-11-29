@@ -203,6 +203,27 @@ class AddPageTests(GuiBase):
         page.release_channel.setCurrentIndex(1, notify=True)
         self.assertEqual(page.status.text(), "Release channel changed. Inspect again.")
         self.assertFalse(page.install_button.isEnabled())
+        self.assertEqual(page.inspect_button.objectName(), "primary")
+        self.assertEqual(page.install_button.objectName(), "")
+        self.assertIn("Look up an app", page.add_button.toolTip())
+        self.assertIn("Look up an app", page.install_button.toolTip())
+
+    def test_editing_url_or_name_after_lookup_restores_primary_and_tooltips(self) -> None:
+        page = self.page
+        for edit in (
+            lambda: page.url.setText("https://github.com/owner/other"),
+            lambda: page.name.setText("Renamed"),
+        ):
+            self.look_up()
+            self.assertEqual(page.install_button.objectName(), "primary")
+            edit()
+            self.assertEqual(page.inspect_button.objectName(), "primary")
+            self.assertEqual(page.install_button.objectName(), "")
+            self.assertEqual(page.add_button.objectName(), "")
+            self.assertFalse(page.add_button.isEnabled())
+            self.assertFalse(page.install_button.isEnabled())
+            self.assertIn("Look up an app", page.add_button.toolTip())
+            self.assertIn("Look up an app", page.install_button.toolTip())
 
     def test_enter_in_the_name_field_adds_when_ready(self) -> None:
         page = self.page
