@@ -1,4 +1,4 @@
-"""The Settings page: appearance, updates, catalogs, storage, GitHub status and About.
+"""The Settings page: General, Updates, Catalogs, Storage and About.
 
 Every control saves as it changes; there is no Save or Cancel.
 """
