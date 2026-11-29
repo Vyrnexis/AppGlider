@@ -51,6 +51,13 @@ class GitHubStatusTests(unittest.TestCase):
                 self.assertFalse(limited)
             opener.return_value.open.assert_called_once()
 
+    def test_a_slow_older_answer_does_not_raise_the_remaining_count(self):
+        github_status.observe_headers({**self.headers, "X-RateLimit-Remaining": "0"})
+        github_status.observe_headers({**self.headers, "X-RateLimit-Remaining": "1"})
+        self.assertEqual(github_status.allowance(), (0, 60))
+        github_status.observe_headers({**self.headers, "X-RateLimit-Reset": "1700"})
+        self.assertEqual(github_status.allowance(), (48, 60))  # a new window starts over
+
     def test_quota_is_plentiful_only_while_a_large_fresh_count_is_known(self):
         self.assertFalse(github_status.quota_plentiful())
         github_status.observe_headers(self.headers)

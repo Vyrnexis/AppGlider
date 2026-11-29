@@ -30,6 +30,9 @@ RETRY_STATUSES = (500, 502, 503, 504)
 _RETRY_AFTER: dict[str, float] = {}
 
 
+_RETRY_LOCK = Lock()
+
+
 ETAG_ENTRIES = 200
 
 
@@ -150,8 +153,10 @@ def request(url: str, *, method: str = "GET", etag: str = "", cancel: Event | No
     if not valid_url(url):
         raise ValueError("Refusing an untrusted download location.")
     host = urlsplit(url).netloc
-    if _RETRY_AFTER.get(host, 0) > time.time():
-        raise RateLimited(host, _RETRY_AFTER[host])
+    with _RETRY_LOCK:
+        retry_at = _RETRY_AFTER.get(host, 0)
+    if retry_at > time.time():
+        raise RateLimited(host, retry_at)
     headers = {"User-Agent": f"AppGlider/{APP_VERSION}"}
     if etag:
         headers["If-None-Match"] = etag
@@ -215,7 +220,8 @@ def _open(req: Request, host: str) -> Any:
                 with contextlib.suppress(ValueError, TypeError):
                     retry_at = max(retry_at, now + float(error.headers.get("Retry-After", 0)))
                 retry_at = min(retry_at, now + 24 * 60 * 60)
-                _RETRY_AFTER[host] = retry_at
+                with _RETRY_LOCK:
+                    _RETRY_AFTER[host] = retry_at
                 error.close()
                 raise RateLimited(host, retry_at) from error
             error.close()
@@ -513,9 +519,10 @@ def _valid_json(body: bytes) -> str | None:
 def _remember_etag(url: str, etag: str | None, body: bytes) -> None:
     """Keep API bodies by ETag so a later 304 (free of rate limit) can reuse them."""
     global _ETAG_CACHE
-    if _ETAG_FILE is None:
-        return
     with _ETAG_LOCK:
+        path = _ETAG_FILE
+        if path is None:
+            return
         entries, sizes = _etag_entries()
         can_store = bool(etag and len(etag) <= 256 and len(body) <= ETAG_BODY_LIMIT)
         if not can_store and url not in entries:
@@ -536,11 +543,11 @@ def _remember_etag(url: str, etag: str | None, body: bytes) -> None:
             total -= sizes.pop(oldest)
         try:
             # Compact, as _entry_size counts it, so a full cache still fits MAX_METADATA.
-            atomic_bytes(_ETAG_FILE, json.dumps(entries).encode("utf-8"))
+            atomic_bytes(path, json.dumps(entries).encode("utf-8"))
         except OSError:
             _ETAG_CACHE = None
         else:
-            _ETAG_CACHE = (_ETAG_FILE, file_stamp(_ETAG_FILE), entries, sizes)
+            _ETAG_CACHE = (path, file_stamp(path), entries, sizes)
 
 
 def read_metadata(url: str, cancel: Event | None = None) -> bytes:
@@ -593,7 +600,8 @@ def file_stamp(path: Path) -> tuple[int, int, int] | None:
 def restore_rate_limits(cache_dir: Path) -> None:
     # Also marks where API ETags are kept, since every discovery path calls this first.
     global _ETAG_FILE
-    _ETAG_FILE = cache_dir / "etags.json"
+    with _ETAG_LOCK:
+        _ETAG_FILE = cache_dir / "etags.json"
     try:
         limits_path = cache_dir / "limits.json"
         if limits_path.stat().st_size <= MAX_METADATA:
@@ -605,18 +613,21 @@ def restore_rate_limits(cache_dir: Path) -> None:
                         and type(until) in (int, float)
                         and 0 < until - time.time() <= 24 * 60 * 60
                     ):
-                        _RETRY_AFTER[host] = max(_RETRY_AFTER.get(host, 0), until)
+                        with _RETRY_LOCK:
+                            _RETRY_AFTER[host] = max(_RETRY_AFTER.get(host, 0), until)
     except (OSError, ValueError, TypeError):
         pass
 
 
 def save_rate_limits(cache_dir: Path) -> None:
+    with _RETRY_LOCK:
+        limits = dict(_RETRY_AFTER)
     with contextlib.suppress(OSError):
-        atomic_json(cache_dir / "limits.json", dict(_RETRY_AFTER))
+        atomic_json(cache_dir / "limits.json", limits)
 
 
 def github_request_status() -> tuple[str, str, bool]:
-    return github_status.describe(
-        api_retry=_RETRY_AFTER.get("api.github.com", 0),
-        public_retry=_RETRY_AFTER.get("github.com", 0),
-    )
+    with _RETRY_LOCK:
+        api_retry = _RETRY_AFTER.get("api.github.com", 0)
+        public_retry = _RETRY_AFTER.get("github.com", 0)
+    return github_status.describe(api_retry=api_retry, public_retry=public_retry)

@@ -68,6 +68,9 @@ def observe_headers(headers: Mapping[str, str]) -> None:
     if not (0 <= remaining <= limit <= 10**9 and 0 < reset_at <= time.time() + 86400):
         return
     with _lock:
+        if reset_at == _status.reset_at and _status.remaining is not None:
+            # Answers can finish out of order; the lowest count is the newest.
+            remaining = min(remaining, _status.remaining)
         _status = replace(_status, remaining=remaining, limit=limit, reset_at=reset_at)
 
 
