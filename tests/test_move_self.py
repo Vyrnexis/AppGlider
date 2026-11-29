@@ -248,7 +248,7 @@ class MoveSelfTests(unittest.TestCase):
         started: list[tuple[Path, str]] = []
         with (
             patch("appglider.install.self_update.running_image", return_value=self.image),
-            patch("appglider.ui.window.running", return_value=False),
+            patch("appglider.ui.self_updating.running", return_value=False),
             patch.object(
                 self.window, "start_image", side_effect=lambda p, n: started.append((p, n))
             ),
@@ -269,7 +269,7 @@ class MoveSelfTests(unittest.TestCase):
 
         with (
             patch("appglider.install.self_update.running_image", return_value=self.image),
-            patch("appglider.ui.window.place_appimage", side_effect=cancel_then_place),
+            patch("appglider.ui.self_updating.place_appimage", side_effect=cancel_then_place),
             patch.object(self.window, "start_image") as start,
         ):
             self.click_move()
@@ -296,7 +296,7 @@ class MoveSelfTests(unittest.TestCase):
         (self.apps / NAME).write_bytes(appimage_bytes(b"older"))
         with (
             patch("appglider.install.self_update.running_image", return_value=self.image),
-            patch("appglider.ui.window.running", return_value=True),
+            patch("appglider.ui.self_updating.running", return_value=True),
             patch.object(self.window, "start_image") as start,
             patch("appglider.ui.window.MessageBox.warning") as warning,
         ):

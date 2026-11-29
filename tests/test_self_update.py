@@ -710,7 +710,7 @@ class WindowTests(unittest.TestCase):
         self.opened: list[str] = []
         stack.enter_context(
             patch(
-                "appglider.ui.window.QDesktopServices.openUrl",
+                "appglider.ui.self_updating.QDesktopServices.openUrl",
                 side_effect=lambda url: self.opened.append(url.toString()),
             )
         )
@@ -1279,7 +1279,7 @@ class WindowTests(unittest.TestCase):
         self.ready_window()
         with (
             patch.object(type(window.checks), "busy", new_callable=PropertyMock) as busy,
-            patch("appglider.ui.window.subprocess.Popen") as popen,
+            patch("appglider.ui.self_updating.subprocess.Popen") as popen,
         ):
             busy.return_value = True
             window.refresh()
@@ -1300,7 +1300,7 @@ class WindowTests(unittest.TestCase):
         self.ready_window()
         with (
             patch.dict(os.environ, {"APPIMAGE": "/old.AppImage", "APPDIR": "/old", "HOME": "/h"}),
-            patch("appglider.ui.window.subprocess.Popen") as popen,
+            patch("appglider.ui.self_updating.subprocess.Popen") as popen,
             patch.object(window, "quit_launcher") as quit_launcher,
         ):
             window.self_update_button.click()
@@ -1322,7 +1322,7 @@ class WindowTests(unittest.TestCase):
         self.new_image.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
         self.new_image.chmod(0o755)
         with (
-            patch("appglider.ui.window.check_appimage"),
+            patch("appglider.ui.self_updating.check_appimage"),
             patch.object(window, "quit_launcher") as quit_launcher,
         ):
             window.self_update_button.click()
@@ -1338,7 +1338,7 @@ class WindowTests(unittest.TestCase):
         self.ready_window()
         with (
             patch(
-                "appglider.ui.window.subprocess.Popen",
+                "appglider.ui.self_updating.subprocess.Popen",
                 side_effect=PermissionError("Permission denied"),
             ),
             patch.object(window, "quit_launcher") as quit_launcher,
@@ -1359,7 +1359,7 @@ class WindowTests(unittest.TestCase):
         for damage in (self.new_image.unlink, lambda: self.new_image.write_bytes(b"junk")):
             damage()
             with (
-                patch("appglider.ui.window.subprocess.Popen") as process,
+                patch("appglider.ui.self_updating.subprocess.Popen") as process,
                 patch.object(window, "quit_launcher") as quit_launcher,
                 patch("appglider.ui.window.MessageBox.warning") as warning,
             ):
@@ -1373,7 +1373,7 @@ class WindowTests(unittest.TestCase):
         window = self.window
         self.ready_window()
         with (
-            patch("appglider.ui.window.subprocess.Popen") as process,
+            patch("appglider.ui.self_updating.subprocess.Popen") as process,
             patch.object(window, "quit_launcher") as quit_launcher,
         ):
             window.task = object()  # type: ignore[assignment]
