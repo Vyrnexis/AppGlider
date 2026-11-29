@@ -49,6 +49,7 @@ from appglider.github.release_info import ReleaseInfo
 from appglider.install.library import Installed, previous_copy
 from appglider.ui.app_status import app_status, version_text
 from appglider.ui.controls import WAIT_TIP, plain_tooltip, repolish
+from appglider.ui.theme import THEMES
 
 
 def icon_label(app: App, size: int, path: Path | None = None) -> QLabel:
@@ -122,7 +123,8 @@ class StatusMessage(QLabel):
 class DragHandle(QWidget):
     """Six dots at the start of a row that show it can be dragged, and start the drag."""
 
-    colours = ("#6c7381", "#9aa1ae")  # idle and hover; apply_theme sets them from the tokens
+    # Idle and hover; apply_theme replaces these with the current theme's tokens.
+    colours = (THEMES["Dark"]["faint"], THEMES["Dark"]["muted"])
 
     def __init__(self, row: "AppRow") -> None:
         super().__init__()
