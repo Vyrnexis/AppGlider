@@ -189,6 +189,19 @@ class MoveSelfTests(unittest.TestCase):
             self.page.apply_folder()
             self.assertFalse(self.page.move_row.isHidden())
 
+    def test_moving_applies_a_typed_folder_before_checking_move_source(self) -> None:
+        with (
+            patch("appglider.install.self_update.running_image", return_value=self.image),
+            patch("appglider.ui.pages.settings_page.MessageBox.question") as ask,
+            patch.object(self.window, "move_self") as move,
+        ):
+            self.page.folder.setText(str(self.image.parent))
+            self.page.move_self()
+        ask.assert_not_called()
+        move.assert_not_called()
+        self.assertEqual(self.page.applied_folder, str(self.image.parent))
+        self.assertTrue(self.page.move_row.isHidden())
+
     def click_move(self, answer=QMessageBox.StandardButton.Yes):
         with patch(
             "appglider.ui.pages.settings_page.MessageBox.question", return_value=answer

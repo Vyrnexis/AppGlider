@@ -1107,13 +1107,13 @@ class SettingsPage(QWidget):
             )
 
     def move_self(self) -> None:
+        if not self.apply_folder():
+            return
         image = self.move_source()
         if image is None:
             return
         if self.launcher.checks.busy:
             self.say("Wait for the update check to finish, then try again.")
-            return
-        if not self.apply_folder():
             return
         folder = Path(self.applied_folder).expanduser()
         text = (
