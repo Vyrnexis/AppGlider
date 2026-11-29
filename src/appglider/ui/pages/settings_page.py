@@ -944,7 +944,7 @@ class SettingsPage(QWidget):
         if self.launcher.busy:
             return
         path, _ = QFileDialog.getOpenFileName(
-            self, "Import catalog", "", "AppGlider catalogs (*.toml);;All files (*)"
+            self.window(), "Import catalog", "", "AppGlider catalogs (*.toml);;All files (*)"
         )
         if path:
             self.import_from(Path(path))
@@ -1009,7 +1009,7 @@ class SettingsPage(QWidget):
         except (OSError, ValueError) as error:
             self.say_catalog(f"Cannot import {name}: {describe_error(error)}", error=True)
             return False
-        preview = CatalogPreviewDialog(catalog, plan, self)
+        preview = CatalogPreviewDialog(catalog, plan, self.window())
         accepted = preview.exec() == QDialog.DialogCode.Accepted
         preview.deleteLater()
         if not plan.new:
@@ -1034,7 +1034,10 @@ class SettingsPage(QWidget):
         if self.launcher.busy:
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export catalog", "appglider-catalog.toml", "AppGlider catalogs (*.toml)"
+            self.window(),
+            "Export catalog",
+            "appglider-catalog.toml",
+            "AppGlider catalogs (*.toml)",
         )
         if not path:
             return
@@ -1050,7 +1053,7 @@ class SettingsPage(QWidget):
 
     def browse(self) -> None:
         folder = QFileDialog.getExistingDirectory(
-            self, "Choose AppImage folder", self.folder.text()
+            self.window(), "Choose AppImage folder", self.folder.text()
         )
         if folder:
             self.folder.setText(folder)
@@ -1141,6 +1144,6 @@ class SettingsPage(QWidget):
         )
         if (folder / image.name).exists():
             text += f" The copy of {image.name} already in that folder is replaced."
-        answer = MessageBox.question(self, "Move AppGlider here?", text)
+        answer = MessageBox.question(self.window(), "Move AppGlider here?", text)
         if answer == QMessageBox.StandardButton.Yes:
             self.launcher.move_self(Path(self.applied_folder).expanduser())

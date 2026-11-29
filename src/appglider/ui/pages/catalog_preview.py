@@ -50,9 +50,10 @@ class CatalogPreviewDialog(QDialog):
         self.details.setReadOnly(True)
         self.details.setAccessibleName("Catalog contents")
         layout.addWidget(self.details, stretch=1)
-        note = QLabel("Nothing is installed. Apps are added to your library only.")
-        note.setObjectName("muted")
-        layout.addWidget(note)
+        if plan.new:
+            note = QLabel("Nothing is installed. Apps are added to your library only.")
+            note.setObjectName("muted")
+            layout.addWidget(note)
         if plan.new:
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
             self.add_button = buttons.addButton(

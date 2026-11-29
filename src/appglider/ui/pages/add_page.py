@@ -343,7 +343,7 @@ class AddPage(QScrollArea):
             inspected = self.release is not None
             self.invalidate_preview(clear_icons=False)
             if inspected:
-                self.say("Release channel changed. Inspect again.")
+                self.say("Release channel changed. Look up again.")
 
     @property
     def ready(self) -> bool:
@@ -665,7 +665,7 @@ class AddPage(QScrollArea):
         if self.task is not None or not self.adding or self.launcher.task is not None:
             return
         path, _ = QFileDialog.getOpenFileName(
-            self,
+            self.window(),
             "Choose an AppImage",
             start_folder(),
             "AppImage files (*.AppImage *.appimage);;All files (*)",
@@ -807,7 +807,9 @@ class AddPage(QScrollArea):
         app = result.added
         if result.warnings:
             MessageBox.warning(
-                self, "An install command needs a look", "\n\n".join(result.warnings.values())
+                self.window(),
+                "An install command needs a look",
+                "\n\n".join(result.warnings.values()),
             )
         if self.closing:
             # The page was left meanwhile, but the app is in the library: tell the window.
@@ -924,7 +926,10 @@ class AddPage(QScrollArea):
         if self.task is not None or self.icon_target is None:
             return
         path, _ = QFileDialog.getOpenFileName(
-            self, "Choose application icon", start_folder(), "Application icons (*.png *.svg)"
+            self.window(),
+            "Choose application icon",
+            start_folder(),
+            "Application icons (*.png *.svg)",
         )
         if not path:
             return

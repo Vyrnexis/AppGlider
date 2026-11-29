@@ -24,6 +24,7 @@ from appglider.github.http import RepositoryMoved
 from appglider.github.icons import IconCandidate, normalise_icon
 from appglider.install.library import Library
 from appglider.ui.controls import paint_space_segments
+from appglider.ui.jobs import TaskResult
 from appglider.ui.pages import add_page as add_module
 from appglider.ui.pages.add_page import FILE_NOTE, start_folder
 from appglider.ui.pages.catalog_preview import CatalogPreviewDialog
@@ -215,7 +216,7 @@ class AddPageTests(GuiBase):
         page = self.page
         self.look_up()
         page.release_channel.setCurrentIndex(1, notify=True)
-        self.assertEqual(page.status.text(), "Release channel changed. Inspect again.")
+        self.assertEqual(page.status.text(), "Release channel changed. Look up again.")
         self.assertFalse(page.install_button.isEnabled())
         self.assertEqual(page.inspect_button.objectName(), "primary")
         self.assertEqual(page.install_button.objectName(), "")
@@ -453,6 +454,16 @@ class FolderAndCatalogTests(SettingsBase):
         self.addCleanup(other.deleteLater)
         self.assertTrue(other.close_to_tray.isEnabled())
 
+    def test_modal_dialogs_parent_to_the_main_window(self) -> None:
+        with patch(
+            "appglider.ui.pages.settings_page.QFileDialog.getOpenFileName", return_value=("", "")
+        ) as pick:
+            self.page.import_catalog()
+        self.assertIs(pick.call_args.args[0], self.window)
+        with patch("appglider.ui.pages.add_page.MessageBox.warning") as warn:
+            self.window.add_page.file_added(TaskResult("", warnings={"x": "problem"}))
+        self.assertIs(warn.call_args.args[0], self.window)
+
 
 class FocusTests(SettingsBase):
     def test_section_buttons_and_swatches_take_the_keyboard_and_show_a_ring(self) -> None:
@@ -499,11 +510,17 @@ class CatalogPreviewTests(unittest.TestCase):
         self.addCleanup(full.deleteLater)
         self.assertTrue(full.add_button.isDefault())
         self.assertEqual(full.add_button.text(), "Add 1 app")
+        self.assertTrue(
+            any("Nothing is installed" in label.text() for label in full.findChildren(QLabel))
+        )
         empty = CatalogPreviewDialog(catalog, ImportPlan((), (entry,)), None)  # type: ignore[arg-type]
         self.addCleanup(empty.deleteLater)
         self.assertTrue(empty.add_button.isDefault())
         self.assertEqual(empty.add_button.text(), "Close")
         self.assertTrue(empty.add_button.isEnabled())
+        self.assertFalse(
+            any("Nothing is installed" in label.text() for label in empty.findChildren(QLabel))
+        )
 
     def test_paint_space_segments_guards_non_positive_rects(self) -> None:
         image = QImage(200, 16, QImage.Format.Format_ARGB32)
