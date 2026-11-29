@@ -5,7 +5,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-MAX_APPS = 100
+from appglider.core.catalog import MAX_APPS as MAX_APPS  # one limit for every list
 
 # What a file's identity, size and change time were when it was hashed. Hashing runs outside
 # the library lock (a large AppImage takes longer than other changes wait for it), so the
