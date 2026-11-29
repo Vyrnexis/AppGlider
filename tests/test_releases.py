@@ -239,6 +239,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn("https://api.github.com/0", entries)
         self.assertNotIn("https://api.github.com/big", entries)
 
+    def test_a_full_etag_cache_still_fits_the_size_limit_when_read_back(self):
+        etags = self.cache / "etags.json"
+        body = json.dumps({"notes": "x" * 80}).encode()
+        with patch.object(http, "_ETAG_FILE", etags), patch.object(http, "MAX_METADATA", 2000):
+            for number in range(50):
+                http._remember_etag(f"https://api.github.com/{number}", '"e"', body)
+            self.assertLessEqual(etags.stat().st_size, 2000)
+            http._ETAG_CACHE = None
+            self.assertTrue(http._etag_entries()[0])
+
     def test_truncated_and_non_json_bodies_are_rejected_and_never_cached(self):
         url = "https://api.github.com/repos/owner/app/releases/latest"
         etags = self.cache / "etags.json"

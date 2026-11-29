@@ -17,7 +17,7 @@ from urllib.request import HTTPRedirectHandler, OpenerDirector, Request, build_o
 from appglider import APP_VERSION
 from appglider.core.catalog import App
 from appglider.core.catalogfile import MAX_BYTES
-from appglider.core.storage import atomic_json
+from appglider.core.storage import atomic_bytes, atomic_json
 from appglider.github import status as github_status
 from appglider.github.versions import check_cancel, release_version
 
@@ -535,7 +535,8 @@ def _remember_etag(url: str, etag: str | None, body: bytes) -> None:
             del entries[oldest]
             total -= sizes.pop(oldest)
         try:
-            atomic_json(_ETAG_FILE, entries)
+            # Compact, as _entry_size counts it, so a full cache still fits MAX_METADATA.
+            atomic_bytes(_ETAG_FILE, json.dumps(entries).encode("utf-8"))
         except OSError:
             _ETAG_CACHE = None
         else:
