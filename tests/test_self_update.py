@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -1305,15 +1306,22 @@ class WindowTests(unittest.TestCase):
         marker = self.new_image.parent / "started"
         self.new_image.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
         self.new_image.chmod(0o755)
+        started: list[subprocess.Popen[bytes]] = []
+
+        def popen(*args, **kwargs):
+            started.append(real_popen(*args, **kwargs))
+            return started[-1]
+
+        real_popen = subprocess.Popen
         with (
             patch("appglider.ui.self_updating.check_appimage"),
+            patch("appglider.ui.self_updating.subprocess.Popen", side_effect=popen),
             patch.object(window, "quit_launcher") as quit_launcher,
         ):
             window.self_update_button.click()
         quit_launcher.assert_called_once_with()
-        deadline = time.monotonic() + 5
-        while not marker.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
+        self.assertEqual(len(started), 1)
+        self.assertEqual(started[0].wait(timeout=5), 0)  # reap it: no leaked child
         self.assertTrue(marker.exists())
 
     def test_restart_now_stays_running_when_the_new_image_cannot_start(self) -> None:

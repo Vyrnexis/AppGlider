@@ -554,7 +554,9 @@ class FeedTests(unittest.TestCase):
 
     def test_feed_request_outcomes(self):
         def http_error(code):
-            return HTTPError("u", code, "x", Message(), io.BytesIO())
+            error = HTTPError("u", code, "x", Message(), io.BytesIO())
+            self.addCleanup(error.close)
+            return error
 
         with self.opener(error=http_error(304))[1]:
             self.assertEqual(http.feed_request("o/r", 'W/"e"'), (304, b"", 'W/"e"'))
@@ -595,7 +597,9 @@ class WebFetchTests(unittest.TestCase):
         return opener, patched
 
     def http(self, code):
-        return HTTPError("u", code, "x", Message(), io.BytesIO())
+        error = HTTPError("u", code, "x", Message(), io.BytesIO())
+        self.addCleanup(error.close)
+        return error
 
     def test_raw_files_come_from_the_raw_host_with_a_quoted_path_and_a_size_limit(self):
         opener, patched = self.opener(body=b"PNGDATA")
@@ -751,9 +755,11 @@ class LatestTagTests(unittest.TestCase):
         headers = Message()
         if location:
             headers["Location"] = location
-        return HTTPError(
+        error = HTTPError(
             "https://github.com/owner/repo/releases/latest", code, "x", headers, io.BytesIO()
         )
+        self.addCleanup(error.close)
+        return error
 
     def test_redirect_location_reports_a_redirect_without_following_it(self):
         url = "https://github.com/owner/repo/releases/latest"
