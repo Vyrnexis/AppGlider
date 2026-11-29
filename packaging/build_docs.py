@@ -25,6 +25,7 @@ from urllib.parse import quote, unquote, urlsplit
 from xml.etree import ElementTree as ET
 
 import markdown
+import markdown.util
 from markdown.extensions import Extension
 from markdown.treeprocessors import Treeprocessor
 
@@ -39,6 +40,7 @@ ALERTS = {
     "CAUTION": "Caution",
 }
 _ALERT_RE = re.compile(r"^\s*\[!(" + "|".join(ALERTS) + r")\]\s*", re.IGNORECASE)
+_NAV_SLUG_RE = re.compile(r"\A[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 _HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 
 
@@ -112,9 +114,11 @@ def load_nav(root: Path) -> Nav:
         raise BuildError(f"cannot read {path}: {err}") from err
 
     def entry(item: dict[str, str], section: str | None) -> Page:
-        if "file" not in item or "slug" not in item:
+        file_name = item.get("file")
+        slug = item.get("slug")
+        if not isinstance(file_name, str) or not isinstance(slug, str):
             raise BuildError(f"nav entry needs file and slug: {item}")
-        return Page(item["file"], item["slug"], section, item.get("label"))
+        return Page(file_name, slug, section, item.get("label"))
 
     home = entry(data.get("home", {}), None)
     groups = [
@@ -126,6 +130,11 @@ def load_nav(root: Path) -> Nav:
     seen_files: set[str] = set()
     errors = []
     for page in nav.pages:
+        if page.slug:
+            if not _NAV_SLUG_RE.fullmatch(page.slug):
+                errors.append(f"invalid slug in nav: {page.slug!r}")
+        elif page is not nav.home:
+            errors.append(f"non-home page needs a slug: {page.file}")
         if page.slug in seen_slugs:
             errors.append(f"duplicate slug in nav: {page.slug!r}")
         if page.file in seen_files:
@@ -221,7 +230,7 @@ def rewrite_image(img: ET.Element, ctx: Context) -> None:
         img.set("height", str(size[1]))
 
 
-_STASH_RE = re.compile("\x02wzxhzdk:\\d+\x03")
+_STASH_RE = getattr(markdown.util, "HTML_PLACEHOLDER_RE", re.compile("\x02wzxhzdk:\\d+\x03"))
 
 
 def _text(el: ET.Element) -> str:
@@ -409,7 +418,7 @@ def _head(page: Page) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <meta name="description" content="{esc(page.description)}">
-<link rel="canonical" href="{SITE_URL}{page.url}">
+<link rel="canonical" href="{esc(SITE_URL + page.url)}">
 <meta name="theme-color" content="#eef0f4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15181e" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="/assets/appglider-taskbar-icon.svg" type="image/svg+xml">
@@ -459,7 +468,7 @@ _FOOT = f"""
 def _sidebar(nav: Nav, current: Page) -> str:
     def link(p: Page) -> str:
         mark = ' aria-current="page"' if p is current else ""
-        return f'          <li><a href="{p.url}"{mark}>{esc(p.nav_label)}</a></li>'
+        return f'          <li><a href="{esc(p.url)}"{mark}>{esc(p.nav_label)}</a></li>'
 
     out = [
         '    <nav class="sidebar" id="sidebar" aria-label="Documentation">',
@@ -506,12 +515,12 @@ def _pager(prev: Page | None, nxt: Page | None) -> str:
     cells = []
     if prev:
         cells.append(
-            f'<a class="prev" href="{prev.url}" rel="prev"><span class="dir">Previous</span>'
+            f'<a class="prev" href="{esc(prev.url)}" rel="prev"><span class="dir">Previous</span>'
             f'<span class="title">{esc(prev.nav_label)}</span></a>'
         )
     if nxt:
         cells.append(
-            f'<a class="next" href="{nxt.url}" rel="next"><span class="dir">Next</span>'
+            f'<a class="next" href="{esc(nxt.url)}" rel="next"><span class="dir">Next</span>'
             f'<span class="title">{esc(nxt.nav_label)}</span></a>'
         )
     inner = "\n        ".join(cells)
@@ -561,7 +570,7 @@ def render_html(nav: Nav, page: Page) -> str:
 {page.body}
 
     <footer class="article-foot">
-      <p class="edit-link"><a href="{REPO_URL}/edit/main/{quote(page.file)}">Edit this page on GitHub</a></p>
+      <p class="edit-link"><a href="{esc(f"{REPO_URL}/edit/main/{quote(page.file)}")}">Edit this page on GitHub</a></p>
 {_pager(prev, nxt)}
     </footer>
   </main>
@@ -604,14 +613,18 @@ def build(root: Path = ROOT, site_dir: Path | None = None, write: bool = True) -
     (out / "search.json").write_text(
         json.dumps(entries, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
     )
-    urls = "\n".join(f"  <url><loc>{SITE_URL}{p.url}</loc></url>" for p in nav.pages)
-    (out / "sitemap.xml").write_text(
+    (out / "sitemap.xml").write_text(sitemap_xml(nav.pages), encoding="utf-8")
+    return nav.pages
+
+
+def sitemap_xml(pages: list[Page]) -> str:
+    """Render the XML sitemap for the built documentation pages."""
+    urls = "\n".join(f"  <url><loc>{esc(SITE_URL + p.url)}</loc></url>" for p in pages)
+    return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        f"{urls}\n</urlset>\n",
-        encoding="utf-8",
+        f"{urls}\n</urlset>\n"
     )
-    return nav.pages
 
 
 def main(argv: list[str] | None = None) -> int:

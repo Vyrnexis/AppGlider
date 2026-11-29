@@ -143,6 +143,39 @@ class BuildDocsTest(unittest.TestCase):
         with self.assertRaises(build_docs.BuildError):
             build_docs.build(self.root)
 
+    def test_invalid_nav_slug_fails(self) -> None:
+        self.pages("# Home\n", "# One\n")
+        for bad in ("../escape", "/leading", "nested/slug", "Bad_Slug", "-bad", "bad-", ""):
+            with self.subTest(slug=bad):
+                self.write(
+                    "docs/nav.toml",
+                    f'home = {{ file = "docs/index.md", slug = "" }}\n'
+                    f'[[section]]\ntitle = "Guide"\npages = [\n'
+                    f'  {{ file = "docs/one.md", slug = "{bad}" }},\n'
+                    f"]\n",
+                )
+                with self.assertRaises(build_docs.BuildError):
+                    build_docs.load_nav(self.root)
+
+    def test_page_url_is_escaped_in_html_and_xml(self) -> None:
+        home = build_docs.Page("docs/index.md", "", None, "Overview", title="Home")
+        odd = build_docs.Page("docs/one.md", 'a"b<c&d', "Guide", "One", title="One")
+        nxt = build_docs.Page("docs/two.md", 'x"y&z', "Guide", "Two", title="Two")
+        nav = build_docs.Nav(home, [("Guide", [odd, nxt])])
+
+        rendered = build_docs.render_html(nav, odd)
+        self.assertIn('href="https://appglider.org/docs/a&quot;b&lt;c&amp;d/"', rendered)
+        self.assertIn('href="/docs/a&quot;b&lt;c&amp;d/" aria-current="page"', rendered)
+        self.assertIn('href="/docs/x&quot;y&amp;z/" rel="next"', rendered)
+
+        xml = build_docs.sitemap_xml([home, odd])
+        self.assertIn("<loc>https://appglider.org/docs/a&quot;b&lt;c&amp;d/</loc>", xml)
+
+    def test_stash_re_uses_markdown_html_placeholder(self) -> None:
+        import markdown.util
+
+        self.assertIs(build_docs._STASH_RE, markdown.util.HTML_PLACEHOLDER_RE)
+
     # --- content ---
 
     def test_alerts(self) -> None:
