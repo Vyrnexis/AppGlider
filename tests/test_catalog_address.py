@@ -10,7 +10,7 @@ from urllib.error import HTTPError
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import test_add_settings_ux as ux
-from PySide6.QtTest import QTest
+from gui_helpers import wait_until
 from PySide6.QtWidgets import QDialog
 
 from appglider.core.catalogfile import MAX_BYTES, catalog_address
@@ -169,12 +169,7 @@ class DownloadTests(unittest.TestCase):
 
 class AddressRowTests(ux.SettingsBase):
     def wait(self, condition) -> None:
-        for _ in range(200):
-            self.qt.processEvents()
-            if condition():
-                return
-            QTest.qWait(25)
-        self.fail(f"timed out: {self.window.footer.text()}")
+        wait_until(condition, message=f"timed out: {self.window.footer.text()}")
 
     def run_import(self, text: str, fetch) -> None:
         page = self.page

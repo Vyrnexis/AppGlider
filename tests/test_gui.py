@@ -15,7 +15,7 @@ from unittest.mock import Mock, PropertyMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from catalog_fixture import APPS, STARTER_ENTRIES, stock
-from gui_helpers import close_window, search
+from gui_helpers import close_window, search, wait_until
 from PySide6.QtCore import (
     QCoreApplication,
     QEvent,
@@ -1699,10 +1699,7 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.qt.palette().color(QPalette.ColorRole.Window).name(), "#15181e")
 
     def wait_for_task(self) -> None:
-        deadline = time.monotonic() + 5
-        while self.window.task is not None and time.monotonic() < deadline:
-            QTest.qWait(10)
-            time.sleep(0.001)  # Let Python worker threads run between Qt waits.
+        wait_until(lambda: self.window.task is None)
         self.assertIsNone(self.window.task, "Background operation did not finish")
 
     def test_new_folder_name_is_readable_in_light_and_dark_themes(self) -> None:
@@ -1767,10 +1764,7 @@ class LibraryTests(unittest.TestCase):
                 self.assertEqual(dialog.folder.text(), self.temp.name)
 
     def wait_for_release_checks(self) -> None:
-        deadline = time.monotonic() + 10
-        while (self.window.checks.busy or self.window.checks.queue) and time.monotonic() < deadline:
-            QTest.qWait(10)
-            time.sleep(0.001)
+        wait_until(lambda: not (self.window.checks.busy or self.window.checks.queue), timeout=10)
         self.assertFalse(self.window.checks.busy, "Background release check did not finish")
         self.assertFalse(self.window.checks.queue)
 
@@ -2184,9 +2178,7 @@ class LibraryTests(unittest.TestCase):
         shortcut.unlink()
         with patch("appglider.ui.window.MessageBox.warning") as warning:
             card.shortcut_requested.emit(APP.id)
-            deadline = time.monotonic() + 5
-            while self.window.menu_task is not None and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: self.window.menu_task is None)
             self.assertIsNone(self.window.menu_task)
             warning.assert_not_called()
         self.assertIn("Created menu shortcut", self.window.footer.text())
@@ -2577,9 +2569,7 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual(window.cards[second.id].action_button.text(), "Update")
             self.assertFalse(window.cards[second.id].action_button.isEnabled())
             # The first app is done while the second is still on its way.
-            deadline = time.monotonic() + 5
-            while first.id in window.working and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: first.id not in window.working)
             self.assertTrue(reached.is_set())
             self.assertEqual(window.installed[first.id].version, "1.1.0")
             self.assertEqual([row.app.id for row in window.app_list.rows], [second.id])

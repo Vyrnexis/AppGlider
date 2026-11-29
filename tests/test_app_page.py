@@ -14,7 +14,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from catalog_fixture import APPS, stock
-from gui_helpers import close_window, search
+from gui_helpers import close_window, search, wait_until
 from PySide6.QtCore import QSettings, Qt, QThreadPool, QUrl
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
@@ -69,10 +69,7 @@ class AppPageTests(unittest.TestCase):
     def wait_for_task(self) -> None:
         # The window and the page get the result as two separate events; on a slow machine
         # the task can be cleared before the page has seen it, so wait for both.
-        deadline = time.monotonic() + 5
-        while (self.window.task is not None or self.page.pending) and time.monotonic() < deadline:
-            QTest.qWait(10)
-            time.sleep(0.001)
+        wait_until(lambda: self.window.task is None and not self.page.pending)
         self.assertIsNone(self.window.task, "Background operation did not finish")
         self.assertEqual(self.page.pending, "", "The page did not receive the result")
 
@@ -107,9 +104,7 @@ class AppPageTests(unittest.TestCase):
         return patch.object(QMessageBox, "exec", new=exec_)
 
     def wait_for_force_close(self) -> None:
-        deadline = time.monotonic() + 5
-        while self.window.force_task is not None and time.monotonic() < deadline:
-            QTest.qWait(10)
+        wait_until(lambda: self.window.force_task is None)
         self.assertIsNone(self.window.force_task, "Force close did not finish")
 
     # Force close
@@ -350,9 +345,7 @@ class AppPageTests(unittest.TestCase):
             patch("appglider.ui.window.MessageBox.warning") as warning,
         ):
             self.window.create_shortcut(APP.id)
-            deadline = time.monotonic() + 5
-            while self.window.menu_task is not None and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: self.window.menu_task is None)
         warning.assert_called_once()
         self.assertEqual(warning.call_args.args[2], "no good")
 
@@ -401,9 +394,7 @@ class AppPageTests(unittest.TestCase):
         with patch.object(self.library, "refresh_shortcuts", return_value=0) as refresh:
             self.window.refresh_shortcuts()
             self.window.refresh_shortcuts()  # already running or done: one worker at most
-            deadline = time.monotonic() + 5
-            while self.window.shortcut_task is not None and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: self.window.shortcut_task is None)
         self.assertIsNone(self.window.shortcut_task)
         refresh.assert_called_once()
 
@@ -603,9 +594,7 @@ class AppPageTests(unittest.TestCase):
 
         with patch("appglider.ui.pages.app_page.discover_icons", side_effect=lookup):
             self.page.find_icons_action.trigger()
-            deadline = time.monotonic() + 3
-            while not started.is_set() and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: started.is_set(), timeout=3)
             QTest.qWait(30)
             self.assertIn("7 pages so far", self.window.footer.text())
             self.assertTrue(self.window.progress_bar.isVisibleTo(self.window))

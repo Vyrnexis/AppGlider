@@ -15,7 +15,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from catalog_fixture import APPS, stock
-from gui_helpers import close_window
+from gui_helpers import close_window, wait_until
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtTest import QTest
@@ -444,10 +444,7 @@ class RepositoryGuiTests(unittest.TestCase):
         self.assertTrue(page.import_button.isEnabled())
 
     def wait_for_task(self, owner):
-        deadline = time.monotonic() + 5
-        while owner.task is not None and time.monotonic() < deadline:
-            QTest.qWait(10)
-            time.sleep(0.001)  # Let Python worker threads run between Qt waits.
+        wait_until(lambda: owner.task is None)
         self.assertIsNone(owner.task, "Background operation did not finish")
 
     def inspect(self):
@@ -943,9 +940,7 @@ class RepositoryGuiTests(unittest.TestCase):
             patch("appglider.ui.pages.add_page.discover_icons", side_effect=lookup),
         ):
             QTest.mouseClick(self.dialog.inspect_button, Qt.MouseButton.LeftButton)
-            deadline = time.monotonic() + 3
-            while "3 pages so far" not in self.dialog.status.text() and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: "3 pages so far" in self.dialog.status.text(), timeout=3)
             shown.append(self.dialog.status.text())
             self.assertTrue(self.dialog.busy_bar.isVisibleTo(self.dialog))
             proceed.set()
@@ -991,10 +986,7 @@ class RepositoryGuiTests(unittest.TestCase):
         info = ReleaseInfo(ReleaseOption(release.version, release), None, time.time())
         with patch("appglider.ui.checking.discover_releases", return_value=info) as discover:
             self.window.refresh_releases()
-            deadline = time.monotonic() + 10
-            while self.window.checks.busy and time.monotonic() < deadline:
-                QTest.qWait(10)
-                time.sleep(0.001)
+            wait_until(lambda: not self.window.checks.busy, timeout=10)
             self.assertFalse(self.window.checks.busy)
             discover.assert_called_once()
             self.assertEqual(discover.call_args.args[0].id, CUSTOM.id)

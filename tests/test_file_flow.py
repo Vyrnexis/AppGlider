@@ -10,9 +10,8 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import test_manual_apps as manual
-from gui_helpers import close_window
+from gui_helpers import close_window, wait_until
 from PySide6.QtCore import QSettings
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from test_install_fixes import Base as FileBase
 
@@ -141,12 +140,7 @@ class GuiBase(manual.Base):
         self.qt.processEvents()
 
     def wait(self, condition) -> None:
-        for _ in range(200):
-            self.qt.processEvents()
-            if condition():
-                return
-            QTest.qWait(25)
-        self.fail(f"timed out: {self.window.footer.text()}")
+        wait_until(condition, message=f"timed out: {self.window.footer.text()}")
 
     def choose(self, source: Path, info=None) -> None:
         page = self.window.add_page

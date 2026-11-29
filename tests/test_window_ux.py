@@ -13,9 +13,8 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from catalog_fixture import stock
-from gui_helpers import close_window, search
+from gui_helpers import close_window, search, wait_until
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QCheckBox, QMessageBox
 from test_library import APP, appimage_bytes, release_for
 
@@ -75,9 +74,7 @@ class WindowCase(unittest.TestCase):
         self.window.scan_installed()
 
     def wait_for_task(self) -> None:
-        deadline = time.monotonic() + 8
-        while self.window.task is not None and time.monotonic() < deadline:
-            QTest.qWait(10)
+        wait_until(lambda: self.window.task is None, timeout=8)
         self.assertIsNone(self.window.task, "Background operation did not finish")
 
 

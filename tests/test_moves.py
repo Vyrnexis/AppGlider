@@ -5,7 +5,6 @@ import io
 import json
 import os
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from threading import Event
@@ -13,9 +12,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from gui_helpers import close_window
+from gui_helpers import close_window, wait_until
 from PySide6.QtCore import QSettings
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from test_library import appimage_bytes
 
@@ -250,9 +248,7 @@ class WindowMoveTests(unittest.TestCase):
         self.addCleanup(close_window, self.window)
 
     def wait_for_task(self) -> None:
-        deadline = time.monotonic() + 5
-        while self.window.task is not None and time.monotonic() < deadline:
-            QTest.qWait(10)
+        wait_until(lambda: self.window.task is None)
         self.assertIsNone(self.window.task)
 
     def test_installing_a_moved_app_records_the_new_address_and_says_so(self) -> None:
@@ -293,9 +289,7 @@ class WindowMoveTests(unittest.TestCase):
             patch("appglider.ui.pages.add_page.discover_icons", return_value=()),
         ):
             page.inspect_repository()
-            deadline = time.monotonic() + 5
-            while page.task is not None and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: page.task is None)
         self.assertEqual(page.url.text(), "https://github.com/emmertex/chromaforge")
         self.assertIn("moved to emmertex/chromaforge", page.status.text())
         self.assertTrue(page.add_button.isEnabled())

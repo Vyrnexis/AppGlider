@@ -1,5 +1,6 @@
 """Dispose test windows safely, including after assertions leave a task unfinished."""
 
+import time
 from unittest.mock import patch
 
 from PySide6.QtCore import QCoreApplication, QEvent, QThreadPool
@@ -41,3 +42,17 @@ def close_window(window):
         window.close()
     window.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def wait_until(predicate, timeout=5.0, message="Timed out waiting for the condition"):
+    """Run the event loop until ``predicate()`` is true, failing after ``timeout`` seconds.
+
+    The short sleep between Qt waits lets Python worker threads take the GIL;
+    QTest.qWait alone can starve them.
+    """
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise AssertionError(message)
+        QTest.qWait(10)
+        time.sleep(0.002)

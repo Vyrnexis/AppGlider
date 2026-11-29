@@ -13,9 +13,8 @@ from threading import Event
 from unittest.mock import patch
 
 from catalog_fixture import APPS, stock
-from gui_helpers import close_window
+from gui_helpers import close_window, wait_until
 from PySide6.QtCore import QSettings
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from test_library import APP, appimage_bytes, ignore_progress, release_for
 
@@ -416,10 +415,7 @@ class WindowTests(CommandBase):
         self.addCleanup(close_window, self.window)
 
     def wait_for_task(self) -> None:
-        deadline = time.monotonic() + 10
-        while self.window.task is not None and time.monotonic() < deadline:
-            QTest.qWait(10)
-            time.sleep(0.001)
+        wait_until(lambda: self.window.task is None, timeout=10)
         self.assertIsNone(self.window.task, "Background operation did not finish")
 
     def test_an_after_install_warning_reaches_the_footer_and_a_dialog(self) -> None:

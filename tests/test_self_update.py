@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, PropertyMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from catalog_fixture import stock
-from gui_helpers import close_window
+from gui_helpers import close_window, wait_until
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -741,9 +741,7 @@ class WindowTests(unittest.TestCase):
             self.gate.set()
 
     def wait(self) -> None:
-        deadline = time.monotonic() + 10
-        while self.window.self_task is not None and time.monotonic() < deadline:
-            QTest.qWait(10)
+        wait_until(lambda: self.window.self_task is None, timeout=10)
         self.assertIsNone(self.window.self_task, "The check did not finish")
 
     def check(self, answer: object, **flags: bool) -> None:
@@ -923,9 +921,7 @@ class WindowTests(unittest.TestCase):
         window.start_self_check()
         window.start_task("Working…", lambda cancel, progress: TaskResult("ok"))
         self.assertIsNotNone(window.task)
-        deadline = time.monotonic() + 10
-        while window.task is not None and time.monotonic() < deadline:
-            QTest.qWait(10)
+        wait_until(lambda: window.task is None, timeout=10)
         self.assertIsNone(window.task)
         self.assertIsNotNone(window.self_task)
 
@@ -1080,9 +1076,7 @@ class WindowTests(unittest.TestCase):
             self.finish_task()
 
     def finish_task(self) -> None:
-        deadline = time.monotonic() + 10
-        while self.window.task is not None and time.monotonic() < deadline:
-            QTest.qWait(10)
+        wait_until(lambda: self.window.task is None, timeout=10)
         self.assertIsNone(self.window.task, "The task did not finish")
 
     @property
@@ -1200,9 +1194,7 @@ class WindowTests(unittest.TestCase):
             window.self_update_button.click()
             self.assertEqual(window.footer.text(), "Downloading AppGlider 0.9.1…")
             self.assertTrue(window.cancel_button.isVisibleTo(window))
-            deadline = time.monotonic() + 10
-            while not started.is_set() and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: started.is_set(), timeout=10)
             self.assertTrue(started.is_set())
             self.assertEqual(len(leftovers(self.image.parent, self.image)), 1)  # the hidden stage
             window.cancel_task()
@@ -1406,9 +1398,7 @@ class WindowTests(unittest.TestCase):
         )
         with patch("appglider.install.self_update.check", return_value="v0.9.1"):
             again.start_self_check()
-            deadline = time.monotonic() + 10
-            while again.self_task is not None and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: again.self_task is None, timeout=10)
         self.assertEqual(again.self_update_button.text(), "Restart now")  # still not "available"
         self.assertIsNone(again.task)
 

@@ -2,16 +2,14 @@
 
 import os
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import PropertyMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from gui_helpers import close_window
+from gui_helpers import close_window, wait_until
 from PySide6.QtCore import QSettings
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 from test_library import appimage_bytes
 
@@ -141,9 +139,7 @@ class OwnRepositoryTests(unittest.TestCase):
             patch("appglider.ui.pages.add_page.discover_icons", return_value=()),
         ):
             page.inspect_repository()
-            deadline = time.monotonic() + 5
-            while page.task is not None and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: page.task is None)
         self.assertIn(OWN_REPO_NOTE, page.status.text())
         self.assertFalse(page.add_button.isEnabled())
 
@@ -234,9 +230,7 @@ class MoveSelfTests(unittest.TestCase):
             patch.object(self.window, "point_entries_at", return_value=[]),
         ):
             self.click_move()
-            deadline = time.monotonic() + 5
-            while self.window.task is not None and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: self.window.task is None)
         new = self.apps / NAME
         self.assertEqual([p for p, _ in started], [new])
         self.assertTrue(self.image.exists())
@@ -255,9 +249,7 @@ class MoveSelfTests(unittest.TestCase):
             patch.object(self.window, "point_entries_at", return_value=[]),
         ):
             self.click_move()
-            deadline = time.monotonic() + 5
-            while self.window.task is not None and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: self.window.task is None)
         new = self.apps / NAME
         self.assertEqual([p for p, _ in started], [new])
         self.assertEqual(new.read_bytes(), self.image.read_bytes())
@@ -273,9 +265,7 @@ class MoveSelfTests(unittest.TestCase):
             patch.object(self.window, "start_image") as start,
         ):
             self.click_move()
-            deadline = time.monotonic() + 5
-            while self.window.task is not None and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: self.window.task is None)
         start.assert_not_called()
         self.assertEqual(list(self.apps.iterdir()), [])
         self.assertFalse(self.settings.contains(self_update.REPLACED_KEY))
@@ -301,9 +291,7 @@ class MoveSelfTests(unittest.TestCase):
             patch("appglider.ui.window.MessageBox.warning") as warning,
         ):
             self.click_move()
-            deadline = time.monotonic() + 5
-            while self.window.task is not None and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: self.window.task is None)
         start.assert_not_called()
         self.assertIn("is running", warning.call_args.args[2])
         self.assertEqual((self.apps / NAME).read_bytes(), appimage_bytes(b"older"))
@@ -316,9 +304,7 @@ class MoveSelfTests(unittest.TestCase):
             patch("appglider.ui.window.MessageBox.warning") as warning,
         ):
             self.click_move()
-            deadline = time.monotonic() + 5
-            while self.window.task is not None and time.monotonic() < deadline:
-                QTest.qWait(10)
+            wait_until(lambda: self.window.task is None)
         start.assert_not_called()
         self.assertEqual(warning.call_args.args[1], "Couldn't move AppGlider")
         self.assertIn("already exists", warning.call_args.args[2])
