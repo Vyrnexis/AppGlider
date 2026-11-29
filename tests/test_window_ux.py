@@ -370,6 +370,19 @@ class AppRowTests(unittest.TestCase):
         self.assertEqual(row.name_button.accessibleName(), "View Notes & Tasks details")
         self.assertEqual(row.name_button.shortcut().toString(), "")
 
+    def test_launch_action_tooltip_matches_enabled_state(self) -> None:
+        row = AppRow(APP)
+        self.addCleanup(row.deleteLater)
+        installed = Installed(Path("/x"), "1.0.0", True)
+        row.set_state(installed, None, busy=True, working="")
+        self.assertTrue(row.launch_action.isEnabled())
+        self.assertEqual(row.launch_action.toolTip(), "Launch")
+        self.assertFalse(row.remove_action.isEnabled())
+        self.assertEqual(row.remove_action.toolTip(), WAIT_TIP)
+        row.set_state(installed, None, busy=True, working="updating")
+        self.assertFalse(row.launch_action.isEnabled())
+        self.assertEqual(row.launch_action.toolTip(), WAIT_TIP)
+
 
 if __name__ == "__main__":
     unittest.main()

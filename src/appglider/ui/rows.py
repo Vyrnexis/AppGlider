@@ -427,6 +427,7 @@ class AppRow(QFrame):
             action.setEnabled(not busy)
             action.setToolTip(WAIT_TIP if busy else "")
         self.launch_action.setEnabled(not working)
+        self.launch_action.setToolTip(WAIT_TIP if working else "")
         self.hold_action.setText(
             "Release hold" if self.app.hold_updates else "Hold at current version"
         )
