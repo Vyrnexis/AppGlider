@@ -1,7 +1,7 @@
 """The App page: one application's status, release notes, versions and preferences."""
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
@@ -12,7 +12,6 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
-    QFont,
     QImage,
     QLinearGradient,
     QPainter,
@@ -64,7 +63,20 @@ from appglider.install.launch_options import (
 from appglider.install.library import PreviousCopy, previous_copy
 from appglider.ui.app_status import app_status
 from appglider.ui.app_status import version_text as version_text
-from appglider.ui.controls import WAIT_TIP, MessageBox, Segmented, Switch, repolish
+from appglider.ui.controls import (
+    WAIT_TIP,
+    MessageBox,
+    Segmented,
+    SettingRow,
+    Switch,
+    VersionValue,
+    add_setting_rows,
+    format_size,
+    panel,
+    repolish,
+    set_object_name,
+)
+from appglider.ui.controls import link_button as link_button
 from appglider.ui.errors import describe_error
 from appglider.ui.jobs import TaskResult
 from appglider.ui.pages.icon_picker import choose_icon_candidate
@@ -85,12 +97,6 @@ REMOVE_HINT = "No files are deleted"
 HOLD_HINT = "New releases are shown, not installed"
 PIN_HINT = "Show first in the library"
 OFFLINE_NOTE = "Offline: could not reach GitHub. Showing what was known before."
-
-
-def format_size(size: int) -> str:
-    if size >= 1_000_000_000:
-        return f"{size / 1_000_000_000:.1f} GB"
-    return f"{max(1, round(size / 1_000_000))} MB"
 
 
 def format_date(day: str) -> str:
@@ -248,112 +254,6 @@ class NotesBrowser(QTextBrowser):
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self.fit()
-
-
-def panel(title: str, name: str = "panel") -> tuple[QFrame, QVBoxLayout, QLabel]:
-    frame = QFrame()
-    frame.setObjectName(name)
-    layout = QVBoxLayout(frame)
-    layout.setContentsMargins(14, 14, 14, 14)
-    layout.setSpacing(8)
-    heading = QLabel(title.upper())
-    heading.setObjectName("dangerTitle" if name == "dangerPanel" else "panelTitle")
-    font = heading.font()
-    font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.8)
-    heading.setFont(font)
-    heading.setAccessibleName(title)
-    layout.addWidget(heading)
-    return frame, layout, heading
-
-
-def link_button(text: str) -> QPushButton:
-    button = QPushButton(text)
-    button.setObjectName("linkButton")
-    button.setCursor(Qt.CursorShape.PointingHandCursor)
-    button.setFlat(True)
-    return button
-
-
-class VersionValue(QWidget):
-    """A version (or a short sentence about one) with its release badge, wrapping when needed."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.row = layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-        self.text = QLabel()
-        self.text.setObjectName("versionValue")
-        self.text.setTextFormat(Qt.TextFormat.PlainText)
-        self.text.setWordWrap(True)
-        self.text.setMinimumWidth(0)
-        self.badge = QLabel()
-        self.badge.setObjectName("releaseBadge")
-        self.badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        layout.addWidget(self.text, stretch=1)
-        layout.addWidget(self.badge, alignment=Qt.AlignmentFlag.AlignTop)
-
-    def add_link(self, button: QPushButton) -> None:
-        """A link at the end of the line, such as Roll back beside the previous copy."""
-        self.row.addWidget(button, alignment=Qt.AlignmentFlag.AlignTop)
-
-    def set_version(self, text: str, prerelease: bool = False, is_latest: bool = False) -> None:
-        self.text.setText(text)
-        label = "Pre-release" if prerelease else "Latest" if is_latest else ""
-        self.badge.setText(label)
-        self.badge.setVisible(bool(label))
-        state = "prerelease" if prerelease else "latest"
-        if self.badge.property("release") != state:
-            self.badge.setProperty("release", state)
-            repolish(self.badge)
-        self.badge.setToolTip(
-            "A preview version, which may be less reliable."
-            if prerelease
-            else "GitHub's designated latest stable release."
-        )
-
-
-class SettingRow(QWidget):
-    """A bold label, a one-line hint and the control on the right."""
-
-    def __init__(self, label: str, hint: str, control: QWidget, *, below: bool = False) -> None:
-        super().__init__()
-        layout = QVBoxLayout(self) if below else QHBoxLayout(self)
-        layout.setContentsMargins(0, 8, 0, 8)
-        layout.setSpacing(8 if below else 12)
-        text = QVBoxLayout()
-        text.setSpacing(2)
-        self.label = QLabel(label)
-        self.label.setObjectName("settingLabel")
-        self.hint = QLabel(hint)
-        self.hint.setObjectName("settingHint")
-        self.hint.setWordWrap(True)
-        self.hint.setTextFormat(Qt.TextFormat.PlainText)
-        text.addWidget(self.label)
-        text.addWidget(self.hint)
-        layout.addLayout(text, stretch=0 if below else 1)
-        self.control = control
-        if below:
-            layout.addWidget(control)
-        else:
-            layout.addWidget(control, alignment=Qt.AlignmentFlag.AlignVCenter)
-
-
-def add_setting_rows(layout: QVBoxLayout, rows: Iterable[QWidget]) -> dict[QWidget, QFrame]:
-    """Stack setting rows in a panel with a divider between neighbours.
-
-    Returns each row's divider (the one above it), to hide along with the row.
-    """
-    dividers: dict[QWidget, QFrame] = {}
-    for index, row in enumerate(rows):
-        if index:
-            divider = QFrame()
-            divider.setObjectName("rowDivider")
-            divider.setFixedHeight(1)
-            layout.addWidget(divider)
-            dividers[row] = divider
-        layout.addWidget(row)
-    return dividers
 
 
 class AppPage(QScrollArea):
@@ -1503,12 +1403,6 @@ def checked_text(checked: float | None) -> str:
     if moment.date() == date.today():
         return f"Today {moment:%H:%M}"
     return f"{moment.day:02d} {moment:%b %H:%M}"
-
-
-def set_object_name(widget: QWidget, name: str) -> None:
-    if widget.objectName() != name:
-        widget.setObjectName(name)
-        repolish(widget)
 
 
 def show_chip(chip: QLabel, state: str, text: str, tooltip: str) -> None:

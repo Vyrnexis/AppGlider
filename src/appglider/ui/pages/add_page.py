@@ -36,17 +36,20 @@ from appglider.github.icons import (
 from appglider.github.release_info import remember_release
 from appglider.github.versions import architecture
 from appglider.install.place import FileDetails, describe_appimage
-from appglider.ui.controls import WAIT_TIP, MessageBox, Segmented, plain_tooltip
-from appglider.ui.errors import describe_error
-from appglider.ui.jobs import Task, TaskResult
-from appglider.ui.pages.app_page import (
+from appglider.ui.controls import (
+    WAIT_TIP,
+    MessageBox,
+    Segmented,
     SettingRow,
     VersionValue,
     add_setting_rows,
     format_size,
     panel,
+    plain_tooltip,
     set_object_name,
 )
+from appglider.ui.errors import describe_error
+from appglider.ui.jobs import Task, TaskResult
 
 if TYPE_CHECKING:
     from appglider.ui.window import LauncherWindow

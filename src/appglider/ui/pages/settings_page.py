@@ -73,20 +73,18 @@ from appglider.ui.controls import (
     WAIT_TIP,
     MessageBox,
     Segmented,
+    SettingRow,
     SpaceBar,
     SpaceSwatch,
     Switch,
-)
-from appglider.ui.errors import describe_error
-from appglider.ui.jobs import Task, TaskResult
-from appglider.ui.pages.app_page import (
-    SettingRow,
     add_setting_rows,
     format_size,
     link_button,
     panel,
     set_object_name,
 )
+from appglider.ui.errors import describe_error
+from appglider.ui.jobs import Task, TaskResult
 from appglider.ui.pages.catalog_preview import CatalogPreviewDialog
 from appglider.ui.rows import ElidedLabel
 

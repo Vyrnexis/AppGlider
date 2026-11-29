@@ -1,7 +1,10 @@
-"""Small reusable controls: switch, segmented choice, space bars and plain message boxes."""
+"""Small reusable controls and layouts: panels, setting rows, switch, segmented choice,
+space bars and plain message boxes."""
+
+from collections.abc import Iterable
 
 from PySide6.QtCore import Property, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QPainter, QPaintEvent, QPalette, QPen
+from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPaintEvent, QPalette, QPen
 from PySide6.QtGui import Qt as GuiQt
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -9,9 +12,11 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QFrame,
     QHBoxLayout,
+    QLabel,
     QMessageBox,
     QPushButton,
     QSizePolicy,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -23,6 +28,124 @@ def repolish(widget: QWidget) -> None:
     """Re-apply the stylesheet after a dynamic property or object name changed."""
     widget.style().unpolish(widget)
     widget.style().polish(widget)
+
+
+def set_object_name(widget: QWidget, name: str) -> None:
+    if widget.objectName() != name:
+        widget.setObjectName(name)
+        repolish(widget)
+
+
+def format_size(size: int) -> str:
+    if size >= 1_000_000_000:
+        return f"{size / 1_000_000_000:.1f} GB"
+    return f"{max(1, round(size / 1_000_000))} MB"
+
+
+def panel(title: str, name: str = "panel") -> tuple[QFrame, QVBoxLayout, QLabel]:
+    frame = QFrame()
+    frame.setObjectName(name)
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(14, 14, 14, 14)
+    layout.setSpacing(8)
+    heading = QLabel(title.upper())
+    heading.setObjectName("dangerTitle" if name == "dangerPanel" else "panelTitle")
+    font = heading.font()
+    font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.8)
+    heading.setFont(font)
+    heading.setAccessibleName(title)
+    layout.addWidget(heading)
+    return frame, layout, heading
+
+
+def link_button(text: str) -> QPushButton:
+    button = QPushButton(text)
+    button.setObjectName("linkButton")
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    button.setFlat(True)
+    return button
+
+
+class VersionValue(QWidget):
+    """A version (or a short sentence about one) with its release badge, wrapping when needed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.row = layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        self.text = QLabel()
+        self.text.setObjectName("versionValue")
+        self.text.setTextFormat(Qt.TextFormat.PlainText)
+        self.text.setWordWrap(True)
+        self.text.setMinimumWidth(0)
+        self.badge = QLabel()
+        self.badge.setObjectName("releaseBadge")
+        self.badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        layout.addWidget(self.text, stretch=1)
+        layout.addWidget(self.badge, alignment=Qt.AlignmentFlag.AlignTop)
+
+    def add_link(self, button: QPushButton) -> None:
+        """A link at the end of the line, such as Roll back beside the previous copy."""
+        self.row.addWidget(button, alignment=Qt.AlignmentFlag.AlignTop)
+
+    def set_version(self, text: str, prerelease: bool = False, is_latest: bool = False) -> None:
+        self.text.setText(text)
+        label = "Pre-release" if prerelease else "Latest" if is_latest else ""
+        self.badge.setText(label)
+        self.badge.setVisible(bool(label))
+        state = "prerelease" if prerelease else "latest"
+        if self.badge.property("release") != state:
+            self.badge.setProperty("release", state)
+            repolish(self.badge)
+        self.badge.setToolTip(
+            "A preview version, which may be less reliable."
+            if prerelease
+            else "GitHub's designated latest stable release."
+        )
+
+
+class SettingRow(QWidget):
+    """A bold label, a one-line hint and the control on the right."""
+
+    def __init__(self, label: str, hint: str, control: QWidget, *, below: bool = False) -> None:
+        super().__init__()
+        layout = QVBoxLayout(self) if below else QHBoxLayout(self)
+        layout.setContentsMargins(0, 8, 0, 8)
+        layout.setSpacing(8 if below else 12)
+        text = QVBoxLayout()
+        text.setSpacing(2)
+        self.label = QLabel(label)
+        self.label.setObjectName("settingLabel")
+        self.hint = QLabel(hint)
+        self.hint.setObjectName("settingHint")
+        self.hint.setWordWrap(True)
+        self.hint.setTextFormat(Qt.TextFormat.PlainText)
+        text.addWidget(self.label)
+        text.addWidget(self.hint)
+        layout.addLayout(text, stretch=0 if below else 1)
+        self.control = control
+        if below:
+            layout.addWidget(control)
+        else:
+            layout.addWidget(control, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+
+def add_setting_rows(layout: QVBoxLayout, rows: Iterable[QWidget]) -> dict[QWidget, QFrame]:
+    """Stack setting rows in a panel with a divider between neighbours.
+
+    Returns each row's divider (the one above it), to hide along with the row.
+    """
+    dividers: dict[QWidget, QFrame] = {}
+    for index, row in enumerate(rows):
+        if index:
+            divider = QFrame()
+            divider.setObjectName("rowDivider")
+            divider.setFixedHeight(1)
+            layout.addWidget(divider)
+            dividers[row] = divider
+        layout.addWidget(row)
+    return dividers
 
 
 def plain_tooltip(text: str) -> str:
