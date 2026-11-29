@@ -22,7 +22,7 @@ class ThemeContrastTests(unittest.TestCase):
         for theme, tokens in THEMES.items():
             for ground in ("bg", "surface", "surface2"):
                 backdrop = tokens[ground]
-                for name in ("text", "muted", "faint", "ok", "warn", "danger", "held"):
+                for name in ("text", "muted", "faint", "ok", "warn", "danger", "held", "pin"):
                     self.check(f"{theme} {name} on {ground}", tokens[name], backdrop)
                 for name in ("muted", "ok", "warn", "danger", "held"):
                     self.check(

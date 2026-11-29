@@ -23,6 +23,7 @@ THEMES: dict[str, dict[str, str]] = {
         "warn": "#f0b860",
         "held": "#c7a6ff",
         "danger": "#ff8a8a",
+        "pin": "#e6a817",
     },
     "Light": {
         "bg": "#eef0f4",
@@ -37,10 +38,9 @@ THEMES: dict[str, dict[str, str]] = {
         "warn": "#8a5408",
         "held": "#7044c4",
         "danger": "#b22b2b",
+        "pin": "#8a5408",
     },
 }
-
-PIN_COLOUR = "#e6a817"  # gold, readable on both light and dark themes
 
 
 def glyph_path(name: str, colour: str, points: list[QPointF]) -> str:
@@ -251,6 +251,7 @@ def stylesheet(tokens: dict[str, str], accent: str, dark: bool) -> str:
     raised, faint = tokens["raised"], tokens["faint"]
     surface2 = tokens["surface2"]
     held = tokens["held"]
+    pin = tokens["pin"]
     swatches = "\n".join(
         f'QPushButton#swatch[accent="{name}"] {{ background: {pair[0] if dark else pair[1]}; }}'
         for name, pair in ACCENTS.items()
@@ -392,7 +393,7 @@ def stylesheet(tokens: dict[str, str], accent: str, dark: bool) -> str:
                 qproperty-knob: {on_accent}; qproperty-ring: {accent}; }}
             SpaceBar, SpaceSwatch, QWidget#spaceBar, QWidget#spaceSwatch {{
                 qproperty-accent: {accent}; }}
-            QLabel#pinStar {{ color: {PIN_COLOUR}; font-size: 15px; }}
+            QLabel#pinStar {{ color: {pin}; font-size: 15px; }}
             QPushButton#appName {{ border: none; padding: 0; text-align: left;
                 font-size: 14px; font-weight: 600; background: transparent; }}
             QPushButton#appName:focus {{ border: 2px solid {accent}; border-radius: 6px; }}

@@ -75,6 +75,7 @@ from appglider.ui.controls import SpaceBar
 from appglider.ui.jobs import TaskResult
 from appglider.ui.pages.settings_page import SettingsPage, format_space, tray_available
 from appglider.ui.rows import ORDER_MIME
+from appglider.ui.theme import THEMES
 from appglider.ui.window import (
     LauncherWindow,
     OrphansDialog,
@@ -455,7 +456,7 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(card.pin_star.text(), "★")
         self.assertEqual(card.name_button.text(), target.name)  # the name itself is unchanged
         self.assertIn("pinned", card.name_button.accessibleName())
-        self.assertIn("QLabel#pinStar { color: #e6a817", self.qt.styleSheet())
+        self.assertIn("QLabel#pinStar { color: " + THEMES["Light"]["pin"], self.qt.styleSheet())
         self.assertEqual(json.loads(self.settings.value("library/pinned")), [target.id])
         self.settings.sync()
         reopened = QSettings(self.settings.fileName(), QSettings.Format.IniFormat)
