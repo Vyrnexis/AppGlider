@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from appglider.app import launcher_command
+from appglider.app import launcher_command, main
 
 
 class EntryPointTests(unittest.TestCase):
@@ -27,3 +27,17 @@ class EntryPointTests(unittest.TestCase):
             self.assertEqual(
                 launcher_command(), ["/project/.venv/bin/python", "-O", "-m", "appglider"]
             )
+
+    def test_the_instance_lock_is_released_when_startup_fails(self) -> None:
+        with (
+            patch("appglider.app.QApplication"),
+            patch("appglider.app.QIcon"),
+            patch("appglider.app.LauncherWindow", side_effect=RuntimeError("broken")),
+            patch("appglider.app.remove_replaced_image"),
+            patch("appglider.app.SingleInstance") as instance,
+            patch("appglider.app.sys.argv", ["appglider"]),
+            self.assertRaisesRegex(RuntimeError, "broken"),
+        ):
+            instance.return_value.acquire.return_value = True
+            main()
+        instance.return_value.release.assert_called_once()

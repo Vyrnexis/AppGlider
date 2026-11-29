@@ -82,65 +82,67 @@ def main() -> int:
                 "AppGlider is already running. Look for its icon in the system tray.",
             )
         return 0
-    remove_replaced_image(smoke)
-    if after_update:
-        # The version that restarted us may still be closing; its file goes once it has.
-        QTimer.singleShot(10_000, lambda: remove_replaced_image(smoke))
-    window = LauncherWindow()
-    instance.activated.connect(lambda: None if window.quitting else window.show_launcher())
-    command = launcher_command()
     try:
-        window.library.refresh_launcher_shortcut(command, packaged=len(command) == 1)
-    except (OSError, ValueError) as error:
-        window.footer.setText(f"Couldn't create the AppGlider menu shortcut: {error}")
-    try:
-        window.library.refresh_autostart(command, packaged=len(command) == 1)
-    except (OSError, ValueError) as error:
-        window.footer.setText(f"Couldn't update the AppGlider login entry: {error}")
-    show_initial(window, quiet)
-    if smoke:
+        remove_replaced_image(smoke)
+        if after_update:
+            # The version that restarted us may still be closing; its file goes once it has.
+            QTimer.singleShot(10_000, lambda: remove_replaced_image(smoke))
+        window = LauncherWindow()
+        instance.activated.connect(lambda: None if window.quitting else window.show_launcher())
+        command = launcher_command()
+        try:
+            window.library.refresh_launcher_shortcut(command, packaged=len(command) == 1)
+        except (OSError, ValueError) as error:
+            window.footer.setText(f"Couldn't create the AppGlider menu shortcut: {error}")
+        try:
+            window.library.refresh_autostart(command, packaged=len(command) == 1)
+        except (OSError, ValueError) as error:
+            window.footer.setText(f"Couldn't update the AppGlider login entry: {error}")
+        show_initial(window, quiet)
+        if smoke:
 
-        def report() -> None:
-            print(
-                json.dumps(
-                    {
-                        "app": APP_NAME,
-                        "version": app.applicationVersion(),
-                        "header_version": window.version_button.text(),
-                        "refresh_action": window.check_button.accessibleName(),
-                        "release_preferences": sum(
-                            card.name_button.isEnabled() for card in window.cards.values()
-                        ),
-                        "card_dropdowns": sum(
-                            len(card.findChildren(QComboBox)) for card in window.cards.values()
-                        ),
-                        "python": sys.version.split()[0],
-                        "force_close": process_handles_work(),
-                        "prefix": sys.prefix,
-                        "appdir": os.environ.get("APPDIR"),
-                        "installed": len(window.installed),
-                        "catalog": len(window.apps),
-                        "welcome": window.welcome.isVisible(),
-                        "example_catalog": len(read_catalog(EXAMPLE_CATALOG).entries),
-                        "icon": not window.windowIcon().isNull(),
-                        "update_icon": not window.tray_icons[1].pixmap(32, 32).isNull(),
-                        "update_checks_hours": window.update_timer.interval() // 3_600_000,
-                        "https_certificates": ssl.create_default_context().cert_store_stats()[
-                            "x509_ca"
-                        ],
-                        "command": command,
-                        "data": str(window.library.data_dir),
-                    }
-                ),
-                flush=True,
-            )
-            app.quit()
+            def report() -> None:
+                print(
+                    json.dumps(
+                        {
+                            "app": APP_NAME,
+                            "version": app.applicationVersion(),
+                            "header_version": window.version_button.text(),
+                            "refresh_action": window.check_button.accessibleName(),
+                            "release_preferences": sum(
+                                card.name_button.isEnabled() for card in window.cards.values()
+                            ),
+                            "card_dropdowns": sum(
+                                len(card.findChildren(QComboBox)) for card in window.cards.values()
+                            ),
+                            "python": sys.version.split()[0],
+                            "force_close": process_handles_work(),
+                            "prefix": sys.prefix,
+                            "appdir": os.environ.get("APPDIR"),
+                            "installed": len(window.installed),
+                            "catalog": len(window.apps),
+                            "welcome": window.welcome.isVisible(),
+                            "example_catalog": len(read_catalog(EXAMPLE_CATALOG).entries),
+                            "icon": not window.windowIcon().isNull(),
+                            "update_icon": not window.tray_icons[1].pixmap(32, 32).isNull(),
+                            "update_checks_hours": window.update_timer.interval() // 3_600_000,
+                            "https_certificates": ssl.create_default_context().cert_store_stats()[
+                                "x509_ca"
+                            ],
+                            "command": command,
+                            "data": str(window.library.data_dir),
+                        }
+                    ),
+                    flush=True,
+                )
+                app.quit()
 
-        QTimer.singleShot(200, report)
-    else:
-        QTimer.singleShot(0, window.startup_check)
-        QTimer.singleShot(0, window.refresh_shortcuts)
-        QTimer.singleShot(0, window.clean_up_leftovers)
-    status = app.exec()
-    instance.release()
+            QTimer.singleShot(200, report)
+        else:
+            QTimer.singleShot(0, window.startup_check)
+            QTimer.singleShot(0, window.refresh_shortcuts)
+            QTimer.singleShot(0, window.clean_up_leftovers)
+        status = app.exec()
+    finally:
+        instance.release()
     return status
