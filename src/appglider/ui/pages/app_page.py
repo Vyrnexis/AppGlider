@@ -64,7 +64,7 @@ from appglider.install.launch_options import (
 from appglider.install.library import PreviousCopy, previous_copy
 from appglider.ui.app_status import app_status
 from appglider.ui.app_status import version_text as version_text
-from appglider.ui.controls import MessageBox, Segmented, Switch, repolish
+from appglider.ui.controls import WAIT_TIP, MessageBox, Segmented, Switch, repolish
 from appglider.ui.errors import describe_error
 from appglider.ui.jobs import TaskResult
 from appglider.ui.pages.icon_picker import choose_icon_candidate
@@ -75,7 +75,6 @@ if TYPE_CHECKING:
 NOTES_PREVIEW_LINES = 5
 WEB_SCHEMES = ("http", "https")
 RUNNING_CHECK_MS = 3000
-WAIT_TIP = "Wait for the current task to finish, or cancel it."
 CHECK_TIP = "Look up stable and preview releases again without downloading anything."
 SAVED_SHOWN_MS = 3000
 UNINSTALL_HINT = "Deletes the file; your data is kept"

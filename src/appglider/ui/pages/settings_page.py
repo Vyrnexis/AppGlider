@@ -69,7 +69,14 @@ from appglider.github.http import catalog_bytes
 from appglider.install import self_update
 from appglider.install.hooks import InstallCommands, command_problem
 from appglider.install.library import Installed, appimagelauncher_folder, previous_copy
-from appglider.ui.controls import MessageBox, Segmented, SpaceBar, SpaceSwatch, Switch
+from appglider.ui.controls import (
+    WAIT_TIP,
+    MessageBox,
+    Segmented,
+    SpaceBar,
+    SpaceSwatch,
+    Switch,
+)
 from appglider.ui.errors import describe_error
 from appglider.ui.jobs import Task, TaskResult
 from appglider.ui.pages.app_page import (
@@ -87,7 +94,6 @@ if TYPE_CHECKING:
     from appglider.ui.window import LauncherWindow
 
 SECTIONS = ("General", "Updates", "Catalogs", "Storage", "About")
-WAIT_NOTE = "Wait for the current task to finish, or cancel it."
 SAVED_SHOWN_MS = 3000
 LICENCE_URL = "https://github.com/Vyrnexis/AppGlider/blob/main/LICENSE"
 LINKS = (
@@ -359,7 +365,7 @@ class SettingsPage(QWidget):
 
     def wait_note(self, layout: QVBoxLayout) -> QLabel:
         """A muted line under a panel's heading, shown while a task blocks its controls."""
-        note = QLabel(WAIT_NOTE)
+        note = QLabel(WAIT_TIP)
         note.setObjectName("muted")
         note.setWordWrap(True)
         note.hide()

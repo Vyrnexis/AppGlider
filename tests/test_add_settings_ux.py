@@ -23,12 +23,12 @@ from appglider import APP_ICON
 from appglider.github.http import RepositoryMoved
 from appglider.github.icons import IconCandidate, normalise_icon
 from appglider.install.library import Library
-from appglider.ui.controls import paint_space_segments
+from appglider.ui.controls import WAIT_TIP, paint_space_segments
 from appglider.ui.jobs import TaskResult
 from appglider.ui.pages import add_page as add_module
 from appglider.ui.pages.add_page import FILE_NOTE, start_folder
 from appglider.ui.pages.catalog_preview import CatalogPreviewDialog
-from appglider.ui.pages.settings_page import WAIT_NOTE, SettingsPage, not_saved
+from appglider.ui.pages.settings_page import SettingsPage, not_saved
 from appglider.ui.theme import THEMES, stylesheet
 from appglider.ui.window import LauncherWindow
 
@@ -356,7 +356,7 @@ class InstallCommandsTests(SettingsBase):
         with self.busy():
             page.update_state()
             self.assertFalse(page.commands_wait_note.isHidden())
-            self.assertEqual(page.commands_wait_note.text(), WAIT_NOTE)
+            self.assertEqual(page.commands_wait_note.text(), WAIT_TIP)
             page.before_command.editingFinished.emit()
             self.assertEqual(page.before_command.text(), "echo late")
             self.assertEqual(self.window.library.commands.before, "")
@@ -396,7 +396,7 @@ class FolderAndCatalogTests(SettingsBase):
             page.update_state()
             self.assertEqual(len(page.wait_notes), 3)
             for note in page.wait_notes:
-                self.assertEqual(note.text(), WAIT_NOTE)
+                self.assertEqual(note.text(), WAIT_TIP)
                 self.assertEqual(note.objectName(), "muted")
                 self.assertFalse(note.isHidden())
         page.update_state()

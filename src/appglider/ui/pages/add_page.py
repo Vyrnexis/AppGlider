@@ -36,7 +36,7 @@ from appglider.github.icons import (
 from appglider.github.release_info import remember_release
 from appglider.github.versions import architecture
 from appglider.install.place import FileDetails, describe_appimage
-from appglider.ui.controls import MessageBox, Segmented, plain_tooltip
+from appglider.ui.controls import WAIT_TIP, MessageBox, Segmented, plain_tooltip
 from appglider.ui.errors import describe_error
 from appglider.ui.jobs import Task, TaskResult
 from appglider.ui.pages.app_page import (
@@ -576,7 +576,7 @@ class AddPage(QScrollArea):
         if self.copying:
             return ready_tip
         if self.launcher.task is not None:
-            return "Wait for the current task to finish, or cancel it."
+            return WAIT_TIP
         if blocked:
             return "Wait for this to finish."
         if not self.ready:
