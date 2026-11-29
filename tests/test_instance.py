@@ -1,12 +1,16 @@
 """A second launch wakes the running instance instead of opening another window."""
 
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtTest import QTest
 
+from appglider import instance
 from appglider.instance import SingleInstance
 
 
@@ -22,12 +26,22 @@ class SingleInstanceTests(unittest.TestCase):
             first.activated.connect(lambda: woken.append(True))
             self.assertTrue(first.acquire())
             self.addCleanup(first.release)
-            self.assertFalse(second.acquire())
+            with patch.object(instance, "CONNECT_TIMEOUT", 0.2):
+                self.assertFalse(second.acquire())
             for _ in range(20):
                 if woken:
                     break
                 QTest.qWait(50)
             self.assertEqual(woken, [True])
+
+    def test_a_running_instance_that_does_not_answer_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            first, second = SingleInstance(Path(temp)), SingleInstance(Path(temp))
+            self.assertTrue(first.acquire())
+            self.addCleanup(first.release)
+            with patch.object(instance, "CONNECT_TIMEOUT", 0.2):
+                self.assertFalse(second.acquire())  # this thread's event loop is not running
+            self.assertTrue(second.wake_failed)
 
     def test_quiet_second_launch_does_not_wake_the_first(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -39,6 +53,33 @@ class SingleInstanceTests(unittest.TestCase):
             self.assertFalse(second.acquire(wake=False))
             QTest.qWait(300)
             self.assertEqual(woken, [])
+
+    def test_without_a_runtime_folder_the_socket_is_in_a_private_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as data, tempfile.TemporaryDirectory() as shared:
+            with (
+                patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}),
+                patch.object(instance.tempfile, "gettempdir", return_value=shared),
+            ):
+                first = SingleInstance(Path(data))
+            folder = Path(shared) / f"appglider-{os.getuid()}"
+            self.assertEqual(first.socket_path.parent, folder)
+            self.assertTrue(first.acquire())
+            self.addCleanup(first.release)
+            self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(first.socket_path.stat().st_mode), 0o600)
+            first.release()
+            # A folder others can use (or a link someone planted) is never trusted.
+            folder.chmod(0o777)
+            again = SingleInstance(Path(data))
+            again.socket_path = first.socket_path
+            again._private_dir = folder
+            self.assertTrue(again.acquire())
+            self.addCleanup(again.release)
+            self.assertFalse(again.socket_path.exists())
+            folder.chmod(0o700)
+            folder.rmdir()
+            folder.symlink_to(data)
+            self.assertFalse(again._folder_is_private())
 
     def test_lock_is_released_and_directories_are_independent(self) -> None:
         with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:

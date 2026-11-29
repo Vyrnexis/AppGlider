@@ -4,6 +4,8 @@ import fcntl
 import hashlib
 import os
 import socket
+import stat
+import struct
 import tempfile
 import time
 from pathlib import Path
@@ -14,6 +16,7 @@ from PySide6.QtCore import QObject, QSocketNotifier, Signal
 CONNECT_TIMEOUT = 1.0
 AFTER_UPDATE_WAIT = 15.0
 AFTER_UPDATE_INTERVAL = 0.15
+ACK = b"1"
 
 
 class SingleInstance(QObject):
@@ -23,8 +26,14 @@ class SingleInstance(QObject):
         super().__init__()
         self.directory = directory
         digest = hashlib.sha256(str(directory).encode()).hexdigest()[:16]
-        runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
-        self.socket_path = runtime / f"appglider-{digest}.sock"
+        runtime = os.environ.get("XDG_RUNTIME_DIR")
+        # Without a runtime directory, a private folder in /tmp: a name other users could
+        # guess and take first must never be used directly.
+        folder = (
+            Path(runtime) if runtime else Path(tempfile.gettempdir()) / f"appglider-{os.getuid()}"
+        )
+        self._private_dir = None if runtime else folder
+        self.socket_path = folder / f"appglider-{digest}.sock"
         self._lock: IO[bytes] | None = None
         self.wake_failed = False  # another instance holds the lock but did not answer
         self._server: socket.socket | None = None
@@ -74,12 +83,34 @@ class SingleInstance(QObject):
             self._lock.close()
             self._lock = None
 
+    def _folder_is_private(self) -> bool:
+        """True unless the /tmp fallback folder is missing, shared or not this user's."""
+        folder = self._private_dir
+        if folder is None:
+            return True  # XDG_RUNTIME_DIR is the user's own by definition
+        try:
+            folder.mkdir(mode=0o700, exist_ok=True)
+            info = folder.lstat()
+        except OSError:
+            return False
+        return (
+            stat.S_ISDIR(info.st_mode)
+            and info.st_uid == os.getuid()
+            and not info.st_mode & (stat.S_IRWXG | stat.S_IRWXO)
+        )
+
     def _listen(self) -> None:
+        if not self._folder_is_private():
+            return  # running without wake-up support is better than not running
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             self.socket_path.unlink(missing_ok=True)
-            server.bind(str(self.socket_path))
-            self.socket_path.chmod(0o600)
+            # Created owner-only, so there is no moment when others could connect.
+            previous = os.umask(0o177)
+            try:
+                server.bind(str(self.socket_path))
+            finally:
+                os.umask(previous)
             server.listen(4)
             server.setblocking(False)
         except OSError:
@@ -91,14 +122,17 @@ class SingleInstance(QObject):
 
     def _wake_existing(self) -> bool:
         """Ask the running instance to show its window; False when it could not be reached."""
+        if not self._folder_is_private():
+            return False
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.settimeout(CONNECT_TIMEOUT)
             try:
                 client.connect(str(self.socket_path))
-                client.sendall(b"show")
+                # Only the running window's answer proves it is awake; a frozen one still
+                # accepts connections into the kernel's queue.
+                return client.recv(1) == ACK
             except OSError:
                 return False
-        return True
 
     def _accept(self) -> None:
         while self._server is not None:
@@ -106,5 +140,24 @@ class SingleInstance(QObject):
                 connection, _ = self._server.accept()
             except OSError:
                 return
-            connection.close()
+            with connection:
+                if not same_user(connection):
+                    continue
+                connection.settimeout(CONNECT_TIMEOUT)
+                try:
+                    connection.sendall(ACK)
+                except OSError:
+                    pass
             self.activated.emit()
+
+
+def same_user(connection: socket.socket) -> bool:
+    """Whether the process at the other end runs as this user."""
+    try:
+        credentials = connection.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII")
+        )
+    except OSError:
+        return False
+    _pid, uid, _gid = struct.unpack("iII", credentials)
+    return bool(uid == os.getuid())
