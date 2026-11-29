@@ -17,8 +17,9 @@ class LogTailTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / "app.log"
 
-    def test_missing_file_gives_nothing(self) -> None:
+    def test_a_missing_file_or_a_directory_gives_nothing(self) -> None:
         self.assertEqual(log_tail(self.path), "")
+        self.assertEqual(log_tail(Path(self.directory.name)), "")
 
     def test_keeps_last_non_empty_lines(self) -> None:
         self.path.write_text("\n".join(f"line {n}\n" for n in range(30)))
@@ -35,9 +36,6 @@ class LogTailTests(unittest.TestCase):
     def test_undecodable_bytes_are_replaced(self) -> None:
         self.path.write_bytes(b"bad \xff\xfe bytes\n")
         self.assertIn("bad", log_tail(self.path))
-
-    def test_directory_is_tolerated(self) -> None:
-        self.assertEqual(log_tail(Path(self.directory.name)), "")
 
 
 class FuseTests(unittest.TestCase):

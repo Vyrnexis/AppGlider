@@ -367,26 +367,22 @@ class RunningTests(CommandBase):
 
 
 class CommandProblemTests(unittest.TestCase):
-    def test_empty_and_valid_commands_have_no_problem(self) -> None:
-        self.assertEqual(command_problem(""), "")
-        self.assertEqual(command_problem("   "), "")
-        self.assertEqual(command_problem("sh -c 'echo {file}'"), "")
-        self.assertEqual(command_problem("/bin/sh"), "")
-
-    def test_bad_quotes_are_explained(self) -> None:
-        self.assertEqual(command_problem("echo 'oops"), "Check the quotes in the command.")
-
-    def test_a_missing_program_is_named(self) -> None:
-        self.assertEqual(
-            command_problem("no-such-program-here --x"), "no-such-program-here was not found."
-        )
-        self.assertEqual(command_problem("/nonexistent/tool"), "/nonexistent/tool was not found.")
-
-    def test_a_file_that_is_not_executable_is_not_found(self) -> None:
+    def test_each_command_problem_is_explained(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
-            plain = Path(folder) / "plain"
+            plain = Path(folder) / "plain"  # a file that is not executable
             plain.write_text("x")
-            self.assertIn("was not found", command_problem(str(plain)))
+            for command, problem in (
+                ("", ""),
+                ("   ", ""),
+                ("sh -c 'echo {file}'", ""),
+                ("/bin/sh", ""),
+                ("echo 'oops", "Check the quotes in the command."),
+                ("no-such-program-here --x", "no-such-program-here was not found."),
+                ("/nonexistent/tool", "/nonexistent/tool was not found."),
+                (str(plain), f"{plain} was not found."),
+            ):
+                with self.subTest(command=command):
+                    self.assertEqual(command_problem(command), problem)
 
 
 class WindowTests(CommandBase):

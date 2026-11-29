@@ -58,54 +58,38 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(any("listed more than once" in line for line in lines))
         self.assertEqual(sum("PROBLEM" in line for line in lines), 2)
 
-    def test_unparsable_file_fails(self) -> None:
-        code, lines = self.run_check("format = 7", lambda *a, **k: self.fail("no network"))
-        self.assertEqual(code, 1)
-        self.assertTrue(any("cannot be used" in line for line in lines))
-
-    def test_repository_in_the_example_catalog_fails(self) -> None:
-        repo = check_catalog.EXAMPLE.read_text().split('repo = "')[1].split('"')[0]
-        code, lines = self.run_check(
-            catalog(repo.upper()), lambda *a, **k: self.fail("no network needed")
-        )
-        self.assertEqual(code, 1)
-        self.assertTrue(any("built-in example catalog" in line for line in lines))
-
-    def test_moved_repository_names_the_new_address(self) -> None:
+    def test_each_problem_fails_the_check_and_says_why(self) -> None:
         def moved(*a, **k):
             raise http.RepositoryMoved("a/one", "new/home")
 
-        code, lines = self.run_check(catalog("a/one"), moved)
-        self.assertEqual(code, 1)
-        self.assertTrue(any("new/home" in line for line in lines))
-
-    def test_missing_appimage_fails(self) -> None:
-        code, lines = self.run_check(
-            catalog("a/one"),
-            lambda *a, **k: info(ReleaseOption("1.0", None, "No x86_64 AppImage was found.")),
-        )
-        self.assertEqual(code, 1)
-        self.assertTrue(any("No x86_64 AppImage" in line for line in lines))
-
-    def test_no_release_fails(self) -> None:
-        code, _ = self.run_check(catalog("a/one"), lambda *a, **k: info(None))
-        self.assertEqual(code, 1)
-
-    def test_build_choice_asks_for_build(self) -> None:
-        app = custom_app("a/one")
-
         def ambiguous(*a, **k):
-            raise BuildChoiceRequired(app, [], "1.0", "x86_64")
+            raise BuildChoiceRequired(custom_app("a/one"), [], "1.0", "x86_64")
 
-        code, lines = self.run_check(catalog("a/one"), ambiguous)
-        self.assertEqual(code, 1)
-        self.assertTrue(any("build =" in line for line in lines))
-
-        code, lines = self.run_check(
-            catalog("a/one"), lambda *a, **k: info(ReleaseOption("1.0", None, "many", True))
-        )
-        self.assertEqual(code, 1)
-        self.assertTrue(any("build =" in line for line in lines))
+        example = check_catalog.EXAMPLE.read_text().split('repo = "')[1].split('"')[0]
+        no_network = lambda *a, **k: self.fail("no network needed")  # noqa: E731
+        for case, text, discover, said in (
+            ("unparsable", "format = 7", no_network, "cannot be used"),
+            ("in the example", catalog(example.upper()), no_network, "built-in example catalog"),
+            ("moved", catalog("a/one"), moved, "new/home"),
+            (
+                "no AppImage",
+                catalog("a/one"),
+                lambda *a, **k: info(ReleaseOption("1.0", None, "No x86_64 AppImage was found.")),
+                "No x86_64 AppImage",
+            ),
+            ("no release", catalog("a/one"), lambda *a, **k: info(None), "PROBLEM"),
+            ("build choice raised", catalog("a/one"), ambiguous, "build ="),
+            (
+                "build choice listed",
+                catalog("a/one"),
+                lambda *a, **k: info(ReleaseOption("1.0", None, "many", True)),
+                "build =",
+            ),
+        ):
+            with self.subTest(case):
+                code, lines = self.run_check(text, discover)
+                self.assertEqual(code, 1)
+                self.assertTrue(any(said in line for line in lines), lines)
 
     def test_rate_limit_is_a_distinct_failure(self) -> None:
         def limited(*a, **k):
