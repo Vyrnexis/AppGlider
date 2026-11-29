@@ -100,6 +100,10 @@ class LibraryTests(unittest.TestCase):
         check = patch("appglider.install.self_update.check", return_value=None)  # no network
         check.start()
         self.addCleanup(check.stop)
+        # Rate-limit state is process-wide; start each test from an unknown allowance.
+        status = patch.object(github_status, "_status", github_status.GitHubStatus())
+        status.start()
+        self.addCleanup(status.stop)
         library = stock(make_test_library(Path(self.temp.name)))
         self.window = LauncherWindow(self.settings, library)
         self.window.show()
