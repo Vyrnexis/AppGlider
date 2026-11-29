@@ -648,6 +648,100 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue(recent.exists())
         self.assertTrue(other.exists())
 
+    def test_cleanup_stale_sweeps_crash_leftovers_and_restores_interrupted_uninstall(self) -> None:
+        first = self.install("1.0.0")
+        second = self.install("1.1.0")
+        root = second.path.parent.parent
+        old = time.time() - 48 * 60 * 60
+
+        def age(path: Path) -> Path:
+            os.utime(path, (old, old))
+            return path
+
+        # 1. Stale vs recent .download-* and .appglider-*.part inside an owned root.
+        stale_dl = root / ".download-stale"
+        stale_dl.write_text("x")
+        age(stale_dl)
+        recent_dl = root / ".download-recent"
+        recent_dl.write_text("x")
+        part_dir = root / "1.2.0"
+        part_dir.mkdir()
+        stale_part = part_dir / ".appglider-abc.part"
+        stale_part.write_text("partial")
+        age(stale_part)
+        age(part_dir)
+
+        # 2. Interrupted uninstall: record still points at missing paths -> rename back.
+        active_bytes = second.path.read_bytes()
+        prev_bytes = first.path.read_bytes()
+        active_stage = second.path.parent / ".uninstall-active"
+        prev_stage = first.path.parent / ".uninstall-prev"
+        second.path.rename(active_stage)
+        first.path.rename(prev_stage)
+        age(active_stage)
+        age(prev_stage)
+        # An extra stale .uninstall-* when a version is no longer referenced is deleted.
+        orphan_dir = root / "0.9.0"
+        orphan_dir.mkdir()
+        orphan_uninstall = orphan_dir / ".uninstall-gone"
+        orphan_uninstall.write_text("leftover")
+        age(orphan_uninstall)
+        age(orphan_dir)
+
+        # 3. Half-copied manual file-* root vs one with a real file vs a recent copy.
+        abandoned = self.library.apps_dir / "file-0123456789ab"
+        (abandoned / "1.0.0").mkdir(parents=True)
+        (abandoned / ".appglider").write_text("AppGlider\nfile-0123456789ab\n\n")
+        (abandoned / "1.0.0" / ".appglider-half.part").write_bytes(b"half")
+        age(abandoned / "1.0.0" / ".appglider-half.part")
+        age(abandoned / "1.0.0")
+        age(abandoned / ".appglider")
+
+        has_binary = self.library.apps_dir / "file-abcdef012345"
+        (has_binary / "1.0.0").mkdir(parents=True)
+        (has_binary / ".appglider").write_text("AppGlider\nfile-abcdef012345\n\n")
+        (has_binary / "1.0.0" / "Kept.AppImage").write_bytes(appimage_bytes())
+        age(has_binary / "1.0.0" / "Kept.AppImage")
+        age(has_binary / "1.0.0")
+        age(has_binary / ".appglider")
+
+        in_flight = self.library.apps_dir / "file-fedcba987654"
+        (in_flight / "1.0.0").mkdir(parents=True)
+        (in_flight / ".appglider").write_text("AppGlider\nfile-fedcba987654\n\n")
+        (in_flight / "1.0.0" / ".appglider-live.part").write_bytes(b"copying")
+
+        # 4. .AppGlider-update-* next to the running AppImage.
+        launcher_dir = self.root / "launcher"
+        launcher_dir.mkdir()
+        running_app = launcher_dir / "AppGlider-1.0.2-x86_64.AppImage"
+        running_app.write_bytes(appimage_bytes())
+        stale_self = launcher_dir / ".AppGlider-update-old"
+        stale_self.write_bytes(b"partial")
+        age(stale_self)
+        recent_self = launcher_dir / ".AppGlider-update-new"
+        recent_self.write_bytes(b"partial")
+
+        with patch("appglider.install.self_update.running_image", return_value=running_app):
+            cleaned = self.library.cleanup_stale()
+
+        self.assertGreaterEqual(cleaned, 7)
+        self.assertFalse(stale_dl.exists())
+        self.assertTrue(recent_dl.exists())
+        self.assertFalse(stale_part.exists())
+        self.assertFalse(part_dir.exists())
+        self.assertEqual(second.path.read_bytes(), active_bytes)
+        self.assertEqual(first.path.read_bytes(), prev_bytes)
+        self.assertFalse(active_stage.exists())
+        self.assertFalse(prev_stage.exists())
+        self.assertFalse(orphan_uninstall.exists())
+        self.assertFalse(orphan_dir.exists())
+        self.assertFalse(abandoned.exists())
+        self.assertTrue((has_binary / "1.0.0" / "Kept.AppImage").is_file())
+        self.assertTrue((in_flight / "1.0.0" / ".appglider-live.part").is_file())
+        self.assertFalse(stale_self.exists())
+        self.assertTrue(recent_self.exists())
+        self.assertTrue(running_app.is_file())
+
     def test_uninstall_removes_empty_app_folder_but_keeps_unexpected_files(self) -> None:
         installed = self.install("1.0.0")
         root = installed.path.parent.parent

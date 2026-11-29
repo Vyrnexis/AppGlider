@@ -22,6 +22,7 @@ from typing import TypeVar
 
 from appglider import APP_ICON
 from appglider.core.catalog import (
+    MANUAL_ID,
     OWN_REPO_NOTE,
     App,
     custom_app,
@@ -65,6 +66,24 @@ _T = TypeVar("_T")
 
 def _ignore_progress(message: str, received: int, total: int) -> None:
     pass
+
+
+def _is_stale_file(path: Path, now: float) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and now - info.st_mtime > STALE_STAGE_SECONDS
+
+
+def _is_stage_name(name: str) -> bool:
+    return name.startswith((".download-", ".uninstall-")) or (
+        name.startswith(".appglider-") and name.endswith(".part")
+    )
+
+
+def _valid_version_folder(name: str) -> bool:
+    return bool(re.fullmatch(VERSION, name) or re.fullmatch(LEGACY_FOLDER, name))
 
 
 @dataclass(frozen=True)
@@ -998,10 +1017,7 @@ class Library(ShortcutsMixin):
             or root.is_symlink()
             or path.parent.is_symlink()
             or path.is_symlink()
-            or not (
-                re.fullmatch(VERSION, path.parent.name)
-                or re.fullmatch(LEGACY_FOLDER, path.parent.name)
-            )
+            or not _valid_version_folder(path.parent.name)
             or path.suffix.lower() != ".appimage"
             or not self._has_marker(root, app)
         ):
@@ -1010,14 +1026,179 @@ class Library(ShortcutsMixin):
 
     def _clear_stale_stages(self, root: Path) -> None:
         # Interrupted downloads leave hidden staging files; only old regular files qualify.
+        now = time.time()
         with contextlib.suppress(OSError):
             for stage in root.glob(".download-*"):
-                if (
-                    not stage.is_symlink()
-                    and stage.is_file()
-                    and time.time() - stage.stat().st_mtime > STALE_STAGE_SECONDS
-                ):
+                if _is_stale_file(stage, now):
                     stage.unlink()
+
+    def _owned_roots(self, app: App, record: Installed | None) -> list[Path]:
+        roots: list[Path] = []
+        candidates = [self.apps_dir / app.id, self.apps_dir.resolve() / app.id]
+        if record is not None and record.managed:
+            for ref in (record.path, record.previous, *record.retired):
+                if ref is not None:
+                    candidates.append(ref.parent.parent)
+        for root in candidates:
+            if (
+                root not in roots
+                and root.name == app.id
+                and not root.is_symlink()
+                and root.is_dir()
+                and self._has_marker(root, app)
+            ):
+                roots.append(root)
+        return roots
+
+    def _sweep_app_root(self, app: App, root: Path, record: Installed | None, now: float) -> int:
+        cleaned = 0
+        with contextlib.suppress(OSError):
+            for entry in list(root.iterdir()):
+                if entry.name.startswith(".download-") or (
+                    entry.name.startswith(".appglider-") and entry.name.endswith(".part")
+                ):
+                    if _is_stale_file(entry, now):
+                        with contextlib.suppress(OSError):
+                            entry.unlink()
+                            cleaned += 1
+                elif (
+                    not entry.is_symlink() and entry.is_dir() and _valid_version_folder(entry.name)
+                ):
+                    cleaned += self._sweep_version_folder(app, entry, record, now)
+        if record is None and (cleaned or _is_stale_file(root / ".appglider", now)):
+            self._remove_empty_root(root)
+        return cleaned
+
+    def _sweep_version_folder(
+        self, app: App, folder: Path, record: Installed | None, now: float
+    ) -> int:
+        cleaned = 0
+        for stage in list(folder.glob(".appglider-*.part")):
+            if _is_stale_file(stage, now):
+                with contextlib.suppress(OSError):
+                    stage.unlink()
+                    cleaned += 1
+        for stage in sorted(folder.glob(".uninstall-*")):
+            if not _is_stale_file(stage, now):
+                continue
+            target = (
+                next(
+                    (
+                        path
+                        for path in (record.path, record.previous)
+                        if path is not None and path.parent == folder and not os.path.lexists(path)
+                    ),
+                    None,
+                )
+                if record is not None and record.managed
+                else None
+            )
+            with contextlib.suppress(OSError, ValueError):
+                if target is not None and stage.lstat().st_size > 0:
+                    self._owned(app, target)
+                    stage.rename(target)
+                else:
+                    stage.unlink()
+                cleaned += 1
+        with contextlib.suppress(OSError):
+            if cleaned or now - folder.lstat().st_mtime > STALE_STAGE_SECONDS:
+                folder.rmdir()
+        return cleaned
+
+    def _sweep_abandoned_manual_root(self, root: Path, now: float) -> int:
+        marker = root / ".appglider"
+        try:
+            if not _is_stale_file(marker, now):
+                return 0
+            if marker.read_text() != f"AppGlider\n{root.name}\n\n":
+                return 0
+            stages: list[Path] = []
+            folders: list[Path] = []
+            for entry in root.iterdir():
+                if entry.name == ".appglider":
+                    continue
+                if _is_stage_name(entry.name) and _is_stale_file(entry, now):
+                    stages.append(entry)
+                elif (
+                    not entry.is_symlink() and entry.is_dir() and _valid_version_folder(entry.name)
+                ):
+                    children = list(entry.iterdir())
+                    if not children:
+                        if now - entry.lstat().st_mtime <= STALE_STAGE_SECONDS:
+                            return 0
+                        folders.append(entry)
+                    elif all(
+                        _is_stage_name(child.name) and _is_stale_file(child, now)
+                        for child in children
+                    ):
+                        stages.extend(children)
+                        folders.append(entry)
+                    else:
+                        return 0
+                else:
+                    return 0
+            for stage in stages:
+                stage.unlink()
+            for folder in folders:
+                folder.rmdir()
+            marker.unlink()
+            root.rmdir()
+            return max(1, len(stages))
+        except (OSError, UnicodeDecodeError):
+            return 0
+
+    def cleanup_stale(self, cancel: Event | None = None) -> int:
+        """Sweep stale crash leftovers in owned folders and next to the running AppImage.
+
+        Run it in a background worker at startup; returns how many leftovers were handled.
+        """
+        if cancel is not None and cancel.is_set():
+            return 0
+        now = time.time()
+        cleaned = 0
+        with contextlib.suppress(OSError, ValueError):
+            with self._lock():
+                apps = self.apps
+                records = self.records()
+                entries = self._entries()
+                known_ids = {app.id for app in apps}
+                for app in apps:
+                    if cancel is not None and cancel.is_set():
+                        return cleaned
+                    record = records.get(app.id)
+                    if record is not None and record.managed and record.retired:
+                        before = len(record.retired)
+                        record = self._retire_files(app, record, record.retired, records)
+                        cleaned += before - len(record.retired)
+                    for root in self._owned_roots(app, record):
+                        cleaned += self._sweep_app_root(app, root, record, now)
+                for apps_dir in dict.fromkeys((self.apps_dir, self.apps_dir.resolve())):
+                    if apps_dir.is_symlink() or not apps_dir.is_dir():
+                        continue
+                    for root in sorted(apps_dir.iterdir()):
+                        if cancel is not None and cancel.is_set():
+                            return cleaned
+                        if (
+                            MANUAL_ID.fullmatch(root.name)
+                            and root.name not in known_ids
+                            and root.name not in entries
+                            and not root.is_symlink()
+                            and root.is_dir()
+                        ):
+                            cleaned += self._sweep_abandoned_manual_root(root, now)
+        from appglider.install import self_update
+
+        image = self_update.running_image()
+        if image is not None and not image.parent.is_symlink() and image.parent.is_dir():
+            with contextlib.suppress(OSError):
+                for stage in sorted(image.parent.glob(".AppGlider-update-*")):
+                    if cancel is not None and cancel.is_set():
+                        break
+                    if stage != image and _is_stale_file(stage, now):
+                        with contextlib.suppress(OSError):
+                            stage.unlink()
+                            cleaned += 1
+        return cleaned
 
     @staticmethod
     def _portable_moves(source: Path, target: Path) -> list[tuple[Path, Path]]:
