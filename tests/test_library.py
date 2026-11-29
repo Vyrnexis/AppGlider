@@ -989,10 +989,21 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue(second.path.is_file())
 
     def test_lock_waits_briefly_then_reports_another_launcher(self) -> None:
+        other = Library(self.library.data_dir, self.library.apps_dir)
         with self.library._lock():
-            with self.assertRaisesRegex(ValueError, "Another launcher"):
-                with self.library._lock(timeout=0.1):
-                    pass
+            outcome: list[Exception] = []
+
+            def attempt() -> None:
+                try:
+                    with other._lock(timeout=0.1):
+                        pass
+                except ValueError as error:
+                    outcome.append(error)
+
+            worker = Thread(target=attempt)
+            worker.start()
+            worker.join(5)
+            self.assertRegex(str(outcome[0]), "Another launcher")
         holder = Event()
 
         def hold() -> None:
@@ -1006,6 +1017,17 @@ class LibraryTests(unittest.TestCase):
         with self.library._lock(timeout=3):
             pass
         worker.join(5)
+
+    def test_taking_the_lock_again_in_one_thread_fails_at_once(self) -> None:
+        other = Library(self.library.data_dir, self.library.apps_dir)
+        with self.library._lock():
+            started = time.monotonic()
+            with self.assertRaisesRegex(RuntimeError, "already held"):
+                with other._lock():
+                    pass
+            self.assertLess(time.monotonic() - started, 1)
+        with self.library._lock():  # released normally afterwards
+            pass
 
     def test_launch_smoke_with_harmless_native_executable(self) -> None:
         data = bytearray(Path(shutil.which("true")).read_bytes())

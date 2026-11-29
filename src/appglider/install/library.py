@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from threading import Event
+from threading import Event, local
 from typing import TypeVar
 
 from appglider import APP_ICON
@@ -110,6 +110,10 @@ def _current_stamp(path: Path) -> _Stamp | None:
         return _stamp(path.stat())
     except OSError:
         return None
+
+
+# The library locks this thread holds, so a nested `_lock()` fails clearly.
+_HELD_LOCKS = local()
 
 
 @dataclass(frozen=True)
@@ -939,8 +943,14 @@ class Library(ShortcutsMixin):
 
     @contextlib.contextmanager
     def _lock(self, timeout: float = LOCK_WAIT_SECONDS) -> Iterator[None]:
+        # flock on a new open file conflicts with this process too, so a nested call would
+        # wait and then blame another launcher; refuse it at once instead.
+        path = self.data_dir / "library.lock"
+        held: set[Path] = _HELD_LOCKS.__dict__.setdefault("paths", set())
+        if path in held:
+            raise RuntimeError("The library lock is already held by this thread.")
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        with (self.data_dir / "library.lock").open("a") as lock:
+        with path.open("a") as lock:
             deadline = time.monotonic() + timeout
             while True:
                 try:
@@ -952,9 +962,11 @@ class Library(ShortcutsMixin):
                             "Another launcher is changing this library. Try again shortly."
                         ) from error
                     time.sleep(0.05)
+            held.add(path)
             try:
                 yield
             finally:
+                held.discard(path)
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
     def scan(self) -> dict[str, Installed]:
