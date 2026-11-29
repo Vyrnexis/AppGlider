@@ -354,10 +354,12 @@ def stylesheet(tokens: dict[str, str], accent: str, dark: bool) -> str:
             QPushButton#primary {{ background: {fill}; color: {on_accent};
                 border-color: {fill}; font-weight: 600; }}
             QPushButton#primary:hover {{ border-color: {foreground}; }}
+            QPushButton#primary:focus {{ border: 2px solid {foreground}; }}
             QPushButton#primary:disabled {{ background: {surface}; color: {muted};
                 border-color: {border}; }}
             QPushButton#danger {{ color: {danger}; border-color: {tint(danger, 0.45)}; }}
             QPushButton#danger:hover {{ color: {danger}; border-color: {danger}; }}
+            QPushButton#danger:focus {{ border: 2px solid {accent}; }}
             QFrame#panel {{ background: {surface}; border: 1px solid {border};
                 border-radius: 10px; }}
             QFrame#dangerPanel {{ background: {tint(danger, 0.06)};
