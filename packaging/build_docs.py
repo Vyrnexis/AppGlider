@@ -472,12 +472,12 @@ def _sidebar(nav: Nav, current: Page) -> str:
 
     out = [
         '    <nav class="sidebar" id="sidebar" aria-label="Documentation">',
-        '      <form class="search" role="search" action="#" method="get">',
+        '      <div class="search" role="search">',
         '        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" '
         'focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>',
         '        <input id="doc-search" type="search" placeholder="Search the docs" '
         'aria-label="Search the docs" autocomplete="off">',
-        "      </form>",
+        "      </div>",
         '        <section class="side-group" aria-label="Overview">',
         "          <ul>",
         link(nav.home),

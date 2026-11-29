@@ -222,6 +222,7 @@ class BuildDocsTest(unittest.TestCase):
         self.assertIn('href="/docs/two/" rel="next"', one)
         self.assertIn("AppGlider/edit/main/docs/one.md", one)
         self.assertNotIn("<script>", one)
+        self.assertNotIn("<form", one)
         self.assertNotIn("style=", one)
 
         entries = json.loads(self.out("search.json"))
