@@ -118,7 +118,10 @@ class TrayMixin(QMainWindow):
             self.tray_apps_menu.setEnabled(bool(tray_apps))
             for app, path in tray_apps:
                 label = f"{app.name} · update available" if self.has_update(app.id) else app.name
-                action = self.tray_apps_menu.addAction(QIcon(icon_pixmap(path, 64)), label)
+                # Menus read a single "&" as marking a shortcut key, so names double it.
+                action = self.tray_apps_menu.addAction(
+                    QIcon(icon_pixmap(path, 64)), label.replace("&", "&&")
+                )
                 action.triggered.connect(
                     lambda checked=False, app_id=app.id: self.launch_app(app_id)
                 )

@@ -285,6 +285,16 @@ class LibraryTests(unittest.TestCase):
             launch.assert_called_once_with(APP.id)
         self.assertTrue(self.window.tray_check_action.isEnabled())
 
+    def test_an_ampersand_in_an_app_name_shows_in_the_tray_menu(self) -> None:
+        window = self.window
+        window.apps = (replace(window.apps[0], name="Cut & Paste"),)
+        window.installed = {
+            window.apps[0].id: Installed(Path(self.temp.name) / "a.AppImage", "1.0.0", True)
+        }
+        window.update_tray(0, "")
+        texts = [action.text() for action in window.tray_apps_menu.actions()]
+        self.assertEqual(texts, ["Cut && Paste"])
+
     def test_tray_icon_gets_an_update_badge_only_while_updates_wait(self) -> None:
         window = self.window
         self.assertFalse(window.tray_has_updates)
