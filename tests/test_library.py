@@ -306,6 +306,31 @@ class LibraryTests(unittest.TestCase):
         with patch("appglider.install.library.running", return_value=True):
             self.assertEqual(self.install("1.1.0").version, "1.1.0")
 
+    def test_running_previous_copy_stays_tracked_until_closed(self) -> None:
+        first = self.install("1.0.0")
+        second = self.install("1.1.0")
+        with patch("appglider.install.library.running", side_effect=lambda p: p == first.path):
+            third = self.install("1.2.0")
+            self.assertTrue(first.path.is_file())
+            self.assertEqual(third.retired, (first.path,))
+            self.assertEqual(self.library.records()[APP.id].retired, (first.path,))
+            with self.assertRaises(AppRunning):
+                self.library.remove(APP)
+        fourth = self.install("1.3.0")
+        self.assertFalse(first.path.exists())
+        self.assertFalse(second.path.exists())
+        self.assertEqual(fourth.retired, ())
+        self.assertEqual(self.library.records()[APP.id].retired, ())
+        # Also verify uninstall cleans up a retired copy once it has exited.
+        fifth = self.install("1.4.0")
+        with patch("appglider.install.library.running", side_effect=lambda p: p == fourth.path):
+            self.install("1.5.0")
+        self.assertTrue(fourth.path.is_file())
+        self.library.remove(APP)
+        self.assertFalse(fourth.path.exists())
+        self.assertFalse(fifth.path.exists())
+        self.assertFalse((self.library.apps_dir / APP.id).exists())
+
     def test_a_failed_save_puts_the_portable_folders_back(self) -> None:
         first = self.install("1.0.0")
         home, config = self.portable(first.path, "mine")

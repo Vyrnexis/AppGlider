@@ -92,6 +92,7 @@ class Installed:
     previous_prerelease: bool = False
     # The kept copy's version when its folder name does not say (a manual app's); "" = unknown.
     previous_version: str | None = None
+    retired: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -674,7 +675,9 @@ class Library(ShortcutsMixin):
         Such an app has no repository to install it again from, so its roll-back copy and
         folder would otherwise stay on disk unreachable. Only paths AppGlider owns go.
         """
-        for path in dict.fromkeys(p for p in (stale.path, stale.previous) if p is not None):
+        for path in dict.fromkeys(
+            p for p in (stale.path, stale.previous, *stale.retired) if p is not None
+        ):
             try:
                 root = self._owned(app, path)
             except ValueError:
@@ -815,6 +818,7 @@ class Library(ShortcutsMixin):
                 prerelease = item.get("prerelease", False)
                 previous_prerelease = item.get("previous_prerelease", False)
                 previous_version = item.get("previous_version")
+                retired = item.get("retired", [])
                 if (
                     not isinstance(location, str)
                     or not Path(location).is_absolute()
@@ -837,6 +841,11 @@ class Library(ShortcutsMixin):
                         previous is not None
                         and (not isinstance(previous, str) or not Path(previous).is_absolute())
                     )
+                    or not (
+                        isinstance(retired, list)
+                        and len(retired) <= 32
+                        and all(isinstance(p, str) and Path(p).is_absolute() for p in retired)
+                    )
                 ):
                     raise ValueError("Invalid installation record.")
                 result[app_id] = Installed(
@@ -847,6 +856,7 @@ class Library(ShortcutsMixin):
                     prerelease,
                     previous_prerelease,
                     previous_version,
+                    tuple(Path(p) for p in retired),
                 )
             return result
         except (OSError, ValueError) as error:
@@ -863,15 +873,21 @@ class Library(ShortcutsMixin):
             if app_id not in (drop or ())
         }
         for app_id, item in records.items():
-            saved[app_id] = {
-                "path": str(item.path),
-                "version": item.version,
-                "managed": item.managed,
-                "previous": str(item.previous) if item.previous else None,
-                "prerelease": item.prerelease,
-                "previous_prerelease": item.previous_prerelease,
-            } | (
-                {} if item.previous_version is None else {"previous_version": item.previous_version}
+            saved[app_id] = (
+                {
+                    "path": str(item.path),
+                    "version": item.version,
+                    "managed": item.managed,
+                    "previous": str(item.previous) if item.previous else None,
+                    "prerelease": item.prerelease,
+                    "previous_prerelease": item.previous_prerelease,
+                }
+                | (
+                    {}
+                    if item.previous_version is None
+                    else {"previous_version": item.previous_version}
+                )
+                | ({} if not item.retired else {"retired": [str(p) for p in item.retired]})
             )
         atomic_json(self.data_dir / "library.json", saved)
 
@@ -1062,6 +1078,36 @@ class Library(ShortcutsMixin):
         with contextlib.suppress(OSError):
             path.parent.rmdir()
 
+    def _retire_files(
+        self,
+        app: App,
+        installed: Installed,
+        candidates: Sequence[Path],
+        records: dict[str, Installed] | None = None,
+    ) -> Installed:
+        """Delete superseded copies when closed; keep any still-running ones tracked."""
+        remaining: list[Path] = []
+        for path in dict.fromkeys(candidates):
+            if path in (installed.path, installed.previous):
+                continue
+            try:
+                self._owned(app, path)
+            except ValueError:
+                continue
+            try:
+                self._remove_file(app, path)
+            except (OSError, ValueError):
+                if path.is_file():
+                    remaining.append(path)
+        kept = tuple(remaining)
+        if kept != installed.retired:
+            installed = replace(installed, retired=kept)
+            with contextlib.suppress(OSError, ValueError):
+                current = self.records() if records is None else records
+                current[app.id] = installed
+                self._save(current)
+        return installed
+
     def _install_checks(
         self, app: App, release: Release
     ) -> tuple[dict[str, Installed], Installed | None]:
@@ -1186,13 +1232,12 @@ class Library(ShortcutsMixin):
                 installed = self._activate_install(app, release, plan, stage)
                 self.save_desktop_metadata(app, metadata)
                 old = plan.old
-                if (
-                    old
-                    and old.previous
-                    and old.previous not in (installed.path, installed.previous)
-                ):
-                    with contextlib.suppress(OSError, ValueError):
-                        self._remove_file(app, old.previous)
+                if old:
+                    installed = self._retire_files(
+                        app,
+                        installed,
+                        (*old.retired, *([old.previous] if old.previous else ())),
+                    )
                 try:
                     self._shortcut(app, installed.path)
                 except OSError as error:
@@ -1299,7 +1344,8 @@ class Library(ShortcutsMixin):
             restored = old.previous.parent.name
             if old.previous_version is not None:
                 restored = old.previous_version
-            records[app.id] = Installed(
+            retired = tuple(p for p in old.retired if p not in (old.previous, old.path))
+            installed = Installed(
                 old.previous,
                 restored or None,
                 True,
@@ -1307,7 +1353,9 @@ class Library(ShortcutsMixin):
                 old.previous_prerelease,
                 old.prerelease,
                 (old.version or "") if app.manual else None,
+                retired,
             )
+            records[app.id] = installed
             moved = self._carry_portable(app, old.path, old.previous, "the restored version")
             apps = self.apps
             try:
@@ -1324,6 +1372,7 @@ class Library(ShortcutsMixin):
                 self._undo_moves(moved)
                 self._save_repositories(apps)
                 raise
+            self._retire_files(app, installed, retired, records)
             self.save_desktop_metadata(app, metadata)
             self._shortcut(app, old.previous)
         self.update_desktop_database()
@@ -1334,7 +1383,9 @@ class Library(ShortcutsMixin):
             old = records.get(app.id)
             if not old or not old.managed:
                 raise ValueError("Only applications installed by this launcher can be removed.")
-            paths = list(dict.fromkeys(p for p in (old.path, old.previous) if p is not None))
+            paths = list(
+                dict.fromkeys(p for p in (old.path, old.previous, *old.retired) if p is not None)
+            )
             root = self._owned(app, old.path)
             for path in paths:
                 self._owned(app, path)
@@ -1670,9 +1721,12 @@ class Library(ShortcutsMixin):
                     raise
                 activated = True
                 self.save_desktop_metadata(current, metadata)
-                if old.previous and old.previous not in (installed.path, installed.previous):
-                    with contextlib.suppress(OSError, ValueError):
-                        self._remove_file(current, old.previous)
+                self._retire_files(
+                    current,
+                    installed,
+                    (*old.retired, *([old.previous] if old.previous else ())),
+                    records,
+                )
                 try:
                     self._shortcut(current, placed)
                 except OSError as error:
