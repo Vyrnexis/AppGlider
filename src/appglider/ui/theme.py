@@ -1,5 +1,6 @@
 """Colour themes: tokens, palette, stylesheet and the painted icons that depend on them."""
 
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -45,22 +46,35 @@ THEMES: dict[str, dict[str, str]] = {
 
 def glyph_path(name: str, colour: str, points: list[QPointF]) -> str:
     """Return a cached stroked-line glyph in the given colour, for stylesheet images."""
-    folder = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation))
-    path = folder / f"{name}-{colour.lstrip('#')}.png"
-    if not path.exists():
-        pixmap = QPixmap(24, 24)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(QColor(colour), 2.4)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        painter.drawPolyline(points)
-        painter.end()
-        folder.mkdir(parents=True, exist_ok=True)
-        pixmap.save(str(path))
-    return path.as_posix()
+    location = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation)
+    candidates = [Path(location)] if location else []
+    fallback = Path(tempfile.gettempdir()) / "appglider"
+    if fallback not in candidates:
+        candidates.append(fallback)
+    filename = f"{name}-{colour.lstrip('#')}.png"
+    for folder in candidates:
+        path = folder / filename
+        if path.exists():
+            return path.as_posix()
+    pixmap = QPixmap(24, 24)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor(colour), 2.4)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.drawPolyline(points)
+    painter.end()
+    for folder in candidates:
+        path = folder / filename
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            if pixmap.save(str(path)):
+                return path.as_posix()
+        except OSError:
+            continue
+    return ""
 
 
 def css_path(path: str) -> str:
@@ -259,6 +273,8 @@ def stylesheet(tokens: dict[str, str], accent: str, dark: bool) -> str:
     on_accent = background if dark else "#ffffff"
     on_warn = on_accent
     link, fill = accent_roles(tokens, accent, dark)
+    arrow = chevron_path(foreground)
+    down_arrow = f'image: url("{css_path(arrow)}");' if arrow else ""
     return f"""
             QWidget {{ font-size: 14px; }}
             QMainWindow, QDialog {{ background: {background}; }}
@@ -430,8 +446,7 @@ def stylesheet(tokens: dict[str, str], accent: str, dark: bool) -> str:
                 padding: 9px; }}
             QComboBox {{ min-height: 20px; }}
             QComboBox::drop-down {{ border: none; width: 28px; }}
-            QComboBox::down-arrow {{ image: url("{css_path(chevron_path(foreground))}");
-                width: 20px; height: 20px; }}
+            QComboBox::down-arrow {{ {down_arrow} width: 20px; height: 20px; }}
             QComboBox QAbstractItemView {{ background: {surface}; color: {foreground};
                 border: 1px solid {border}; padding: 4px; outline: 0;
                 selection-background-color: {fill}; selection-color: {on_accent}; }}

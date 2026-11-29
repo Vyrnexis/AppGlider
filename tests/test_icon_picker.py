@@ -57,6 +57,12 @@ class IconPickerTests(unittest.TestCase):
         QTimer.singleShot(0, cancel)
         self.assertIsNone(choose_icon_candidate(self.parent, ICONS))
 
+    def test_empty_icon_list_disables_use_button(self) -> None:
+        dialog = IconPickerDialog([], self.parent)
+        self.addCleanup(dialog.deleteLater)
+        self.assertFalse(dialog.use_button.isEnabled())
+        self.assertIsNone(dialog.chosen())
+
 
 if __name__ == "__main__":
     unittest.main()

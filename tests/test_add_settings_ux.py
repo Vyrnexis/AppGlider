@@ -397,6 +397,15 @@ class FolderAndCatalogTests(SettingsBase):
         page.say_catalog("Cannot import x.toml: bad.", error=True)
         self.assertEqual(page.catalog_note.objectName(), "settingError")
 
+    def test_update_space_used_expands_tilde_in_applied_folder(self) -> None:
+        page = self.page
+        page.applied_folder = "~/apps"
+        with patch(
+            "appglider.ui.pages.settings_page.drive_free_space", return_value=1_000_000_000
+        ) as free:
+            page.update_space_used()
+        free.assert_called_once_with(Path.home() / "apps")
+
     def test_catalog_wording_does_not_mention_toml(self) -> None:
         page = self.page
         for widget in (page.import_button, page.export_button):

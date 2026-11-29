@@ -675,7 +675,7 @@ class SettingsPage(QWidget):
 
     def update_space_used(self) -> None:
         """Refresh the space used panel with current stats from disk."""
-        folder = Path(self.applied_folder)
+        folder = Path(self.applied_folder).expanduser()
         free_bytes = drive_free_space(folder)
         free_part = (
             f" · {format_space(free_bytes)} free on this drive" if free_bytes is not None else ""
