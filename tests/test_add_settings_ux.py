@@ -20,6 +20,7 @@ from test_file_flow import GuiBase
 from test_repositories import CUSTOM, custom_release
 
 from appglider import APP_ICON
+from appglider.github.http import RepositoryMoved
 from appglider.github.icons import IconCandidate, normalise_icon
 from appglider.install.library import Library
 from appglider.ui.controls import paint_space_segments
@@ -245,6 +246,28 @@ class AddPageTests(GuiBase):
         page = self.page
         names = [button.accessibleName() for button in page.release_channel.buttons]
         self.assertFalse(any("prerelease" in name.lower() for name in names))
+
+    def test_moved_repository_keeps_icon_lookup_error(self) -> None:
+        page = self.page
+        self.window.open_add_app()
+        page.url.setText("https://github.com/owner/old-app")
+        calls = 0
+
+        def latest(app, cancel, cache_dir=None):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RepositoryMoved("owner/old-app", "owner/new-app")
+            return custom_release()
+
+        with (
+            patch("appglider.ui.pages.add_page.latest_release", side_effect=latest),
+            patch("appglider.ui.pages.add_page.discover_icons", side_effect=OSError("rate limit")),
+        ):
+            page.inspect_button.click()
+            self.wait(lambda: page.task is None)
+        self.assertIn("Icon lookup unavailable:", page.status.text())
+        self.assertIn("owner/old-app moved to owner/new-app", page.status.text())
 
 
 class SettingsBase(unittest.TestCase):

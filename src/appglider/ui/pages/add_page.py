@@ -490,7 +490,7 @@ class AddPage(QScrollArea):
                 if lookup_icons:
                     result.icons = discover_icons(target, cancel, lambda text: progress(text, 0, 0))
             except (OSError, ValueError) as error:
-                result.errors[app.id] = f"Icon lookup unavailable: {describe_error(error)}"
+                result.errors[target.id] = f"Icon lookup unavailable: {describe_error(error)}"
             return result
 
         self.task = Task(operation)
