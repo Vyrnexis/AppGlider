@@ -173,11 +173,30 @@ class ReleaseTests(unittest.TestCase):
             def read(self, size=-1):
                 raise ConnectionResetError()
 
-        with patch.object(http, "request", return_value=Broken()):
-            with self.assertRaisesRegex(ValueError, "download was interrupted"):
+        for installed, kept in ((True, "Your current version"), (False, "Nothing was installed")):
+            with (
+                self.subTest(installed=installed),
+                patch.object(http, "request", return_value=Broken()),
+                self.assertRaisesRegex(ValueError, f"interrupted. {kept}"),
+            ):
                 download.download(
-                    self.release, self.cache / "download", Event(), lambda *args: None
+                    self.release,
+                    self.cache / "download",
+                    Event(),
+                    lambda *args: None,
+                    version_installed=installed,
                 )
+        with (
+            patch.object(http, "request", return_value=io.BytesIO(b"short")),
+            self.assertRaisesRegex(ValueError, "incomplete. Nothing was installed"),
+        ):
+            download.download(
+                self.release,
+                self.cache / "download",
+                Event(),
+                lambda *args: None,
+                version_installed=False,
+            )
 
     def test_api_etags_make_repeat_requests_conditional(self):
         url = "https://api.github.com/repos/owner/app/releases/latest"

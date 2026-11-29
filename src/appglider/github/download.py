@@ -132,6 +132,7 @@ def download(
     """Fetch and verify a release; `version_installed` says what a failure message promises."""
     if not re.fullmatch(r"[a-f0-9]{64}", release.sha256):
         raise ValueError("A published SHA-256 checksum is required before downloading.")
+    kept = "Your current version was kept." if version_installed else "Nothing was installed."
     digest = hashlib.sha256()
     received = 0
     last_report = 0.0
@@ -145,9 +146,7 @@ def download(
             try:
                 chunk = response.read(DOWNLOAD_CHUNK)
             except (OSError, HTTPException) as error:
-                raise ValueError(
-                    "The download was interrupted. The installed version was kept."
-                ) from error
+                raise ValueError(f"The download was interrupted. {kept}") from error
             if not chunk:
                 break
             received += len(chunk)
@@ -164,9 +163,8 @@ def download(
         os.fsync(output.fileno())
     check_cancel(cancel)
     if received != release.size:
-        raise ValueError("The download was incomplete. The installed version was kept.")
+        raise ValueError(f"The download was incomplete. {kept}")
     if digest.hexdigest() != release.sha256:
-        kept = "Your current version was kept." if version_installed else "Nothing was installed."
         raise ValueError(
             "The download did not match the checksum the project published, so it was "
             f"thrown away. {kept} Try again; if it keeps failing, let the project know."
