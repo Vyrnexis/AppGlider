@@ -140,6 +140,7 @@ def main() -> int:
     else:
         QTimer.singleShot(0, window.startup_check)
         QTimer.singleShot(0, window.refresh_shortcuts)
+        QTimer.singleShot(0, window.clean_up_leftovers)
     status = app.exec()
     instance.release()
     return status

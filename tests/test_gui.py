@@ -184,6 +184,7 @@ class LibraryTests(unittest.TestCase):
                 [
                     (0, window.return_value.startup_check),
                     (0, window.return_value.refresh_shortcuts),
+                    (0, window.return_value.clean_up_leftovers),
                 ],
             )
 

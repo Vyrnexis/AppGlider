@@ -1997,6 +1997,12 @@ class LauncherWindow(TrayMixin):
         task.signals.failed.connect(self.shortcuts_refreshed)
         QThreadPool.globalInstance().start(task)
 
+    def clean_up_leftovers(self) -> None:
+        """Once at startup, sweep files a crash left behind, off the Qt thread."""
+        library = self.library
+        # Fire and forget like the desktop database refresh: the sweep is best effort.
+        QThreadPool.globalInstance().start(Lookup(library.cleanup_stale))
+
     def shortcuts_refreshed(self, result: object) -> None:
         self.shortcut_task = None
 
