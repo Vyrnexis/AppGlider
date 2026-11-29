@@ -2607,9 +2607,9 @@ class LauncherWindow(TrayMixin):
         def operation(cancel: Event, progress: Progress) -> TaskResult:
             check_cancel(cancel)
             if app.manual:
-                self.library.remove_file_app(app)  # nothing is left to install, so it goes too
+                kept = self.library.remove_file_app(app)  # nothing is left to install either
             else:
-                self.library.remove(app)
+                kept = self.library.remove(app)
                 if also:
                     self.library.remove_repository(app.id)
             if also:
@@ -2619,6 +2619,8 @@ class LauncherWindow(TrayMixin):
                     f"Uninstalled {app.name}. It stays in your library, "
                     "so you can install it again."
                 )
+            if kept:
+                message = f"{message} {kept}"
             return TaskResult(message, title=f"{app.name} uninstalled")
 
         self.start_task(
