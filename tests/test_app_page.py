@@ -31,8 +31,8 @@ from appglider.github.release_info import ReleaseInfo, ReleaseOption, info_path
 from appglider.install.library import AppRunning, Library
 from appglider.ui.controls import MessageBox, Segmented, Switch
 from appglider.ui.jobs import TaskResult
+from appglider.ui.notes import NotesBrowser
 from appglider.ui.pages.app_page import (
-    NotesBrowser,
     format_date,
     format_size,
     release_page_url,
@@ -1013,7 +1013,7 @@ class AppPageTests(unittest.TestCase):
             self.qt.processEvents()
         self.assertTrue(all(browser.loadResource(2, name).isNull() for name in loaded))
         self.assertFalse(browser.document().resource(2, QUrl("https://example.com/x.png")))
-        with patch("appglider.ui.pages.app_page.QDesktopServices.openUrl") as opened:
+        with patch("appglider.ui.notes.QDesktopServices.openUrl") as opened:
             for url in (
                 "file:///etc/passwd",
                 "javascript:alert(1)",
