@@ -44,10 +44,17 @@ def release_version(tag: object) -> str | None:
     return match[1] if match else None
 
 
+UNDATED = 99_999_999
+
+
+def ascii_digits(text: str) -> bool:
+    return text.isascii() and text.isdigit()
+
+
 def prerelease_date(parts: list[str]) -> int:
     """The first YYYYMMDD part of a prerelease suffix, or 0 when it has none."""
     for part in parts:
-        if len(part) == 8 and part.isdigit():
+        if len(part) == 8 and ascii_digits(part):
             year, month, day = int(part[:4]), int(part[4:6]), int(part[6:])
             if 1970 <= year <= 2199 and 1 <= month <= 12 and 1 <= day <= 31:
                 return int(part)
@@ -60,22 +67,26 @@ def version_key(
     """Order versions; prereleases of one version by date when their tags carry one.
 
     Labels sort by name (alpha < beta < rc), so a project renaming its test builds, such as
-    "preview" to "nightly", would otherwise make every newer build look older.
+    "preview" to "nightly", would otherwise make every newer build look older. Undated
+    prereleases such as "rc.1" come after dated builds of the same version: a project that
+    publishes nightlies and then a release candidate means the candidate to win.
     """
     match = re.fullmatch(
-        r"(\d+)\.(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([^+]+))?(?:\+.*)?", version or ""
+        r"([0-9]+)\.([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+))?(?:-([^+]+))?(?:\+.*)?", version or ""
     )
     if not match:
         return (0, 0, 0, 0, 0, 0, ())
     suffix = match[5] or ""
     parts = [part for part in suffix.split(".") if part]
-    identifiers = tuple((0, int(part), "") if part.isdigit() else (1, 0, part) for part in parts)
+    identifiers = tuple(
+        (0, int(part), "") if ascii_digits(part) else (1, 0, part) for part in parts
+    )
     return (
         int(match[1]),
         int(match[2]),
         int(match[3] or 0),
         int(match[4] or 0),
         int(not suffix),
-        prerelease_date(parts),
+        prerelease_date(parts) or UNDATED,
         identifiers,
     )

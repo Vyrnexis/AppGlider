@@ -117,6 +117,14 @@ class PrereleaseTests(unittest.TestCase):
         self.assertLess(
             versions.version_key("1.0.0-beta.12345678"), versions.version_key("1.0.0-rc.1")
         )
+        # A release candidate without a date follows earlier dated builds of the version.
+        for dated in ("1.0.0-nightly.20261115.1", "1.0.0-alpha.20260101"):
+            with self.subTest(dated=dated):
+                self.assertLess(versions.version_key(dated), versions.version_key("1.0.0-rc.1"))
+                self.assertLess(versions.version_key("1.0.0-rc.1"), versions.version_key("1.0.0"))
+        # Only ASCII digits count as numbers.
+        self.assertEqual(versions.version_key("1.0-\u00b2"), versions.version_key("1.0-\u00b2"))
+        self.assertEqual(versions.version_key("\u0661.0"), (0, 0, 0, 0, 0, 0, ()))
 
     def test_stable_default_and_opted_in_selection(self):
         stable = metadata("1.2.3")
