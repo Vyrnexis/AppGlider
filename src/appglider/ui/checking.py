@@ -1,5 +1,7 @@
 """Release checks of installed apps: scheduled, startup and manual runs, and offline retry."""
 
+from __future__ import annotations
+
 from collections.abc import Callable
 from datetime import datetime
 from threading import Event

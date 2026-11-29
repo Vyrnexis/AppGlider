@@ -1,5 +1,7 @@
 """Apps added from a file on this computer, which have no repository (`ManualFilesMixin`)."""
 
+from __future__ import annotations
+
 import contextlib
 import hashlib
 import os

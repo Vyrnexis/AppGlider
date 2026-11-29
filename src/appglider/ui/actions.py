@@ -1,5 +1,7 @@
 """What the user can do with an app: install, update, launch, close, roll back and remove."""
 
+from __future__ import annotations
+
 from collections.abc import Callable
 from pathlib import Path
 from threading import Event

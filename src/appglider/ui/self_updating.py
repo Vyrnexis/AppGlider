@@ -1,5 +1,7 @@
 """AppGlider's own updates: the check, its banner, installing, moving and restarting."""
 
+from __future__ import annotations
+
 import html
 import json
 import os
