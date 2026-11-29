@@ -28,7 +28,7 @@ and failures that need the user to act.
 
 ```
 ┌──────────────┬─────────────────────────────────────────────┐
-│ ◢ AppGlider  │ Page title   [Search……………] [⋯] [⟳]           │
+│ ◢ AppGlider  │ Page title   [Search……………] [Sort A–Z] [⟳]    │
 │              │ ┌ AppGlider banner (new version, accent)  ┐ │
 │              │ │ AppGlider 0.9.7 is available [Update]   │ │
 │              │ └─────────────────────────────────────────┘ │
@@ -52,8 +52,8 @@ and failures that need the user to act.
   shows a "‹ Library" back link.
 - **Library** lists every app as a row. **Updates** is the same list filtered to apps with
   an update, with Update all. Rows can be dragged into the user's own order, the only order
-  (apps without a place, such as new ones, follow A–Z; ⋯ in the toolbar offers Sort A–Z after
-  a confirmation). Dragging works in Library with All or Installed and no search text, never
+  (apps without a place, such as new ones, follow A–Z; Sort A–Z in the toolbar puts them
+  back in A–Z order after a confirmation). Dragging works in Library with All or Installed and no search text, never
   in Updates; hidden apps keep their places. Pinned apps stay on top whatever the order.
 - **App page**: header (large icon, name, repository as a link to GitHub and description, status chips,
   Launch and the primary action; the Update button always reads "Update", the version is in the
@@ -74,7 +74,7 @@ and failures that need the user to act.
   file…**, which keeps the old file as the roll-back copy; with those two columns gone,
   Preferences take the full width. In Manage, Uninstall (and Forget missing copy) also
   remove a manual app from the library, since it could not be installed again.
-- **Add app page**: the repository form (address, optional name, Inspect repository), then
+- **Add app page**: the repository form (address, optional name, Look up app), then
   an **Add a file from this computer** section with a one-line note that AppGlider cannot
   check such apps for updates and a **Choose AppImage…** button. A chosen file fills the
   same details (name, version, file and size, icon) from the AppImage itself, and **Add to
