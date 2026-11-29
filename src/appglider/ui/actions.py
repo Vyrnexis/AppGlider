@@ -21,14 +21,14 @@ from PySide6.QtWidgets import (
 )
 
 from appglider.core.catalog import App
-from appglider.github.assets import BuildChoiceRequired, Release
+from appglider.github.assets import Release
 from appglider.github.download import Progress, latest_release
-from appglider.github.http import RateLimited, Unreachable
 from appglider.github.release_info import discover_releases
-from appglider.github.versions import Cancelled, check_cancel
+from appglider.github.versions import check_cancel
 from appglider.install.appimage import fuse_explanation, log_tail
-from appglider.install.library import AppRunning, Orphan, previous_copy
+from appglider.install.library import Orphan, previous_copy
 from appglider.install.place import describe_appimage
+from appglider.install.update_all import run_update_all
 from appglider.ui.app_status import WAITING, version_text
 from appglider.ui.banner import update_all_message
 from appglider.ui.controls import MessageBox
@@ -374,78 +374,39 @@ class ActionsMixin(QMainWindow):
         versions = {app.id: self.installed[app.id].version for app in apps}
         # Each app is reported as it finishes, so its row changes without waiting for the rest.
         steps = self.update_steps.step
-
-        def update(app: App, cancel: Event, progress: Progress, found: list[str]) -> Release:
-            release = latest_release(app, cancel, self.library.cache_dir)
-            if release.newer_than(versions[app.id]):
-                self.library.install(
-                    app,
-                    release,
-                    cancel,
-                    lambda message, done, total: progress(f"{app.name} · {message}", done, total),
-                    found,
-                )
-            return release
-
         names = {app.id: app.name for app in self.apps}
         choose_first = [app.id for app in self.apps if self.has_update(app.id) and app not in apps]
 
+        def step(app_id: str, releases: dict[str, Release], errors: dict[str, str]) -> None:
+            steps.emit(app_id, TaskResult("", releases=releases, errors=errors))
+
         def operation(cancel: Event, progress: Progress) -> TaskResult:
-            result = TaskResult("")
-            updated: list[str] = []
-            skipped: list[str] = []
-            cancelled = False
-            stopped = ""
-            for app in apps:
-                if cancel.is_set():
-                    cancelled = True
-                    break
-                progress(f"Checking {app.name}…", 0, 0)
-                part = TaskResult("")
-                found: list[str] = []
-                try:
-                    release = self.library.following_moves(
-                        app, lambda app: update(app, cancel, progress, found)
-                    )
-                    part.releases[app.id] = release
-                    if release.newer_than(versions[app.id]):
-                        updated.append(app.id)
-                except Cancelled:
-                    cancelled = True
-                    steps.emit(app.id, part)
-                    break
-                except BuildChoiceRequired as error:
-                    result.build_choices[app.id] = error
-                except AppRunning:
-                    skipped.append(app.id)
-                except (RateLimited, Unreachable) as error:
-                    # The next apps would fail the same way: stop, and say so once.
-                    stopped = str(error)
-                    steps.emit(app.id, part)
-                    break
-                except Exception as error:
-                    part.errors[app.id] = describe_error(error)
-                result.releases.update(part.releases)
-                result.errors.update(part.errors)
-                if found:
-                    result.warnings[app.id] = found[0]
-                steps.emit(app.id, part)
-            result.skipped_running = skipped
-            result.stopped = stopped
-            result.updated = len(updated)
-            result.choice_apps = list(dict.fromkeys([*choose_first, *result.build_choices]))
-            result.message = update_all_message(
-                len(updated),
-                len(result.errors),
-                stopped,
-                [names[app_id] for app_id in skipped],
-                [names[app_id] for app_id in result.choice_apps],
-                cancelled,
+            run = run_update_all(
+                self.library, apps, versions, cancel, progress, step, describe_error
             )
-            count = len(updated)
+            choices = list(dict.fromkeys([*choose_first, *run.build_choices]))
+            count = len(run.updated)
+            message = update_all_message(
+                count,
+                len(run.errors),
+                run.stopped,
+                [names[app_id] for app_id in run.skipped_running],
+                [names[app_id] for app_id in choices],
+                run.cancelled,
+            )
             plural = "" if count == 1 else "s"
-            result.title = f"Updated {count} app{plural}" if count else "Update all finished"
-            return result
+            return TaskResult(
+                message,
+                releases=run.releases,
+                errors=run.errors,
+                warnings=run.warnings,
+                build_choices=run.build_choices,
+                skipped_running=run.skipped_running,
+                stopped=run.stopped,
+                updated=count,
+                choice_apps=choices,
+                title=f"Updated {count} app{plural}" if count else "Update all finished",
+            )
 
         working = {app.id: WAITING for app in apps}
         working[apps[0].id] = "Updating"

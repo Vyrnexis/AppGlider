@@ -1000,7 +1000,9 @@ class RepositoryGuiTests(unittest.TestCase):
             self.assertEqual(discover.call_args.args[0].id, CUSTOM.id)
         self.assertEqual(self.window.updates_count.text(), "1")
         with (
-            patch("appglider.ui.actions.latest_release", return_value=custom_release("0.9.5")),
+            patch(
+                "appglider.install.update_all.latest_release", return_value=custom_release("0.9.5")
+            ),
             patch("appglider.github.http.request", return_value=io.BytesIO(payload)),
         ):
             self.window.update_all()

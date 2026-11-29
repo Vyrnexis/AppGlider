@@ -464,7 +464,7 @@ class WindowTests(CommandBase):
         )
         with (
             patch(
-                "appglider.ui.actions.latest_release",
+                "appglider.install.update_all.latest_release",
                 side_effect=lambda app, cancel, cache: self.window.releases[app.id],
             ),
             patch("appglider.github.http.request", side_effect=lambda *a, **k: io.BytesIO(new)),

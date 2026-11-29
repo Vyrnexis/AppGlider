@@ -2252,7 +2252,7 @@ class LibraryTests(unittest.TestCase):
             for latest, expected, version in ((first, "No apps were updated.", "1.0.0"),):
                 self.window.releases[APP.id] = newer
                 self.window.refresh()
-                with patch("appglider.ui.actions.latest_release", return_value=latest):
+                with patch("appglider.install.update_all.latest_release", return_value=latest):
                     self.window.update_all()
                     self.wait_for_task()
                 self.assertEqual(self.window.footer.text(), expected)
@@ -2260,7 +2260,7 @@ class LibraryTests(unittest.TestCase):
             self.window.releases[APP.id] = newer
             self.window.refresh()
             with (
-                patch("appglider.ui.actions.latest_release", return_value=newer),
+                patch("appglider.install.update_all.latest_release", return_value=newer),
                 patch("appglider.github.http.request", return_value=io.BytesIO(newer_payload)),
             ):
                 self.window.update_all()
@@ -2304,7 +2304,7 @@ class LibraryTests(unittest.TestCase):
             return window.releases[app.id]
 
         with (
-            patch("appglider.ui.actions.latest_release", side_effect=latest),
+            patch("appglider.install.update_all.latest_release", side_effect=latest),
             patch("appglider.github.http.request", side_effect=lambda *a, **k: io.BytesIO(new)),
             patch("appglider.ui.window.MessageBox.warning") as warning,
         ):
@@ -2328,7 +2328,7 @@ class LibraryTests(unittest.TestCase):
             return window.releases[app.id]
 
         with (
-            patch("appglider.ui.actions.latest_release", side_effect=latest),
+            patch("appglider.install.update_all.latest_release", side_effect=latest),
             patch("appglider.github.http.request", side_effect=lambda *a, **k: io.BytesIO(new)),
             patch("appglider.ui.window.MessageBox.warning") as warning,
         ):
@@ -2392,7 +2392,7 @@ class LibraryTests(unittest.TestCase):
             return window.releases[app.id]
 
         with (
-            patch("appglider.ui.actions.latest_release", side_effect=latest),
+            patch("appglider.install.update_all.latest_release", side_effect=latest),
             patch("appglider.github.http.request", side_effect=lambda *a, **k: io.BytesIO(new)),
             patch("appglider.ui.window.MessageBox.warning") as warning,
             patch.object(window, "offer_force_close_many") as offer,
@@ -2568,7 +2568,7 @@ class LibraryTests(unittest.TestCase):
             return window.releases[app.id]
 
         with (
-            patch("appglider.ui.actions.latest_release", side_effect=latest),
+            patch("appglider.install.update_all.latest_release", side_effect=latest),
             patch("appglider.github.http.request", side_effect=lambda *a, **k: io.BytesIO(new)),
         ):
             window.update_all()
