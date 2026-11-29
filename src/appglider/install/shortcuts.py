@@ -25,7 +25,7 @@ from appglider.install.desktopentry import (
 from appglider.install.launch_options import LaunchOptions
 
 if TYPE_CHECKING:
-    from appglider.install.library import Installed
+    from appglider.install.records import Installed
 
 AUTOSTART_FLAG = "--tray"
 # Raised when entries change, so refresh_shortcuts rewrites the older ones.

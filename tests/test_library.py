@@ -967,7 +967,7 @@ class LibraryTests(unittest.TestCase):
                 held.append(True)
             return real(handle, name)
 
-        with patch("appglider.install.library.hashlib.file_digest", side_effect=digest):
+        with patch("appglider.install.records.hashlib.file_digest", side_effect=digest):
             again = self.install("1.1.0")  # the kept copy is hashed, then reused
         self.assertEqual(again.path, second.path)
         self.assertEqual(held, [False])

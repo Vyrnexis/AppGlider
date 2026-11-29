@@ -56,8 +56,10 @@ The interface is one main window with a sidebar and stacked pages. Code lives in
 | `github/release_info.py`, `github/status.py` | Stable and preview metadata; GitHub status for display, with no requests |
 | `github/icons.py` | Bounded icon discovery and image normalisation |
 | `install/library.py` | Managed installs, ownership, rollback, launching and uninstall |
+| `install/manual.py`, `install/records.py` | Apps added from a file; installation records and file checks |
+| `install/processes.py` | Find and force close an app's processes |
 | `install/place.py` | Copy a chosen AppImage safely and read its details with `unsquashfs` |
-| `install/appimage.py` | AppImage header checks and the clean launch environment |
+| `install/appimage.py` | AppImage header checks, the clean launch environment and platform checks |
 | `install/shortcuts.py`, `install/desktopentry.py` | Menu entries, the login entry and the app's own `.desktop` details |
 | `install/hooks.py`, `install/launch_options.py` | Before- and after-install commands; per-app arguments and environment variables |
 | `install/self_update.py` | Check for, download and install new AppGlider versions; remove the replaced image |

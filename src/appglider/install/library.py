@@ -2,7 +2,6 @@
 
 import contextlib
 import fcntl
-import hashlib
 import json
 import os
 import re
@@ -30,9 +29,7 @@ from appglider.core.catalog import (
     load_build_preferences,
     load_release_preferences,
     load_update_holds,
-    manual_app,
     valid_build_variant,
-    valid_file_name,
 )
 from appglider.core.catalogfile import CatalogEntry, entry_for
 from appglider.core.storage import atomic_bytes, atomic_json
@@ -40,7 +37,7 @@ from appglider.github.assets import Release
 from appglider.github.download import Progress, download
 from appglider.github.http import RepositoryMoved, file_stamp
 from appglider.github.icons import MAX_ICON_BYTES, normalise_icon
-from appglider.github.versions import VERSION, check_cancel, release_version, version_key
+from appglider.github.versions import VERSION, check_cancel, version_key
 from appglider.install.appimage import FREE_SPACE_MARGIN as FREE_SPACE_MARGIN  # re-exported
 from appglider.install.appimage import (
     NIXOS_APPIMAGE_HELP,
@@ -51,28 +48,30 @@ from appglider.install.appimage import (
 from appglider.install.appimage import (
     appimagelauncher_folder as appimagelauncher_folder,  # re-exported
 )
-from appglider.install.desktopentry import read_identity
 from appglider.install.hooks import InstallCommands, run_after, run_before
 from appglider.install.launch_options import LaunchOptions, load_launch_options, options_json
-from appglider.install.place import name_from_file, place_appimage
+from appglider.install.manual import ManualFilesMixin
 from appglider.install.processes import app_processes, force_close
 from appglider.install.processes import running as running  # re-exported
-from appglider.install.shortcuts import DEFAULT_DATA_DIRS, ShortcutsMixin
+from appglider.install.records import (
+    MAX_APPS,
+    Stamp,
+    current_stamp,
+    hash_file,
+    kept_previous,
+)
+from appglider.install.records import Installed as Installed  # re-exported
+from appglider.install.shortcuts import DEFAULT_DATA_DIRS
 
 MAX_LOG_BYTES = 5 * 1024 * 1024
 STALE_STAGE_SECONDS = 24 * 60 * 60
 # Version folders made by an old bug carry two "+" signs; they are still owned, never created.
 LEGACY_FOLDER = r"[0-9]+(?:\.[0-9]+){1,3}(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+){2}"
 LOCK_WAIT_SECONDS = 3.0
-MAX_APPS = 100
 # How long a force-closed app may take to close by itself before it is killed.
 FORCE_CLOSE_GRACE = 2.0
 
 _T = TypeVar("_T")
-
-
-def _ignore_progress(message: str, received: int, total: int) -> None:
-    pass
 
 
 def _is_stale_file(path: Path, now: float) -> bool:
@@ -93,32 +92,6 @@ def _valid_version_folder(name: str) -> bool:
     return bool(re.fullmatch(VERSION, name) or re.fullmatch(LEGACY_FOLDER, name))
 
 
-# What a file's identity, size and change time were when it was hashed. Hashing runs outside
-# the library lock (a large AppImage takes longer than other changes wait for it), so the
-# result is trusted under the lock only while the stamp still matches.
-_Stamp = tuple[int, int, int]
-
-
-def _stamp(info: os.stat_result) -> _Stamp:
-    return info.st_ino, info.st_size, info.st_mtime_ns
-
-
-def _hash_file(path: Path) -> tuple[_Stamp, str]:
-    with path.open("rb") as handle:
-        before = _stamp(os.fstat(handle.fileno()))
-        digest = hashlib.file_digest(handle, "sha256").hexdigest()
-        if _stamp(os.fstat(handle.fileno())) != before:
-            raise OSError(f"{path.name} changed while it was read.")
-    return before, digest
-
-
-def _current_stamp(path: Path) -> _Stamp | None:
-    try:
-        return _stamp(path.stat())
-    except OSError:
-        return None
-
-
 # The library locks this thread holds, so a nested `_lock()` fails clearly.
 _HELD_LOCKS = local()
 
@@ -136,19 +109,6 @@ class Orphan:
 class ImportPlan:
     new: tuple[CatalogEntry, ...]
     existing: tuple[CatalogEntry, ...]
-
-
-@dataclass(frozen=True)
-class Installed:
-    path: Path
-    version: str | None
-    managed: bool = False
-    previous: Path | None = None
-    prerelease: bool = False
-    previous_prerelease: bool = False
-    # The kept copy's version when its folder name does not say (a manual app's); "" = unknown.
-    previous_version: str | None = None
-    retired: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -178,19 +138,6 @@ def previous_copy(installed: Installed | None) -> PreviousCopy | None:
     )
 
 
-def _kept_previous(
-    old: Installed | None, destination: Path, *, manual: bool = False
-) -> tuple[Path | None, bool, str | None]:
-    """The previous copy to record after activating `destination` over `old`."""
-    if old is None:
-        return None, False, None
-    if old.path.is_file() and old.path != destination:
-        return old.path, old.prerelease, (old.version or "") if manual else None
-    if old.previous is not None and old.previous != destination:
-        return old.previous, old.previous_prerelease, old.previous_version
-    return None, False, None
-
-
 @dataclass(frozen=True)
 class _InstallPlan:
     root: Path
@@ -198,7 +145,7 @@ class _InstallPlan:
     destination: Path
     exists: bool
     made_root: bool
-    stamp: _Stamp | None = None  # of `destination` when it existed and was verified
+    stamp: Stamp | None = None  # of `destination` when it existed and was verified
 
 
 # Folders next to an AppImage that its runtime uses as home and settings (portable mode).
@@ -213,7 +160,7 @@ class AppRunning(ValueError):
         self.app_id = app_id
 
 
-class Library(ShortcutsMixin):
+class Library(ManualFilesMixin):
     def __init__(
         self,
         data_dir: Path,
@@ -382,6 +329,12 @@ class Library(ShortcutsMixin):
                 raise ValueError("The icon folder is a symbolic link; it was left untouched.")
             atomic_bytes(directory / f"{app.id}.png", png)
 
+    def _write_icon(self, app: App, png: bytes) -> None:
+        directory = self.data_dir / "icons"
+        if directory.is_symlink():
+            raise ValueError("The icon folder is a symbolic link; it was left untouched.")
+        atomic_bytes(directory / f"{app.id}.png", png)
+
     def add_repository(self, app: App) -> None:
         if app != custom_app(
             app.repo, app.name, app.include_prereleases, app.build_variant, app.description
@@ -492,25 +445,6 @@ class Library(ShortcutsMixin):
             app = next((known for known in self.apps if known.id == app_id), None)
             if app is not None and app.manual:
                 self._discard_manual_files(app, stale)
-
-    def _discard_manual_files(self, app: App, stale: Installed) -> None:
-        """Remove what is left of an app added from a file, once nothing points at it.
-
-        Such an app has no repository to install it again from, so its roll-back copy and
-        folder would otherwise stay on disk unreachable. Only paths AppGlider owns go.
-        """
-        for path in dict.fromkeys(
-            p for p in (stale.path, stale.previous, *stale.retired) if p is not None
-        ):
-            try:
-                root = self._owned(app, path)
-            except ValueError:
-                continue
-            with contextlib.suppress(OSError, ValueError):
-                self._remove_file(app, path)
-            with contextlib.suppress(OSError):
-                path.parent.rmdir()
-            self._remove_empty_root(root)
 
     def _forget(self, app_id: str, records: dict[str, Installed]) -> None:
         # Called with the lock held. Only the record and AppGlider's own files about it go.
@@ -1191,9 +1125,9 @@ class Library(ShortcutsMixin):
             raise
         return _InstallPlan(root, old, destination, exists, made_root)
 
-    def _verify_existing(self, release: Release, destination: Path) -> _Stamp:
+    def _verify_existing(self, release: Release, destination: Path) -> Stamp:
         """Check a file already at `destination` is this release; runs outside the lock."""
-        stamp, digest = _hash_file(destination)
+        stamp, digest = hash_file(destination)
         if digest != release.sha256 or stamp[1] != release.size:
             raise ValueError("The existing version has a different checksum; it was kept.")
         check_appimage(destination)
@@ -1315,7 +1249,7 @@ class Library(ShortcutsMixin):
         if version_dir.is_symlink() or destination.is_symlink():
             raise ValueError("The installation folder is a symbolic link.")
         kept = old is not None and old.path.is_file()
-        previous, previous_prerelease, previous_version = _kept_previous(old, destination)
+        previous, previous_prerelease, previous_version = kept_previous(old, destination)
         made_dir = not version_dir.exists()
         created = False
         try:
@@ -1327,7 +1261,7 @@ class Library(ShortcutsMixin):
                         f"The library changed while {app.name} was downloading. "
                         "Try the update again."
                     )
-                if _current_stamp(destination) != plan.stamp:
+                if current_stamp(destination) != plan.stamp:
                     raise ValueError("The existing version changed; it was kept.")
                 check_appimage(destination)
             elif stage is not None:
@@ -1481,326 +1415,3 @@ class Library(ShortcutsMixin):
                 and not folder.is_symlink()
             )
             return f"Its portable data was kept in {', '.join(kept)}." if kept else ""
-
-    # Apps added from a file on this computer (no repository)
-
-    @staticmethod
-    def _source_digest(source: Path) -> str:
-        if source.is_symlink() or not source.is_file():
-            raise ValueError(f"{source.name} is not a plain file.")
-        with source.open("rb") as handle:
-            return hashlib.file_digest(handle, "sha256").hexdigest()
-
-    @staticmethod
-    def _manual_version(version: str) -> str:
-        if version and not re.fullmatch(VERSION, version):
-            raise ValueError("The version is not one AppGlider can read.")
-        return version
-
-    @staticmethod
-    def _hash_installed(records: dict[str, Installed], size: int) -> dict[Path, tuple[_Stamp, str]]:
-        """Digests of the managed files of this size; runs outside the lock."""
-        hashed: dict[Path, tuple[_Stamp, str]] = {}
-        for record in records.values():
-            path = record.path
-            with contextlib.suppress(OSError):
-                if record.managed and path not in hashed and path.stat().st_size == size:
-                    hashed[path] = _hash_file(path)
-        return hashed
-
-    @staticmethod
-    def _hashed_digest(path: Path, size: int, hashed: dict[Path, tuple[_Stamp, str]]) -> str | None:
-        """The digest of `path` from `hashed`, under the lock; None when its size differs."""
-        stamp = _current_stamp(path)
-        if stamp is None or stamp[1] != size:
-            return None
-        known = hashed.get(path)
-        if known is None or known[0] != stamp:
-            raise ValueError("The library changed while the file was checked. Try again.")
-        return known[1]
-
-    def _same_file(
-        self, digest: str, size: int, hashed: dict[Path, tuple[_Stamp, str]]
-    ) -> tuple[str, Path] | None:
-        """The app whose installed file has these exact contents, if any."""
-        names = {app.id: app.name for app in self.apps}
-        for app_id, record in self.records().items():
-            if record.managed and self._hashed_digest(record.path, size, hashed) == digest:
-                return names.get(app_id, app_id), record.path
-        return None
-
-    @staticmethod
-    def _manual_folder(root: Path, version: str, digest: str) -> Path:
-        """Where a file of this version goes under the app's folder; never an existing one."""
-        name = version or "0.0"
-        if not version or os.path.lexists(root / name):
-            # A version allows only one "+"; after it the digest follows a dot.
-            name = f"{name}{'.' if '+' in name else '+'}{digest[:8]}"
-        folder = root / name
-        if os.path.lexists(folder):
-            raise ValueError("A copy of this file is already kept for this app.")
-        return folder
-
-    def add_file(
-        self,
-        app: App,
-        source: Path,
-        version: str,
-        icon: bytes | None,
-        cancel: Event | None = None,
-        identify: bool = False,
-        progress: Progress | None = None,
-        warnings: list[str] | None = None,
-    ) -> str:
-        """Copy an AppImage from this computer into the library as a new app.
-
-        The copy is made in `<apps>/<id>/<version>/` under AppGlider's marker, so it is owned
-        like any install; the original is never changed. Returns a warning to show, or "".
-        With `identify`, the name (when it is still the one from the file name), version and
-        icon are read from the placed copy, which runs its runtime. `cancel` stops the copy.
-        The before-install command runs on the placed copy and can stop the add; a warning
-        about the after-install command is appended to `warnings`, when given.
-        """
-        if app != manual_app(app.name, app.file, app_id=app.id) or source.name != app.file:
-            raise ValueError("Invalid file details.")
-        version = self._manual_version(version)
-        png = normalise_icon(icon) if icon is not None else None
-        digest = self._source_digest(source)
-        size = source.stat().st_size
-        hashed = self._hash_installed(self.records(), size)
-        with self._lock():
-            if len(self.apps) >= MAX_APPS:
-                raise ValueError(f"The library supports up to {MAX_APPS} apps.")
-            if any(known.id == app.id for known in self.apps):
-                raise ValueError("This app is already in the library.")
-            same = self._same_file(digest, size, hashed)
-            if same is not None:
-                raise ValueError(f"{source.name} is already in the library as {same[0]}.")
-            root = self.apps_dir.resolve() / app.id
-            if os.path.lexists(root):
-                raise ValueError("The installation folder already exists.")
-            root.mkdir(parents=True)
-            (root / ".appglider").write_text(self._marker(app))
-        folder = root
-        committed = False
-        try:
-            folder = self._manual_folder(root, version, digest)
-            placed = place_appimage(source, folder, cancel)
-            if identify:
-                app, version, png = self._identified(app, source, placed, version, png, cancel)
-            metadata = self.read_desktop_metadata(app, placed, placed)
-            run_before(
-                self.commands,
-                app,
-                placed,
-                version,
-                "",
-                cancel or Event(),
-                progress or _ignore_progress,
-                f"{app.name} was not added.",
-            )
-            warning = ""
-            with self._lock():
-                apps = self.apps
-                if any(known.id == app.id for known in apps):
-                    raise ValueError("This app is already in the library.")
-                records = self.records()
-                self._save_repositories((*apps, app))
-                records[app.id] = Installed(placed, version or None, True)
-                try:
-                    self._save(records)
-                except BaseException:
-                    self._save_repositories(apps)
-                    raise
-                committed = True  # from here the app is in the library; nothing is undone
-                if png is not None:
-                    try:
-                        self._write_icon(app, png)
-                    except (OSError, ValueError) as error:
-                        warning = f" Icon could not be saved: {error}"
-                try:
-                    self.save_desktop_metadata(app, metadata)
-                except (OSError, ValueError) as error:
-                    warning += f" Its menu details could not be saved: {error}"
-                try:
-                    self._shortcut(app, placed)
-                except (OSError, ValueError) as error:
-                    warning += f" Its menu shortcut could not be saved: {error}"
-            with contextlib.suppress(OSError, subprocess.SubprocessError):
-                self.update_desktop_database()
-            hook_warning = run_after(
-                self.commands,
-                app,
-                placed,
-                version,
-                "",
-                cancel or Event(),
-                progress or _ignore_progress,
-            )
-            if hook_warning and warnings is not None:
-                warnings.append(hook_warning)
-        except BaseException:
-            if committed:
-                raise
-            if folder != root:
-                with contextlib.suppress(OSError):
-                    (folder / source.name).unlink(missing_ok=True)
-                    folder.rmdir()
-            self._remove_empty_root(root)
-            raise
-        return warning
-
-    def _identified(
-        self,
-        app: App,
-        source: Path,
-        placed: Path,
-        version: str,
-        png: bytes | None,
-        cancel: Event | None,
-    ) -> tuple[App, str, bytes | None]:
-        """Name, version and icon read from the placed copy; what it lacks stays as given."""
-        identity = read_identity(placed, clean_environment())
-        if cancel is not None:
-            check_cancel(cancel)
-        if identity.name and app.name == name_from_file(source.name):
-            with contextlib.suppress(ValueError):
-                app = manual_app(identity.name, app.file, app_id=app.id)
-        found = release_version(identity.version)
-        if found and re.fullmatch(VERSION, found):
-            version = found
-        if png is None and identity.icon:
-            with contextlib.suppress(ValueError):
-                png = normalise_icon(identity.icon)
-        return app, version, png
-
-    def _write_icon(self, app: App, png: bytes) -> None:
-        directory = self.data_dir / "icons"
-        if directory.is_symlink():
-            raise ValueError("The icon folder is a symbolic link; it was left untouched.")
-        atomic_bytes(directory / f"{app.id}.png", png)
-
-    def replace_file(
-        self,
-        app: App,
-        source: Path,
-        version: str,
-        cancel: Event | None = None,
-        identify: bool = False,
-        progress: Progress | None = None,
-        warnings: list[str] | None = None,
-    ) -> None:
-        """Make a newer AppImage from this computer the active file, keeping the old one.
-
-        The old file becomes the roll-back copy (the one before it is removed), exactly as
-        after an update, and portable-mode folders follow the active file. With `identify`, the
-        version is read from the placed copy (which runs its runtime); `cancel` stops the copy.
-        The before-install command runs on the placed copy and can stop the replacement; a
-        warning about the after-install command is appended to `warnings`, when given.
-        """
-        version = self._manual_version(version)
-        if not valid_file_name(source.name):
-            raise ValueError("Choose a file whose name ends in .AppImage.")
-        digest = self._source_digest(source)
-        size = source.stat().st_size
-        hashed = self._hash_installed(
-            {key: value for key, value in self.records().items() if key == app.id}, size
-        )
-        with self._lock():
-            current = next((known for known in self.apps if known.id == app.id), None)
-            if current is None or not current.manual:
-                raise ValueError("Only an app added from a file can be replaced by a file.")
-            old = self.records().get(app.id)
-            if old is None or not old.managed:
-                raise ValueError(f"{current.name} is not installed.")
-            root = self._owned(current, old.path)
-            if self._hashed_digest(old.path, size, hashed) == digest:
-                raise ValueError("This is the file already in use.")
-            folder = self._manual_folder(root, version, digest)
-        self._require_closed(current, old.path, folder / source.name, "the new file")
-        activated = False
-        # Only what this call made is undone: another replace may have taken the same folder.
-        made_folder = not os.path.lexists(folder)
-        placed: Path | None = None
-        try:
-            placed = place_appimage(source, folder, cancel)
-            if identify:
-                version = self._identified(current, source, placed, version, None, cancel)[1]
-            metadata = self.read_desktop_metadata(current, placed, placed)
-            run_before(
-                self.commands,
-                current,
-                placed,
-                version,
-                old.version or "",
-                cancel or Event(),
-                progress or _ignore_progress,
-                "Your current version was kept.",
-            )
-            with self._lock():
-                records = self.records()
-                if records.get(app.id) != old:
-                    raise ValueError(
-                        f"The library changed while {current.name} was copied. Try again."
-                    )
-                previous, previous_prerelease, previous_version = _kept_previous(
-                    old, placed, manual=True
-                )
-                installed = Installed(
-                    placed,
-                    version or None,
-                    True,
-                    previous,
-                    False,
-                    previous_prerelease,
-                    previous_version,
-                )
-                self._commit_active(current, records, installed, old.path, "the new file")
-                activated = True
-                self.save_desktop_metadata(current, metadata)
-                self._retire_files(
-                    current,
-                    installed,
-                    (*old.retired, *([old.previous] if old.previous else ())),
-                    records,
-                )
-                try:
-                    self._shortcut(current, placed)
-                except OSError as error:
-                    raise ValueError(
-                        f"{current.name} was replaced, but its shortcut could not be saved: {error}"
-                    ) from error
-            self.update_desktop_database()
-            hook_warning = run_after(
-                self.commands,
-                current,
-                placed,
-                version,
-                old.version or "",
-                cancel or Event(),
-                progress or _ignore_progress,
-            )
-            if hook_warning and warnings is not None:
-                warnings.append(hook_warning)
-        except BaseException:
-            if not activated:
-                with contextlib.suppress(OSError):
-                    if placed is not None:
-                        placed.unlink(missing_ok=True)
-                    if made_folder:
-                        folder.rmdir()
-            raise
-
-    def remove_file_app(self, app: App) -> str:
-        """Uninstall an app added from a file and drop it: with no repository, nothing is left.
-
-        Returns the note from `remove`.
-        """
-        try:
-            note = self.remove(app)
-        except OSError:
-            with contextlib.suppress(ValueError):
-                self.remove_repository(app.id)
-            raise
-        self.remove_repository(app.id)
-        return note

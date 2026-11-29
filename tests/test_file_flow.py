@@ -100,7 +100,7 @@ class IdentifyAfterAddTests(FileBase):
             seen.append(path)
             return self.IDENTITY
 
-        with patch("appglider.install.library.read_identity", side_effect=identity):
+        with patch("appglider.install.manual.read_identity", side_effect=identity):
             self.library.add_file(app, source, "", None, identify=True)
         added = self.library.apps[-1]
         record = self.library.records()[added.id]
@@ -110,18 +110,18 @@ class IdentifyAfterAddTests(FileBase):
     def test_a_name_the_user_edited_is_kept_and_nothing_is_read_unasked(self) -> None:
         source = self.source("fancy-x86_64.AppImage")
         app = manual_app("My own name", source.name)
-        with patch("appglider.install.library.read_identity", return_value=self.IDENTITY):
+        with patch("appglider.install.manual.read_identity", return_value=self.IDENTITY):
             self.library.add_file(app, source, "", None, identify=True)
         self.assertEqual(self.library.apps[-1].name, "My own name")
         other = self.source("plain-x86_64.AppImage", b"2")
-        with patch("appglider.install.library.read_identity") as read:
+        with patch("appglider.install.manual.read_identity") as read:
             self.library.add_file(manual_app("plain", other.name), other, "", None)
         read.assert_not_called()
 
     def test_replace_reads_the_version_from_the_placed_copy(self) -> None:
         app = self.add("A-1.0.0.AppImage", b"a", "1.0.0")
         newer = self.source("A-latest.AppImage", b"b")
-        with patch("appglider.install.library.read_identity", return_value=self.IDENTITY):
+        with patch("appglider.install.manual.read_identity", return_value=self.IDENTITY):
             self.library.replace_file(app, newer, "", identify=True)
         self.assertEqual(self.library.records()[app.id].version, "3.4.5")
 
