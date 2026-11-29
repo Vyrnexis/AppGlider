@@ -90,7 +90,13 @@ jobs:
         timeout-minutes: 8
         env:
           QT_QPA_PLATFORM: offscreen
-        run: timeout --signal=ABRT --kill-after=10s 300s python -X faulthandler -m unittest discover -s tests -v
+        # PySide6 can crash while Python 3.11 tears down after every test has passed
+        # (bool_dealloc during final garbage collection), so exit straight after the run.
+        run: >-
+          timeout --signal=ABRT --kill-after=10s 300s python -X faulthandler -c
+          "import os, unittest;
+          r = unittest.main(module=None, argv=['unittest', 'discover', '-s', 'tests', '-v'], exit=False);
+          os._exit(0 if r.result.wasSuccessful() else 1)"
 
   release:
     needs: [build, test-py311]
