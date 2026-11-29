@@ -969,10 +969,10 @@ class Library(ShortcutsMixin):
                 held.discard(path)
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
-    def scan(self) -> dict[str, Installed]:
+    def scan(self, *, records: dict[str, Installed] | None = None) -> dict[str, Installed]:
         return {
             key: value
-            for key, value in self.records().items()
+            for key, value in (self.records() if records is None else records).items()
             if value.managed and value.path.is_file()
         }
 

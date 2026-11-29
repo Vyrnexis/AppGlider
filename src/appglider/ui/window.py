@@ -1462,8 +1462,9 @@ class LauncherWindow(TrayMixin):
     def scan_installed(self) -> None:
         try:
             apps = self.library.apps
-            installed = self.library.scan()
-            missing = self.library.missing()
+            records = self.library.records()
+            installed = self.library.scan(records=records)
+            missing = self.library.missing(records)
             orphans = self.library.orphans()
             self.library.reap_processes()
         except (OSError, ValueError) as error:

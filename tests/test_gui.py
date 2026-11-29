@@ -1229,6 +1229,12 @@ class LibraryTests(unittest.TestCase):
         self.assertFalse(page.importing)
         self.assertFalse(window.isVisible())
 
+    def test_a_scan_reads_the_library_records_once(self) -> None:
+        library = self.window.library
+        with patch.object(library, "records", wraps=library.records) as records:
+            self.window.scan_installed()
+        records.assert_called_once_with()
+
     def test_actions_for_an_app_that_has_gone_do_nothing(self) -> None:
         window = self.window
         self.assertIs(window.app_by_id(APP.id), window.cards[APP.id].app)
