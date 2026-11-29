@@ -128,8 +128,12 @@ BLOCK_TAGS = frozenset(
     "address article aside blockquote center details div dl figure footer h1 h2 h3 h4 h5 h6"
     " header hr main nav ol p picture section table ul".split()
 )
+# A fenced block, or an inline span. Like Markdown, a span never crosses a blank line, so a
+# stray backtick cannot protect the tags in later paragraphs.
 CODE = re.compile(
-    r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[ \t]*$|\Z)|(`+)[^`].*?\2", re.M | re.S
+    r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[ \t]*$|\Z)"
+    r"|(`+)(?!`)(?:(?!\n[ \t\r]*\n).)+?\2",
+    re.M | re.S,
 )
 TAG = re.compile(r"<!--.*?-->|<(/?)([A-Za-z][A-Za-z0-9-]*)((?:\s[^<>]*)?)(/?)>", re.S)
 

@@ -944,6 +944,20 @@ class AppPageTests(unittest.TestCase):
                 browser.set_notes(notes + "\n\nAfter")
                 self.assertEqual(browser.document().toPlainText().strip(), shown + "\nAfter")
 
+    def test_a_stray_backtick_does_not_protect_tags_in_later_paragraphs(self) -> None:
+        browser = NotesBrowser()
+        self.addCleanup(browser.deleteLater)
+        notes = (
+            "Use the `--flag option.\n\n<details>\n\nHIDDEN AFTER\n\n"
+            "and the other ` quote.\n\nLAST LINE"
+        )
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=newline):
+                browser.set_notes(notes.replace("\n", newline))
+                shown = browser.document().toPlainText()
+                self.assertIn("HIDDEN AFTER", shown)
+                self.assertIn("LAST LINE", shown)
+
     def test_message_boxes_show_names_as_plain_text(self) -> None:
         # Names come from catalogs and repositories; markup there must stay text.
         box = MessageBox(QMessageBox.Icon.Warning, "t", '<img src="/x.png"><b>X</b> is running.')
