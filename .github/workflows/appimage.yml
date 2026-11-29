@@ -48,6 +48,8 @@ jobs:
       - name: Check types
         timeout-minutes: 3
         run: mypy
+      - name: Check docs
+        run: python packaging/build_docs.py --check
       - name: Test application
         timeout-minutes: 8
         env:
