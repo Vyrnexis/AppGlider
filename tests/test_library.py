@@ -214,6 +214,33 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(note.read_text(), "keep me")
         self.assertEqual(document.read_text(), "my document")
 
+    def test_reinstalling_when_active_file_is_missing_keeps_the_previous_copy(self) -> None:
+        self.library.set_release_preference(APP.id, True)
+        beta = appimage_bytes(b"1.0.0-beta.1")
+        beta_release = replace(release_for("1.0.0-beta.1", beta), prerelease=True)
+        with patch("appglider.github.http.request", return_value=io.BytesIO(beta)):
+            first = self.library.install(APP, beta_release, Event(), ignore_progress)
+        second = self.install("1.1.0")
+        second.path.unlink()
+        same = self.install("1.1.0")
+        self.assertTrue(first.path.is_file())
+        self.assertEqual((same.previous, same.previous_prerelease), (first.path, True))
+        same.path.unlink()
+        third = self.install("1.2.0")
+        self.assertTrue(first.path.is_file())
+        self.assertEqual((third.previous, third.previous_prerelease), (first.path, True))
+        kept = previous_copy(self.library.records()[APP.id])
+        assert kept is not None
+        self.assertEqual(
+            (kept.path, kept.version, kept.prerelease), (first.path, "1.0.0-beta.1", True)
+        )
+        self.library.rollback(APP)
+        restored = self.library.scan()[APP.id]
+        self.assertEqual(
+            (restored.path, restored.version, restored.prerelease),
+            (first.path, "1.0.0-beta.1", True),
+        )
+
     def portable(self, path: Path, content: str) -> tuple[Path, Path]:
         """Make an AppImage's portable-mode folders, each holding a settings file."""
         folders = (path.with_name(path.name + ".home"), path.with_name(path.name + ".config"))

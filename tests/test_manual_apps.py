@@ -221,6 +221,24 @@ class ReplaceTests(Base):
         moved = self.library.records()[app.id].path
         self.assertTrue((moved.parent / (moved.name + ".home")).is_dir())
 
+    def test_replace_when_active_file_is_missing_keeps_the_previous_copy(self) -> None:
+        app, _ = self.add()
+        first = self.library.records()[app.id].path
+        second = self.source("Sketchpad-1.3.0-x86_64.AppImage", b"two")
+        self.library.replace_file(app, second, "1.3.0")
+        self.library.records()[app.id].path.unlink()
+        third = self.source("Sketchpad-1.4.0-x86_64.AppImage", b"three")
+        self.library.replace_file(app, third, "1.4.0")
+        record = self.library.records()[app.id]
+        self.assertTrue(first.is_file())
+        self.assertEqual((record.previous, record.previous_version), (first, "1.2.0"))
+        copy = previous_copy(record)
+        assert copy is not None
+        self.assertEqual((copy.path, copy.version), (first, "1.2.0"))
+        self.library.rollback(self.library.apps[-1])
+        restored = self.library.records()[app.id]
+        self.assertEqual((restored.path, restored.version), (first, "1.2.0"))
+
 
 class StatusTests(Base):
     def test_manual_chip_and_mode(self) -> None:

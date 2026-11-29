@@ -121,6 +121,19 @@ def previous_copy(installed: Installed | None) -> PreviousCopy | None:
     )
 
 
+def _kept_previous(
+    old: Installed | None, destination: Path, *, manual: bool = False
+) -> tuple[Path | None, bool, str | None]:
+    """The previous copy to record after activating `destination` over `old`."""
+    if old is None:
+        return None, False, None
+    if old.path.is_file() and old.path != destination:
+        return old.path, old.prerelease, (old.version or "") if manual else None
+    if old.previous is not None and old.previous != destination:
+        return old.previous, old.previous_prerelease, old.previous_version
+    return None, False, None
+
+
 @dataclass(frozen=True)
 class _InstallPlan:
     root: Path
@@ -1173,7 +1186,11 @@ class Library(ShortcutsMixin):
                 installed = self._activate_install(app, release, plan, stage)
                 self.save_desktop_metadata(app, metadata)
                 old = plan.old
-                if old and old.previous and old.previous != installed.path:
+                if (
+                    old
+                    and old.previous
+                    and old.previous not in (installed.path, installed.previous)
+                ):
                     with contextlib.suppress(OSError, ValueError):
                         self._remove_file(app, old.previous)
                 try:
@@ -1217,6 +1234,8 @@ class Library(ShortcutsMixin):
         version_dir = destination.parent
         if version_dir.is_symlink() or destination.is_symlink():
             raise ValueError("The installation folder is a symbolic link.")
+        kept = old is not None and old.path.is_file()
+        previous, previous_prerelease, previous_version = _kept_previous(old, destination)
         made_dir = not version_dir.exists()
         created = False
         moved: list[tuple[Path, Path]] = []
@@ -1235,15 +1254,16 @@ class Library(ShortcutsMixin):
                 created = True
             else:
                 raise ValueError("The downloaded file is missing. Try the update again.")
-            if old and old.path == destination:
+            if old and kept and old.path == destination:
                 return old
             installed = Installed(
                 destination,
                 release.version,
                 True,
-                old.path if old else None,
+                previous,
                 release.prerelease,
-                old.prerelease if old else False,
+                previous_prerelease,
+                previous_version,
             )
             records[app.id] = installed
             if old:
@@ -1620,17 +1640,20 @@ class Library(ShortcutsMixin):
                     raise ValueError(
                         f"The library changed while {current.name} was copied. Try again."
                     )
-                kept = old.path.is_file()
+                previous, previous_prerelease, previous_version = _kept_previous(
+                    old, placed, manual=True
+                )
                 moved = self._carry_portable(current, old.path, placed, "the new file")
-                records[app.id] = Installed(
+                installed = Installed(
                     placed,
                     version or None,
                     True,
-                    old.path if kept else None,
+                    previous,
                     False,
-                    old.prerelease,
-                    (old.version or "") if kept else None,
+                    previous_prerelease,
+                    previous_version,
                 )
+                records[app.id] = installed
                 apps = self.apps
                 try:
                     if source.name != current.file:  # the header names the file in use
@@ -1647,7 +1670,7 @@ class Library(ShortcutsMixin):
                     raise
                 activated = True
                 self.save_desktop_metadata(current, metadata)
-                if old.previous and old.previous != placed:
+                if old.previous and old.previous not in (installed.path, installed.previous):
                     with contextlib.suppress(OSError, ValueError):
                         self._remove_file(current, old.previous)
                 try:
