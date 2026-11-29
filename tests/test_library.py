@@ -331,6 +331,19 @@ class LibraryTests(unittest.TestCase):
         self.assertFalse(fifth.path.exists())
         self.assertFalse((self.library.apps_dir / APP.id).exists())
 
+    def test_uninstall_says_where_portable_data_was_kept(self) -> None:
+        installed = self.install("1.0.0")
+        home = installed.path.with_name(installed.path.name + ".home")
+        home.mkdir()
+        with patch("appglider.install.library.running", return_value=False):
+            note = self.library.remove(APP)
+        self.assertEqual(note, f"Its portable data was kept in {installed.path.parent}.")
+        self.assertTrue(home.is_dir())
+        home.rmdir()
+        self.install("1.0.0")
+        with patch("appglider.install.library.running", return_value=False):
+            self.assertEqual(self.library.remove(APP), "")
+
     def test_a_failed_save_puts_the_portable_folders_back(self) -> None:
         first = self.install("1.0.0")
         home, config = self.portable(first.path, "mine")

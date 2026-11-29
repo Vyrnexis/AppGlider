@@ -1603,7 +1603,8 @@ class Library(ShortcutsMixin):
             self._shortcut(app, old.previous)
         self.update_desktop_database()
 
-    def remove(self, app: App) -> None:
+    def remove(self, app: App) -> str:
+        """Uninstall an app's files; returns a note to show when its portable data was kept."""
         with self._lock():
             records = self.records()
             old = records.get(app.id)
@@ -1679,6 +1680,15 @@ class Library(ShortcutsMixin):
                 raise OSError(
                     f"{app.name} was uninstalled, but cleanup failed: " + "; ".join(errors)
                 )
+            # The app's own home and settings folders are user data, so they stay.
+            kept = dict.fromkeys(
+                str(path.parent)
+                for path in paths
+                for suffix in PORTABLE_SUFFIXES
+                if (folder := path.with_name(path.name + suffix)).is_dir()
+                and not folder.is_symlink()
+            )
+            return f"Its portable data was kept in {', '.join(kept)}." if kept else ""
 
     # Apps added from a file on this computer (no repository)
 
@@ -2004,12 +2014,16 @@ class Library(ShortcutsMixin):
                         folder.rmdir()
             raise
 
-    def remove_file_app(self, app: App) -> None:
-        """Uninstall an app added from a file and drop it: with no repository, nothing is left."""
+    def remove_file_app(self, app: App) -> str:
+        """Uninstall an app added from a file and drop it: with no repository, nothing is left.
+
+        Returns the note from `remove`.
+        """
         try:
-            self.remove(app)
+            note = self.remove(app)
         except OSError:
             with contextlib.suppress(ValueError):
                 self.remove_repository(app.id)
             raise
         self.remove_repository(app.id)
+        return note
