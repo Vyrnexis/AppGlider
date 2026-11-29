@@ -13,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from catalog_fixture import stock
 from gui_helpers import close_window
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QCheckBox, QMessageBox
 from test_library import APP, appimage_bytes, release_for
@@ -23,6 +23,7 @@ from appglider.install.library import Installed, Library
 from appglider.instance import SingleInstance
 from appglider.ui.controls import WAIT_TIP, MessageBox
 from appglider.ui.jobs import TaskResult
+from appglider.ui.rows import AppRow
 from appglider.ui.window import LauncherWindow, update_all_message, when_text
 
 CONFIRM = "appglider.ui.window.MessageBox.confirm"
@@ -345,6 +346,20 @@ class WelcomeTests(WindowCase):
             self.assertFalse(widget.isVisibleTo(window), widget)
         self.assertEqual(window.welcome_add_button.text(), "Add your first app")
         self.assertRegex(window.welcome_example_button.text(), r"adds \d+ creative apps")
+
+
+class AppRowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.qt = QApplication.instance() or QApplication([])
+
+    def test_version_and_chip_render_as_plain_text(self) -> None:
+        row = AppRow(APP)
+        self.addCleanup(row.deleteLater)
+        self.assertEqual(row.installed_version.textFormat(), Qt.TextFormat.PlainText)
+        self.assertEqual(row.chip.textFormat(), Qt.TextFormat.PlainText)
+        row.set_state(Installed(Path("/x"), "<a href='http://x'>v1</a>", True), None, False)
+        self.assertEqual(row.installed_version.text(), "<a href='http://x'>v1</a>")
 
 
 if __name__ == "__main__":
