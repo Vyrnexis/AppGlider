@@ -19,7 +19,7 @@ They run for an install, an update, **Update all**, adding an AppImage from a fi
 
 ## Writing a command
 
-Write the command as you would in a terminal. `{file}` is replaced with the path of the AppImage; without `{file}`, the path is added at the end. There is no shell, so pipes, `&&` and `$VARIABLES` in the command itself do nothing: use `sh -c '…'` for those. The command also gets these environment variables, which a script can read:
+Write the command as you would in a terminal. `{file}` is replaced with the path of the AppImage; without `{file}`, the path is added at the end. There is no shell, so pipes, `&&` and `$VARIABLES` in the command itself do nothing: use `sh -c '…'` for those. Inside `sh -c '…'`, use `"$APPGLIDER_FILE"` instead of `{file}` (for example `sh -c '… "$APPGLIDER_FILE"'`): `{file}` is pasted straight into the shell text before it runs, so spaces or special characters in a file name can break or alter the command, whereas `"$APPGLIDER_FILE"` keeps the path as one quoted value. The command gets these environment variables, which a script can read:
 
 | Variable | Value |
 | --- | --- |
