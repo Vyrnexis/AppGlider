@@ -272,7 +272,9 @@ class DiscoveryTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "Multiple AppImages"),
         ):
             pages.page_release(APP, Event())
-        request.assert_called_once_with(f"{APP.source_url}/releases/latest", cancel=ANY)
+        request.assert_called_once_with(
+            f"{APP.source_url}/releases/latest", method="HEAD", cancel=ANY
+        )
 
     def test_public_parser_rejects_conflicting_digests_and_ignores_foreign_links(self):
         release = release_for("1.2.3", appimage_bytes())

@@ -124,7 +124,7 @@ def page_entries(app: App, cancel: Event) -> list[Any]:
     check_cancel(cancel)
     try:
         with http.request(
-            f"https://github.com/{app.repo}/releases/latest", cancel=cancel
+            f"https://github.com/{app.repo}/releases/latest", method="HEAD", cancel=cancel
         ) as response:
             location = str(response.geturl())
     except MissingResource:
