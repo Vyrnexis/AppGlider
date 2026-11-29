@@ -13,7 +13,7 @@ requires-python = ">=3.11"
 dependencies = ["PySide6-Essentials>=6.8,<7"]
 
 [project.optional-dependencies]
-dev = ["ruff", "mypy", "markdown"]
+dev = ["ruff==0.17.1", "mypy==2.4.0", "markdown==3.11.3"]
 
 [project.gui-scripts]
 appglider = "appglider.app:main"
