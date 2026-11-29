@@ -1932,6 +1932,23 @@ class LibraryTests(unittest.TestCase):
                 self.assertFalse(self.window.checks.busy)
                 self.assertFalse(self.window.checks.queue)
 
+    def test_a_forced_check_does_not_force_checks_added_afterwards(self) -> None:
+        record = Installed(Path(self.temp.name) / "example.AppImage", "0.9.0", True)
+        window = self.window
+        window.installed = {APP.id: record}
+        checks = window.checks
+        with (
+            patch("appglider.ui.window.QThreadPool.globalInstance"),
+            patch.object(checks, "operation", wraps=checks.operation) as operation,
+        ):
+            for force in (True, False):
+                checks.force = force
+                checks.add([APP.id])
+                checks.tasks[APP.id].signals.finished.emit(TaskResult("Done"))
+                checks.add([APP.id])
+                checks.tasks[APP.id].signals.finished.emit(TaskResult("Done"))
+        self.assertEqual([call.args[1] for call in operation.call_args_list], [True] + [False] * 3)
+
     def test_a_row_shows_its_result_while_other_checks_still_run(self) -> None:
         other = APPS[1]
         record = Installed(Path(self.temp.name) / "example.AppImage", "0.9.0", True)

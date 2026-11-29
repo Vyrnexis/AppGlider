@@ -30,7 +30,7 @@ class ReleaseChecks(QObject):
         self.queue: list[str] = []
         self.tasks: dict[str, Task] = {}
         self.variants: dict[str, str] = {}
-        self.force = False
+        self.force = False  # skip saved results, until the queue next drains
         self.closing = False
 
     @property
@@ -63,6 +63,7 @@ class ReleaseChecks(QObject):
                 if app is not None:
                     self._start(app)
         if not self.tasks:
+            self.force = False  # asked for these checks only, not for ones added later
             self.drained.emit()
 
     def _start(self, app: App) -> None:
