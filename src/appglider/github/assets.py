@@ -81,7 +81,7 @@ def preferred_asset_names(app: App, version: str, arch: str) -> Iterator[str]:
 
 def asset_variant(name: str, version: str, *, keep_timestamp: bool = False) -> str:
     # Keep distribution/edition text; only the release version and build date may change.
-    pattern = name.replace(version, "{version}")
+    pattern = re.sub(rf"(?<![0-9]){re.escape(version)}(?![0-9])", "{version}", name)
     if not keep_timestamp:
         pattern = re.sub(r"(?<=[_.-])\d{8}(?:\d{6})?(?=[_.-]|$)", "{timestamp}", pattern)
     return pattern

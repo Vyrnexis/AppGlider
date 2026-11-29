@@ -115,6 +115,13 @@ class BuildTests(unittest.TestCase):
         app = chosen_bambu()
         newer = bambu_metadata("02.09.00.12", timestamp="20261025123456")
         self.assertIn("ubuntu24.04", assets.select_release(app, newer, "x86_64").name)
+        for initial, upgraded, distro in (("2.0", "2.1", "22.04"), ("4.0", "4.1", "24.04")):
+            first = bambu_metadata(initial)
+            chosen = chosen_bambu(first, index=0 if distro == "22.04" else 1)
+            self.assertIn(f"ubuntu{distro}", chosen.build_variant)
+            self.assertIn(f"Ubuntu {distro}", assets.variant_label(chosen.build_variant))
+            selected = assets.select_release(chosen, bambu_metadata(upgraded), "x86_64")
+            self.assertIn(f"ubuntu{distro}-v{upgraded}", selected.name)
         missing = bambu_metadata("02.09.00.12", variants=("22.04",))
         with self.assertRaisesRegex(
             assets.BuildChoiceRequired, "saved build is unavailable"
