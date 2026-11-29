@@ -107,7 +107,7 @@ class PolishTests(unittest.TestCase):
         self.assertIs(window.pages.currentWidget(), window.list_page)
         self.assertTrue(window.search.hasFocus())
 
-    def test_escape_leaves_the_app_and_add_pages(self) -> None:
+    def test_escape_leaves_the_app_add_and_settings_pages(self) -> None:
         window = self.window
         app_id = next(iter(window.cards))
         window.open_app(app_id)
@@ -118,6 +118,10 @@ class PolishTests(unittest.TestCase):
         QTest.keyClick(window.add_page.url, Qt.Key.Key_Escape)
         self.assertIs(window.pages.currentWidget(), window.list_page)
         self.assertTrue(window.nav_library.isChecked())
+        window.open_settings("General")
+        self.assertIs(window.pages.currentWidget(), window.settings_page)
+        window.go_back()
+        self.assertIs(window.pages.currentWidget(), window.list_page)
 
     def test_enter_and_space_on_a_row_name_open_the_app_page(self) -> None:
         window = self.window

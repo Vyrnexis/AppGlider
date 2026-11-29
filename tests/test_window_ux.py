@@ -122,38 +122,37 @@ class ConfirmTests(WindowCase):
 
 
 class UninstallTests(WindowCase):
-    def test_uninstall_keeps_the_card_by_default(self) -> None:
+    def test_each_answer_to_the_uninstall_question(self) -> None:
         self.install("1.0.0")
-        with patch(CONFIRM, return_value=(True, False)) as ask:
+        with self.subTest("cancel"), patch(CONFIRM, return_value=(False, True)):
             self.window.remove_app(APP.id)
-            self.wait_for_task()
-        self.assertEqual(ask.call_args.args[1], f"Uninstall {APP.name}?")
-        self.assertEqual(ask.call_args.args[3], "Uninstall")
-        self.assertEqual(ask.call_args.args[4], "Also remove from my library")
-        self.assertNotIn(APP.id, self.window.installed)
-        self.assertIn(APP.id, self.window.cards)
-        self.assertEqual(
-            self.window.footer.text(),
-            f"Uninstalled {APP.name}. It stays in your library, so you can install it again.",
-        )
+            self.assertIsNone(self.window.task)
+            self.assertIn(APP.id, self.window.installed)
 
-    def test_the_tick_also_removes_it_from_the_library(self) -> None:
-        self.install("1.0.0")
-        with patch(CONFIRM, return_value=(True, True)):
-            self.window.remove_app(APP.id)
-            self.wait_for_task()
-        self.assertNotIn(APP.id, self.window.cards)
-        self.assertEqual(
-            self.window.footer.text(),
-            f"Uninstalled {APP.name} and removed it from your library.",
-        )
+        with self.subTest("uninstall keeps the card"):
+            with patch(CONFIRM, return_value=(True, False)) as ask:
+                self.window.remove_app(APP.id)
+                self.wait_for_task()
+            self.assertEqual(ask.call_args.args[1], f"Uninstall {APP.name}?")
+            self.assertEqual(ask.call_args.args[3], "Uninstall")
+            self.assertEqual(ask.call_args.args[4], "Also remove from my library")
+            self.assertNotIn(APP.id, self.window.installed)
+            self.assertIn(APP.id, self.window.cards)
+            self.assertEqual(
+                self.window.footer.text(),
+                f"Uninstalled {APP.name}. It stays in your library, so you can install it again.",
+            )
 
-    def test_cancelling_changes_nothing(self) -> None:
         self.install("1.0.0")
-        with patch(CONFIRM, return_value=(False, True)):
-            self.window.remove_app(APP.id)
-        self.assertIsNone(self.window.task)
-        self.assertIn(APP.id, self.window.installed)
+        with self.subTest("the tick also removes the card"):
+            with patch(CONFIRM, return_value=(True, True)):
+                self.window.remove_app(APP.id)
+                self.wait_for_task()
+            self.assertNotIn(APP.id, self.window.cards)
+            self.assertEqual(
+                self.window.footer.text(),
+                f"Uninstalled {APP.name} and removed it from your library.",
+            )
 
     def test_a_running_app_offers_force_close_before_asking(self) -> None:
         self.install("1.0.0")
@@ -293,12 +292,6 @@ class WindowBehaviourTests(WindowCase):
         search(self.window, "zzz")
         self.window.go_back()
         self.assertEqual(self.window.search.text(), "")
-
-    def test_escape_leaves_settings(self) -> None:
-        self.window.open_settings("General")
-        self.assertIs(self.window.pages.currentWidget(), self.window.settings_page)
-        self.window.go_back()
-        self.assertIs(self.window.pages.currentWidget(), self.window.list_page)
 
     def test_busy_controls_say_to_wait(self) -> None:
         with patch("appglider.ui.window.QThreadPool.globalInstance"):

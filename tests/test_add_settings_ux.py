@@ -193,26 +193,29 @@ class AddPageTests(GuiBase):
         self.assertTrue(page.install_button.isHidden())
         self.assertEqual(page.inspect_button.objectName(), "")
 
-    def test_add_and_install_emits_its_own_signal(self) -> None:
+    def test_each_way_to_add_emits_only_its_own_signal(self) -> None:
         page = self.page
-        self.look_up()
-        added, installing = [], []
-        page.added.connect(lambda *args: added.append(args))
-        page.add_and_install.connect(lambda *args: installing.append(args))
-        page.install_button.click()
-        self.assertEqual(added, [])
-        self.assertEqual([item[0] for item in installing], [CUSTOM.id])
-        self.assertIn(CUSTOM.id, {app.id for app in self.library.apps})
-
-    def test_add_to_library_still_emits_added(self) -> None:
-        page = self.page
-        self.look_up()
-        added, installing = [], []
-        page.added.connect(lambda *args: added.append(args))
-        page.add_and_install.connect(lambda *args: installing.append(args))
-        page.add_button.click()
-        self.assertEqual([item[0] for item in added], [CUSTOM.id])
-        self.assertEqual(installing, [])
+        self.window.open_add_app()
+        page.name.returnPressed.emit()  # Enter before a lookup does nothing
+        self.assertEqual(len(self.library.apps), len(APPS))
+        emitted: dict[str, list[str]] = {"added": [], "add_and_install": []}
+        page.added.connect(lambda *args: emitted["added"].append(args[0]))
+        page.add_and_install.connect(lambda *args: emitted["add_and_install"].append(args[0]))
+        for way, act, signal in (
+            ("Add to library", page.add_button.click, "added"),
+            ("Enter in the name", page.name.returnPressed.emit, "added"),  # never a download
+            ("Add and install", page.install_button.click, "add_and_install"),
+        ):
+            with self.subTest(way):
+                if CUSTOM.id in {app.id for app in self.library.apps}:
+                    self.library.remove_repository(CUSTOM.id)
+                    self.window.scan_installed()
+                self.look_up()
+                for seen in emitted.values():
+                    seen.clear()
+                act()
+                self.assertEqual(emitted, {"added": [], "add_and_install": [], signal: [CUSTOM.id]})
+                self.assertIn(CUSTOM.id, {app.id for app in self.library.apps})
 
     def test_changing_the_release_channel_after_a_lookup_says_to_look_up_again(self) -> None:
         page = self.page
@@ -241,22 +244,6 @@ class AddPageTests(GuiBase):
             self.assertFalse(page.install_button.isEnabled())
             self.assertIn("Look up an app", page.add_button.toolTip())
             self.assertIn("Look up an app", page.install_button.toolTip())
-
-    def test_enter_in_the_name_field_adds_when_ready(self) -> None:
-        page = self.page
-        self.look_up()
-        added, installing = [], []
-        page.added.connect(lambda *args: added.append(args))
-        page.add_and_install.connect(lambda *args: installing.append(args))
-        page.name.returnPressed.emit()
-        self.assertEqual([item[0] for item in added], [CUSTOM.id])
-        self.assertEqual(installing, [])  # Enter never starts a download
-
-    def test_enter_in_the_name_field_does_nothing_before_it_is_ready(self) -> None:
-        page = self.page
-        self.window.open_add_app()
-        page.name.returnPressed.emit()
-        self.assertEqual(len(self.library.apps), len(APPS))
 
     def test_the_user_visible_wording_avoids_prerelease(self) -> None:
         page = self.page

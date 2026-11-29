@@ -493,13 +493,17 @@ class LibraryTests(unittest.TestCase):
         search(window, APP.name)
         self.assertEqual(self.shown(), [APP.id])
 
-    def test_unreadable_pinned_settings_mean_nothing_is_pinned(self) -> None:
-        for garbage in ("not json", "{}", "[1, 2]", '["a", 3]', "", "null"):
-            with self.subTest(garbage=garbage):
-                self.settings.setValue("library/pinned", garbage)
-                self.assertEqual(pinned_apps(self.settings), set())
-        self.settings.setValue("library/pinned", json.dumps(["a", "b", "a"]))
-        self.assertEqual(pinned_apps(self.settings), {"a", "b"})
+    def test_unreadable_pinned_and_order_settings_are_ignored(self) -> None:
+        for key, read, empty, saved, expected in (
+            ("library/pinned", pinned_apps, set(), ["a", "b", "a"], {"a", "b"}),
+            ("library/order", custom_order, [], ["b", "a", "b", "x" * 300], ["b", "a"]),
+        ):
+            for garbage in ("not json", "{}", "[1, 2]", '["a", 3]', "", "null"):
+                with self.subTest(key=key, garbage=garbage):
+                    self.settings.setValue(key, garbage)
+                    self.assertEqual(read(self.settings), empty)
+            self.settings.setValue(key, json.dumps(saved))
+            self.assertEqual(read(self.settings), expected)
 
     def assert_chip(self, card, state: str, text: str, button: str) -> None:
         self.assertEqual(card.chip.property("state"), state)
@@ -576,14 +580,6 @@ class LibraryTests(unittest.TestCase):
         self.window.task_finished(TaskResult("Cancelled"))
         self.assertEqual(self.window.cards[APP.id].chip.text(), "Not installed")
         self.assertEqual(self.window.cards[APP.id].action_button.text(), "Install")
-
-    def test_unreadable_custom_order_settings_mean_no_custom_order(self) -> None:
-        for garbage in ("not json", "{}", "[1, 2]", '["a", 3]', "", "null"):
-            with self.subTest(garbage=garbage):
-                self.settings.setValue("library/order", garbage)
-                self.assertEqual(custom_order(self.settings), [])
-        self.settings.setValue("library/order", json.dumps(["b", "a", "b", "x" * 300]))
-        self.assertEqual(custom_order(self.settings), ["b", "a"])
 
     def test_moving_a_row_saves_a_custom_order(self) -> None:
         window = self.window
@@ -2471,12 +2467,6 @@ class LibraryTests(unittest.TestCase):
             gate.set()
             self.wait_for_task()
 
-    def test_uninstall_asks_with_the_same_word_as_its_button(self) -> None:
-        window = self.window
-        with patch("appglider.ui.window.MessageBox.confirm", return_value=(False, False)) as ask:
-            window.remove_app(APP.id)
-        self.assertEqual(ask.call_args.args[1], f"Uninstall {APP.name}?")
-
     def test_a_second_launch_while_running_says_so_in_the_footer(self) -> None:
         window = self.window
         window.installed[APP.id] = Installed(Path(self.temp.name) / "app.AppImage", "1.0.0", True)
@@ -2807,59 +2797,29 @@ class LibraryTests(unittest.TestCase):
             f"{format_space(len(payload_rolled_new))} kept for roll back",
         )
 
-    def test_about_links_open_the_project_pages(self) -> None:
+    def test_about_shows_the_version_and_licence_and_each_link_opens_its_page(self) -> None:
         page = self.window.settings_page
         self.window.open_settings("About")
-        names = ("Visit appglider.org", "View AppGlider on GitHub", "Report an issue")
-        captions = {
-            button.text(): button
-            for button in page.findChildren(QPushButton)
-            if button.text() in names
-        }
-        self.assertEqual(set(captions), set(names))
-        opened: list[str] = []
-        with patch(
-            "appglider.ui.pages.settings_page.QDesktopServices.openUrl",
-            side_effect=lambda url: opened.append(url.toString()),
-        ):
-            for button in captions.values():
-                button.click()
-        self.assertEqual(
-            opened,
-            [
-                "https://appglider.org/",
-                "https://github.com/Vyrnexis/AppGlider",
-                "https://github.com/Vyrnexis/AppGlider/issues",
-            ],
-        )
         self.assertIn(
             f"AppGlider {APP_VERSION}", [label.text() for label in page.findChildren(QLabel)]
         )
-
-    def test_about_links_to_the_notes_of_the_running_version(self) -> None:
-        page = self.window.settings_page
-        self.window.open_settings("About")
         self.assertEqual(page.notes_link.text(), f"What's new in {APP_VERSION} ↗")
-        with patch("appglider.ui.pages.settings_page.QDesktopServices.openUrl") as opened:
-            page.notes_link.click()
-        self.assertEqual(
-            opened.call_args.args[0].toString(),
-            f"https://github.com/Vyrnexis/AppGlider/releases/tag/v{APP_VERSION}",
-        )
-
-    def test_about_states_the_licence_and_links_to_it(self) -> None:
-        page = self.window.settings_page
-        self.window.open_settings("About")
         self.assertEqual(
             page.licence_note.text(), "Free software under GPL-3.0-or-later, with no warranty."
         )
-        opened: list[str] = []
-        with patch(
-            "appglider.ui.pages.settings_page.QDesktopServices.openUrl",
-            side_effect=lambda url: opened.append(url.toString()),
+        buttons = {button.text(): button for button in page.findChildren(QPushButton)}
+        repo = "https://github.com/Vyrnexis/AppGlider"
+        for button, url in (
+            (buttons["Visit appglider.org"], "https://appglider.org/"),
+            (buttons["View AppGlider on GitHub"], repo),
+            (buttons["Report an issue"], f"{repo}/issues"),
+            (page.notes_link, f"{repo}/releases/tag/v{APP_VERSION}"),
+            (page.licence_link, f"{repo}/blob/main/LICENSE"),
         ):
-            page.licence_link.click()
-        self.assertEqual(opened, ["https://github.com/Vyrnexis/AppGlider/blob/main/LICENSE"])
+            with self.subTest(button=button.text()):
+                with patch("appglider.ui.pages.settings_page.QDesktopServices.openUrl") as opened:
+                    button.click()
+                self.assertEqual([call.args[0].toString() for call in opened.call_args_list], [url])
 
     def test_legacy_section_numbers_still_open_the_matching_section(self) -> None:
         for number, name in ((0, "General"), (3, "Updates"), (4, "About")):
