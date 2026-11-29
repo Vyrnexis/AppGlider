@@ -2774,8 +2774,11 @@ class LauncherWindow(TrayMixin):
             )
             if accepted:
                 self.quitting = True
-                self.close_after_task = True
-                self.cancel_task()
+                if self.task is None:  # it ended while the question was open
+                    QTimer.singleShot(0, self, self.close)
+                else:
+                    self.close_after_task = True
+                    self.cancel_task()
             event.ignore()
             return
         if self.page_tasks() and (

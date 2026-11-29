@@ -1190,6 +1190,20 @@ class LibraryTests(unittest.TestCase):
             self.assertIsNone(self.window.task)
             self.assertFalse(self.window.tray.isVisible())
 
+    def test_quit_still_closes_when_the_task_ends_during_the_question(self) -> None:
+        with patch("appglider.ui.window.QThreadPool.globalInstance"):
+            self.window.start_task("Downloading", lambda cancel, progress: TaskResult("Done"))
+
+        def finish_meanwhile(*args: object) -> tuple[bool, bool]:
+            self.window.task_finished(TaskResult("Done"))
+            return True, False
+
+        with patch("appglider.ui.window.MessageBox.confirm", side_effect=finish_meanwhile):
+            self.window.quit_launcher()
+        QTest.qWait(20)
+        self.assertIsNone(self.window.task)
+        self.assertFalse(self.window.isVisible())
+
     def test_quitting_during_a_file_copy_asks_and_waits_for_it(self) -> None:
         window = self.window
         page = window.add_page
