@@ -301,6 +301,14 @@ class IconTests(unittest.TestCase):
         result, *_ = self.discover({"assets/icon.svg": SVG, "assets/icon-b.svg": SVG})
         self.assertEqual(len(result), 2)
 
+    def test_a_broken_image_does_not_hide_a_good_one_with_the_same_name(self):
+        files = {
+            "icons/512x512/example_app.png": b"broken",
+            "icons/scalable/example_app.svg": SVG,
+        }
+        result, *_ = self.discover(files)
+        self.assertEqual([icon.name for icon in result], ["icons/scalable/example_app.svg"])
+
     def test_cancellation_is_honoured_before_any_request_and_during_the_walk(self):
         cancel = Event()
         cancel.set()

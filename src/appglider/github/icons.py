@@ -391,17 +391,20 @@ def discover_icons(
     ]
     result: list[IconCandidate] = []
     seen: set[str] = set()
+    attempts = 0
     for path in sorted(candidates, key=rank):
         stem = PurePosixPath(path).stem.lower()
         if stem in seen:
             continue
-        if len(seen) >= 8:
+        if attempts >= 8:
             break
-        seen.add(stem)
+        attempts += 1
         try:
             png = normalise_icon(read_file(path))
         except (OSError, ValueError):
             continue
+        # Only a usable icon hides others with the same name; a broken one must not.
+        seen.add(stem)
         result.append(IconCandidate(path, png))
         if len(result) == 4:
             break
