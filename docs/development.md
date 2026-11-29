@@ -31,6 +31,12 @@ python3 -m venv .venv
 .venv/bin/python -O -m appglider
 ```
 
+`app.py` accepts three internal command-line flags:
+
+- `--tray`: used by the login entry to start hidden in the tray (or minimised when no tray is available or **Keep running in the tray** is off); ignored alongside `--smoke-test`.
+- `--smoke-test`: skips the single-instance lock and self-update cleanup, prints a JSON status summary after 200 ms and exits (used by `packaging/smoke_test.py`).
+- `--after-update`: used by **Restart now** after a self-update to wait for the closing instance to release its lock and retry removing the replaced image after 10 s.
+
 ## Source layout
 
 The interface is one main window with a sidebar and stacked pages. Code lives in
