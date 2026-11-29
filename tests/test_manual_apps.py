@@ -536,8 +536,10 @@ class ManualGuiTests(Base):
         self.window.scan_installed()
         newer = self.source("Sketchpad-1.3.0-x86_64.AppImage", b"two")
         with (
-            patch("appglider.ui.window.describe_appimage", return_value=details(version="1.3.0")),
-            patch("appglider.ui.window.QFileDialog.getOpenFileName", return_value=(str(newer), "")),
+            patch("appglider.ui.actions.describe_appimage", return_value=details(version="1.3.0")),
+            patch(
+                "appglider.ui.actions.QFileDialog.getOpenFileName", return_value=(str(newer), "")
+            ),
         ):
             self.window.replace_file(app.id)
             self.assertIsNotNone(self.window.task)

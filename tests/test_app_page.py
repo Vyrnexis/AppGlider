@@ -1305,7 +1305,7 @@ class AppPageTests(unittest.TestCase):
     def test_the_result_of_a_check_arrives_in_the_labels(self) -> None:
         info = self.release_info()
         self.window.open_app(APP.id)
-        with patch("appglider.ui.window.discover_releases", return_value=info):
+        with patch("appglider.ui.actions.discover_releases", return_value=info):
             self.page.check_button.click()
             self.assertEqual(self.page.check_button.text(), "Checking…")
             self.assertFalse(self.page.check_button.isEnabled())

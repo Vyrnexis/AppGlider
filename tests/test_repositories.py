@@ -971,7 +971,7 @@ class RepositoryGuiTests(unittest.TestCase):
         self.dialog.add_repository()
         payload = appimage_bytes()
         with (
-            patch("appglider.ui.window.latest_release", return_value=custom_release()),
+            patch("appglider.ui.actions.latest_release", return_value=custom_release()),
             patch("appglider.github.http.request", return_value=io.BytesIO(payload)),
             patch("appglider.ui.window.MessageBox.warning") as warning,
         ):
@@ -1000,7 +1000,7 @@ class RepositoryGuiTests(unittest.TestCase):
             self.assertEqual(discover.call_args.args[0].id, CUSTOM.id)
         self.assertEqual(self.window.updates_count.text(), "1")
         with (
-            patch("appglider.ui.window.latest_release", return_value=custom_release("0.9.5")),
+            patch("appglider.ui.actions.latest_release", return_value=custom_release("0.9.5")),
             patch("appglider.github.http.request", return_value=io.BytesIO(payload)),
         ):
             self.window.update_all()

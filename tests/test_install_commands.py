@@ -427,7 +427,7 @@ class WindowTests(CommandBase):
         data = appimage_bytes(b"1.0.0")
         release = release_for("1.0.0", data)
         with (
-            patch("appglider.ui.window.latest_release", return_value=release),
+            patch("appglider.ui.actions.latest_release", return_value=release),
             patch("appglider.github.http.request", return_value=io.BytesIO(data)),
             patch("appglider.ui.window.MessageBox.warning") as warning,
         ):
@@ -464,7 +464,7 @@ class WindowTests(CommandBase):
         )
         with (
             patch(
-                "appglider.ui.window.latest_release",
+                "appglider.ui.actions.latest_release",
                 side_effect=lambda app, cancel, cache: self.window.releases[app.id],
             ),
             patch("appglider.github.http.request", side_effect=lambda *a, **k: io.BytesIO(new)),

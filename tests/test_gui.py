@@ -332,7 +332,7 @@ class LibraryTests(unittest.TestCase):
             calls.append(kwargs)
             return self.release_info()
 
-        with patch("appglider.ui.window.discover_releases", side_effect=discover):
+        with patch("appglider.ui.actions.discover_releases", side_effect=discover):
             self.window.open_app(APP.id)
             self.window.app_page.check_button.click()
             self.wait_for_task()
@@ -573,7 +573,7 @@ class LibraryTests(unittest.TestCase):
         seen: list[str] = []
         with (
             patch("appglider.ui.window.QThreadPool.globalInstance"),
-            patch("appglider.ui.window.latest_release", return_value=release),
+            patch("appglider.ui.actions.latest_release", return_value=release),
         ):
             self.window.install_app(APP.id)
             seen.append(self.window.cards[APP.id].chip.text())
@@ -1807,7 +1807,7 @@ class LibraryTests(unittest.TestCase):
         info = self.release_info()
         page = self.window.app_page
         with (
-            patch("appglider.ui.window.discover_releases", return_value=info) as discover,
+            patch("appglider.ui.actions.discover_releases", return_value=info) as discover,
             patch("appglider.install.library.download") as download,
         ):
             self.window.open_app(APP.id)
@@ -1841,7 +1841,7 @@ class LibraryTests(unittest.TestCase):
 
             with (
                 self.subTest(leave=leave),
-                patch("appglider.ui.window.discover_releases", side_effect=discover),
+                patch("appglider.ui.actions.discover_releases", side_effect=discover),
             ):
                 self.window.release_infos.pop(APP.id, None)
                 self.window.open_app(APP.id)
@@ -1879,7 +1879,7 @@ class LibraryTests(unittest.TestCase):
         self.window.scan_installed()
         page = self.window.app_page
         with (
-            patch("appglider.ui.window.discover_releases", side_effect=OSError("Offline")),
+            patch("appglider.ui.actions.discover_releases", side_effect=OSError("Offline")),
             patch("appglider.ui.window.MessageBox.warning"),
             patch("appglider.ui.window.QThreadPool.globalInstance") as pool,
         ):
@@ -2035,7 +2035,7 @@ class LibraryTests(unittest.TestCase):
         # Changing the channel starts a check of that app; keep it offline so the saved
         # release information stays as it was and nothing reaches the network.
         with (
-            patch("appglider.ui.window.discover_releases", side_effect=OSError("Offline")) as look,
+            patch("appglider.ui.actions.discover_releases", side_effect=OSError("Offline")) as look,
             patch("appglider.ui.window.MessageBox.warning"),
         ):
             self.window.app_page.channel.buttons[index].click()
@@ -2130,7 +2130,7 @@ class LibraryTests(unittest.TestCase):
         payload = appimage_bytes()
         release = replace(release_for("1.1.0-beta.1", payload), prerelease=True, is_latest=False)
         with (
-            patch("appglider.ui.window.latest_release", return_value=release) as latest,
+            patch("appglider.ui.actions.latest_release", return_value=release) as latest,
             patch("appglider.github.http.request", return_value=io.BytesIO(payload)),
         ):
             card.action_button.click()
@@ -2215,7 +2215,7 @@ class LibraryTests(unittest.TestCase):
                 self.window.releases[APP.id] = release
                 self.window.refresh()
                 with (
-                    patch("appglider.ui.window.latest_release", return_value=release),
+                    patch("appglider.ui.actions.latest_release", return_value=release),
                     patch("appglider.github.http.request", return_value=io.BytesIO(payload)),
                 ):
                     self.assertEqual(
@@ -2252,7 +2252,7 @@ class LibraryTests(unittest.TestCase):
             for latest, expected, version in ((first, "No apps were updated.", "1.0.0"),):
                 self.window.releases[APP.id] = newer
                 self.window.refresh()
-                with patch("appglider.ui.window.latest_release", return_value=latest):
+                with patch("appglider.ui.actions.latest_release", return_value=latest):
                     self.window.update_all()
                     self.wait_for_task()
                 self.assertEqual(self.window.footer.text(), expected)
@@ -2260,7 +2260,7 @@ class LibraryTests(unittest.TestCase):
             self.window.releases[APP.id] = newer
             self.window.refresh()
             with (
-                patch("appglider.ui.window.latest_release", return_value=newer),
+                patch("appglider.ui.actions.latest_release", return_value=newer),
                 patch("appglider.github.http.request", return_value=io.BytesIO(newer_payload)),
             ):
                 self.window.update_all()
@@ -2304,7 +2304,7 @@ class LibraryTests(unittest.TestCase):
             return window.releases[app.id]
 
         with (
-            patch("appglider.ui.window.latest_release", side_effect=latest),
+            patch("appglider.ui.actions.latest_release", side_effect=latest),
             patch("appglider.github.http.request", side_effect=lambda *a, **k: io.BytesIO(new)),
             patch("appglider.ui.window.MessageBox.warning") as warning,
         ):
@@ -2328,7 +2328,7 @@ class LibraryTests(unittest.TestCase):
             return window.releases[app.id]
 
         with (
-            patch("appglider.ui.window.latest_release", side_effect=latest),
+            patch("appglider.ui.actions.latest_release", side_effect=latest),
             patch("appglider.github.http.request", side_effect=lambda *a, **k: io.BytesIO(new)),
             patch("appglider.ui.window.MessageBox.warning") as warning,
         ):
@@ -2392,7 +2392,7 @@ class LibraryTests(unittest.TestCase):
             return window.releases[app.id]
 
         with (
-            patch("appglider.ui.window.latest_release", side_effect=latest),
+            patch("appglider.ui.actions.latest_release", side_effect=latest),
             patch("appglider.github.http.request", side_effect=lambda *a, **k: io.BytesIO(new)),
             patch("appglider.ui.window.MessageBox.warning") as warning,
             patch.object(window, "offer_force_close_many") as offer,
@@ -2568,7 +2568,7 @@ class LibraryTests(unittest.TestCase):
             return window.releases[app.id]
 
         with (
-            patch("appglider.ui.window.latest_release", side_effect=latest),
+            patch("appglider.ui.actions.latest_release", side_effect=latest),
             patch("appglider.github.http.request", side_effect=lambda *a, **k: io.BytesIO(new)),
         ):
             window.update_all()

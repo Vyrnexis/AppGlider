@@ -264,7 +264,7 @@ class WindowMoveTests(unittest.TestCase):
             return release_for(NEW, "26.44.1", payload)
 
         with (
-            patch("appglider.ui.window.latest_release", side_effect=latest),
+            patch("appglider.ui.actions.latest_release", side_effect=latest),
             patch("appglider.github.http.request", return_value=io.BytesIO(payload)),
         ):
             self.window.install_app(OLD.id)

@@ -201,10 +201,12 @@ class NoteTests(GuiBase):
         newer = self.source("Sketchpad-1.3.0-x86_64.AppImage", b"two")
         with (
             patch(
-                "appglider.ui.window.describe_appimage",
+                "appglider.ui.actions.describe_appimage",
                 return_value=manual.details(version="1.3.0", note=UNREADABLE_NOTE),
             ),
-            patch("appglider.ui.window.QFileDialog.getOpenFileName", return_value=(str(newer), "")),
+            patch(
+                "appglider.ui.actions.QFileDialog.getOpenFileName", return_value=(str(newer), "")
+            ),
             patch.object(self.library, "replace_file", wraps=self.library.replace_file) as replace,
         ):
             self.window.replace_file(app.id)
