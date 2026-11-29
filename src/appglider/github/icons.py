@@ -202,7 +202,9 @@ def api_files(app: App, cancel: Event) -> dict[str, int | None] | None:
     check_cancel(cancel)
     try:
         tree = json.loads(
-            read_metadata(f"https://api.github.com/repos/{app.repo}/git/trees/HEAD?recursive=1")
+            read_metadata(
+                f"https://api.github.com/repos/{app.repo}/git/trees/HEAD?recursive=1", cancel
+            )
         )
     except ValueError:
         return None  # rate limited, or a listing too large to read: browse the web pages

@@ -137,7 +137,16 @@ def timed_out(error: Exception) -> bool:
     return isinstance(reason, TimeoutError)
 
 
-def request(url: str, *, method: str = "GET", etag: str = "") -> Any:
+def _pause(seconds: float, cancel: Event | None) -> None:
+    """Wait before a retry; a cancel request ends the wait at once."""
+    if cancel is None:
+        time.sleep(seconds)
+        return
+    cancel.wait(seconds)
+    check_cancel(cancel)
+
+
+def request(url: str, *, method: str = "GET", etag: str = "", cancel: Event | None = None) -> Any:
     if not valid_url(url):
         raise ValueError("Refusing an untrusted download location.")
     host = urlsplit(url).netloc
@@ -148,12 +157,14 @@ def request(url: str, *, method: str = "GET", etag: str = "") -> Any:
         headers["If-None-Match"] = etag
     req = Request(url, headers=headers, method=method)
     for attempt in range(len(RETRY_DELAYS) + 1):
+        if cancel is not None:
+            check_cancel(cancel)
         try:
             return _open(req, host)
         except HTTPError as error:
             if error.code in RETRY_STATUSES and attempt < len(RETRY_DELAYS):
                 error.close()
-                time.sleep(RETRY_DELAYS[attempt])
+                _pause(RETRY_DELAYS[attempt], cancel)
                 continue
             if error.code >= 500:
                 code = error.code
@@ -162,7 +173,7 @@ def request(url: str, *, method: str = "GET", etag: str = "") -> Any:
             raise
         except (URLError, OSError, HTTPException) as error:
             if timed_out(error) and attempt < len(RETRY_DELAYS):
-                time.sleep(RETRY_DELAYS[attempt])
+                _pause(RETRY_DELAYS[attempt], cancel)
                 continue
             raise Unreachable from error
     raise AssertionError("unreachable")  # pragma: no cover
@@ -531,7 +542,7 @@ def _remember_etag(url: str, etag: str | None, body: bytes) -> None:
             _ETAG_CACHE = (_ETAG_FILE, file_stamp(_ETAG_FILE), entries, sizes)
 
 
-def read_metadata(url: str) -> bytes:
+def read_metadata(url: str, cancel: Event | None = None) -> bytes:
     stored: Any = None
     if urlsplit(url).netloc == "api.github.com":
         with _ETAG_LOCK:
@@ -545,7 +556,7 @@ def read_metadata(url: str) -> bytes:
         elif _valid_json(stored["body"].encode("utf-8")) is None:
             stored = None
     try:
-        with request(url, etag=stored["etag"] if stored else "") as response:
+        with request(url, etag=stored["etag"] if stored else "", cancel=cancel) as response:
             data: bytes = response.read(MAX_METADATA + 1)
             incomplete = len(data) <= MAX_METADATA and _incomplete(response, data)
             etag = response.headers.get("ETag") if hasattr(response, "headers") else None

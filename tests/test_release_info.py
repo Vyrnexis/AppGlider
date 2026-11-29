@@ -61,7 +61,7 @@ class ReleaseInfoTests(unittest.TestCase):
         self.addCleanup(assets._LISTING_SIZE.clear)
         urls = []
 
-        def read(url):
+        def read(url, cancel=None):
             urls.append(url)
             if url.endswith("/latest"):
                 return json.dumps(self.stable).encode()

@@ -318,7 +318,7 @@ def with_checksum(app: App, tag: str, release: Release, cancel: Event) -> Releas
     url = f"https://github.com/{app.repo}/releases/download/{quote(tag, safe='')}/SHA256SUMS.txt"
     check_cancel(cancel)
     try:
-        manifest = http.read_metadata(url).decode("utf-8")
+        manifest = http.read_metadata(url, cancel).decode("utf-8")
     except MissingResource as error:
         raise ValueError(
             "No GitHub SHA-256 digest or SHA256SUMS.txt is available for this AppImage."
@@ -359,7 +359,7 @@ def release_listing(repo: str, prefix: str, cancel: Event) -> Any:
     for size in sizes:
         check_cancel(cancel)
         try:
-            body = http.read_metadata(f"{prefix}?per_page={size}&page=1")
+            body = http.read_metadata(f"{prefix}?per_page={size}&page=1", cancel)
         except http.MetadataTooLarge:
             if size != sizes[-1]:
                 continue
@@ -373,7 +373,7 @@ def api_entries(app: App, cancel: Event) -> list[Any]:
     check_cancel(cancel)
     prefix = f"https://api.github.com/repos/{app.repo}/releases"
     try:
-        stable = json.loads(http.read_metadata(prefix + "/latest"))
+        stable = json.loads(http.read_metadata(prefix + "/latest", cancel))
     except MissingResource:
         stable = None
     if stable is not None and not isinstance(stable, dict):

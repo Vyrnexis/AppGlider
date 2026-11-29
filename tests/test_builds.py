@@ -8,7 +8,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from catalog_fixture import APPS, stock
 from test_library import appimage_bytes, ignore_progress
@@ -196,7 +196,7 @@ class BuildTests(unittest.TestCase):
             patch.object(http, "read_metadata", return_value=public),
         ):
             self.assertEqual(pages.page_release(app, Event()), expected)
-            request.assert_called_with(expected.url, method="HEAD")
+            request.assert_called_with(expected.url, method="HEAD", cancel=ANY)
 
     def test_discovery_retains_both_channels_and_caches_missing_build_attention(self):
         app = chosen_bambu()

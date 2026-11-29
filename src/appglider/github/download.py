@@ -130,7 +130,7 @@ def download(
     digest = hashlib.sha256()
     received = 0
     last_report = 0.0
-    with http.request(release.url) as response, destination.open("wb") as output:
+    with http.request(release.url, cancel=cancel) as response, destination.open("wb") as output:
         headers = getattr(response, "headers", None)
         length = headers.get("Content-Length") if headers is not None else None
         if length is not None and length.isdigit() and int(length) != release.size:

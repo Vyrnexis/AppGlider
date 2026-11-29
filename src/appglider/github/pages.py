@@ -123,7 +123,9 @@ def page_entries(app: App, cancel: Event) -> list[Any]:
     """Public release URLs remain usable when the REST API quota is exhausted."""
     check_cancel(cancel)
     try:
-        with http.request(f"https://github.com/{app.repo}/releases/latest") as response:
+        with http.request(
+            f"https://github.com/{app.repo}/releases/latest", cancel=cancel
+        ) as response:
             location = str(response.geturl())
     except MissingResource:
         location = ""
@@ -150,7 +152,7 @@ def page_entries(app: App, cancel: Event) -> list[Any]:
             check_cancel(cancel)
             parser_list = ReleaseListParser(app)
             url = f"{app.source_url}/releases" + (f"?page={page}" if page > 1 else "")
-            parser_list.feed(http.read_metadata(url).decode("utf-8"))
+            parser_list.feed(http.read_metadata(url, cancel).decode("utf-8"))
             parser_list.close()
             if not parser_list.entries:
                 new = http.moved_to(app.repo)
@@ -178,7 +180,8 @@ def page_release_asset(app: App, data: dict[str, Any], cancel: Event) -> Release
     parser = ReleaseAssetsParser(download_prefix)
     parser.feed(
         http.read_metadata(
-            f"https://github.com/{app.repo}/releases/expanded_assets/{quote(tag, safe='')}"
+            f"https://github.com/{app.repo}/releases/expanded_assets/{quote(tag, safe='')}",
+            cancel,
         ).decode("utf-8")
     )
     parser.close()
@@ -194,7 +197,7 @@ def page_release_asset(app: App, data: dict[str, Any], cancel: Event) -> Release
     release = select_release(app, {**data, "assets": assets}, versions.architecture())
     release = with_checksum(app, tag, release, cancel)
     check_cancel(cancel)
-    with http.request(release.url, method="HEAD") as response:
+    with http.request(release.url, method="HEAD", cancel=cancel) as response:
         length = response.headers.get("Content-Length", "")
     if not length.isdigit() or len(length) > 12:
         raise ValueError("GitHub did not provide the AppImage's download size.")

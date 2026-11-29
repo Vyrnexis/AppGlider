@@ -10,7 +10,7 @@ from email.message import Message
 from html import escape
 from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 
@@ -75,7 +75,7 @@ class ReleaseTests(unittest.TestCase):
                 patch.object(http, "read_metadata", return_value=public_assets(fallback)),
             ):
                 self.assertEqual(pages.page_release(app, Event()), fallback)
-                request.assert_called_with(fallback.url, method="HEAD")
+                request.assert_called_with(fallback.url, method="HEAD", cancel=ANY)
             atomic_json(
                 self.cache / f"{app.id}-{arch}.json",
                 {"checked_at": time.time(), "release": asdict(release)},
@@ -132,6 +132,30 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Could not reach GitHub"):
                 http.read_metadata("https://api.github.com/")
 
+    def test_cancelling_stops_retries_without_waiting_out_the_delay(self):
+        cancel = Event()
+
+        def fail(*args, **kwargs):
+            cancel.set()  # cancelled while the first attempt was running
+            raise TimeoutError()
+
+        with (
+            patch.object(http.time, "sleep") as sleep,
+            patch.object(http, "build_opener") as opener,
+            patch.object(http, "RETRY_DELAYS", (30.0, 30.0)),
+        ):
+            opener.return_value.open.side_effect = fail
+            started = time.monotonic()
+            with self.assertRaises(versions.Cancelled):
+                http.request("https://api.github.com/", cancel=cancel)
+            self.assertLess(time.monotonic() - started, 5)
+            opener.return_value.open.assert_called_once()
+            sleep.assert_not_called()
+            opener.return_value.open.reset_mock()
+            with self.assertRaises(versions.Cancelled):
+                http.read_metadata("https://api.github.com/", cancel)
+            opener.return_value.open.assert_not_called()
+
     def test_interrupted_download_reports_a_plain_error(self):
         class Broken(io.BytesIO):
             def read(self, size=-1):
@@ -147,7 +171,7 @@ class ReleaseTests(unittest.TestCase):
         url = "https://api.github.com/repos/owner/app/releases/latest"
         seen = []
 
-        def fake_request(target, *, method="GET", etag=""):
+        def fake_request(target, *, method="GET", etag="", cancel=None):
             seen.append(etag)
             if etag:
                 raise HTTPError(target, 304, "Not Modified", Message(), io.BytesIO())
@@ -172,7 +196,7 @@ class ReleaseTests(unittest.TestCase):
         url = "https://api.github.com/repos/owner/app/releases/latest"
         body = b'{"tag_name": "v1"}'
 
-        def fake_request(target, *, method="GET", etag=""):
+        def fake_request(target, *, method="GET", etag="", cancel=None):
             if etag:
                 raise HTTPError(target, 304, "Not Modified", Message(), io.BytesIO())
             response = Response(target, {"ETag": '"abc"'})
@@ -252,7 +276,7 @@ class ReleaseTests(unittest.TestCase):
                 http, "request", return_value=partial(body=b'{"tag_name": "v2"}')
             ) as req:
                 self.assertEqual(http.read_metadata(url), b'{"tag_name": "v2"}')
-                req.assert_called_once_with(url, etag="")
+                req.assert_called_once_with(url, etag="", cancel=None)
 
         class TruncatedReply(io.BytesIO):
             def __init__(self):
@@ -356,7 +380,8 @@ class ReleaseTests(unittest.TestCase):
                         assets.with_checksum(app, tag, without_digest, Event()), release
                     )
                     read.assert_called_once_with(
-                        f"{app.source_url}/releases/download/{quote(tag, safe='')}/SHA256SUMS.txt"
+                        f"{app.source_url}/releases/download/{quote(tag, safe='')}/SHA256SUMS.txt",
+                        ANY,
                     )
                 data["assets"][0]["browser_download_url"] = url.replace(
                     quote(tag, safe=""), version
@@ -444,9 +469,9 @@ class ReleaseTests(unittest.TestCase):
                 Response(self.release.url, {"Content-Length": str(self.release.size)}),
             ]
             self.assertEqual(pages.page_release(APP, Event()), self.release)
-            request.assert_any_call(self.release.url, method="HEAD")
+            request.assert_any_call(self.release.url, method="HEAD", cancel=ANY)
             self.assertEqual(metadata.call_count, 2)
-            metadata.assert_called_with(self.release.url.rsplit("/", 1)[0] + "/SHA256SUMS.txt")
+            metadata.assert_called_with(self.release.url.rsplit("/", 1)[0] + "/SHA256SUMS.txt", ANY)
 
     def test_appimage_names_without_linux_work_for_api_fallback_and_cache(self):
         arch = versions.architecture()

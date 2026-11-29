@@ -73,7 +73,7 @@ class PrereleaseTests(unittest.TestCase):
         self.addCleanup(self.arch.stop)
 
     def api(self, app, stable, entries):
-        def read(url):
+        def read(url, cancel=None):
             if url.endswith("/latest"):
                 if stable is None:
                     raise http.MissingResource("404")
@@ -151,7 +151,7 @@ class PrereleaseTests(unittest.TestCase):
         self.assertFalse(selected.is_latest)
 
     def test_release_list_scan_is_bounded(self):
-        def read(url):
+        def read(url, cancel=None):
             if url.endswith("/latest"):
                 raise http.MissingResource("404")
             page = int(url.rsplit("=", 1)[1])

@@ -8,7 +8,7 @@ import unittest
 from dataclasses import asdict, replace
 from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 from urllib.parse import quote
 
 from catalog_fixture import APPS
@@ -191,9 +191,9 @@ class DiscoveryTests(unittest.TestCase):
                     found = download.latest_release(app, Event(), cache)
                     self.assertEqual(found, expected)
                     metadata.assert_called_once_with(
-                        f"{app.source_url}/releases/expanded_assets/5.13.0"
+                        f"{app.source_url}/releases/expanded_assets/5.13.0", ANY
                     )
-                    request.assert_called_with(expected.url, method="HEAD")
+                    request.assert_called_with(expected.url, method="HEAD", cancel=ANY)
                 self.assertEqual(download.cached_release(app, cache), found)
                 atomic_json(
                     cache / f"{app.id}-x86_64.json",
@@ -272,7 +272,7 @@ class DiscoveryTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "Multiple AppImages"),
         ):
             pages.page_release(APP, Event())
-        request.assert_called_once_with(f"{APP.source_url}/releases/latest")
+        request.assert_called_once_with(f"{APP.source_url}/releases/latest", cancel=ANY)
 
     def test_public_parser_rejects_conflicting_digests_and_ignores_foreign_links(self):
         release = release_for("1.2.3", appimage_bytes())
