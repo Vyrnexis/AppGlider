@@ -26,13 +26,12 @@ from appglider.github.assets import Release, select_release
 from appglider.github.download import download, latest_release
 from appglider.github.versions import Cancelled, architecture, version_key
 from appglider.install import library as library_module
-from appglider.install.appimage import check_appimage
+from appglider.install.appimage import appimagelauncher_folder, check_appimage
 from appglider.install.library import (
     AppRunning,
     Installed,
     Library,
     Orphan,
-    appimagelauncher_folder,
     previous_copy,
 )
 from appglider.install.processes import process_handles_work
@@ -773,8 +772,8 @@ class LibraryTests(unittest.TestCase):
         (binfmt / "status").write_text("enabled\n")
         home = {"HOME": str(self.root), "XDG_CONFIG_HOME": str(config)}
         with (
-            patch("appglider.install.library.BINFMT_DIR", binfmt),
-            patch("appglider.install.library.shutil.which", return_value=None) as which,
+            patch("appglider.install.appimage.BINFMT_DIR", binfmt),
+            patch("appglider.install.appimage.shutil.which", return_value=None) as which,
             patch.dict(os.environ, home),
         ):
             self.assertIsNone(appimagelauncher_folder())
@@ -804,8 +803,8 @@ class LibraryTests(unittest.TestCase):
 
         def launch() -> MagicMock:
             with (
-                patch("appglider.install.library.NIXOS_MARKER", marker),
-                patch("appglider.install.library.BINFMT_DIR", binfmt),
+                patch("appglider.install.appimage.NIXOS_MARKER", marker),
+                patch("appglider.install.appimage.BINFMT_DIR", binfmt),
                 patch.dict(os.environ, environment, clear=True),
                 patch("appglider.install.library.subprocess.Popen") as spawn,
             ):

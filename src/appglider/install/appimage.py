@@ -1,6 +1,8 @@
 """Checks and environment shared by installing, launching and reading AppImages."""
 
+import contextlib
 import os
+import shutil
 from pathlib import Path
 
 from appglider.github.versions import architecture
@@ -24,6 +26,14 @@ FUSE_MARKERS = (
 FUSE_HELP = (
     "AppImages need FUSE to start. Install your distribution's FUSE 2 package "
     "(often called fuse2 or libfuse2), then try again."
+)
+
+NIXOS_MARKER = Path("/etc/NIXOS")
+BINFMT_DIR = Path("/proc/sys/fs/binfmt_misc")
+NIXOS_APPIMAGE_HELP = (
+    "NixOS cannot start AppImages until AppImage support is turned on. Add "
+    "programs.appimage.enable = true; and programs.appimage.binfmt = true; to your NixOS "
+    "configuration, run sudo nixos-rebuild switch, then try again."
 )
 
 
@@ -90,3 +100,60 @@ def clean_environment() -> dict[str, str]:
     ):
         environment.pop(name, None)
     return environment | NO_INTEGRATION
+
+
+def appimages_registered() -> bool | None:
+    """Whether the kernel hands AppImages to a runner; None when that cannot be read."""
+    try:
+        if BINFMT_DIR.joinpath("status").read_text().strip() != "enabled":
+            return False
+        entries = list(BINFMT_DIR.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        if entry.name in ("register", "status"):
+            continue
+        try:
+            lines = entry.read_text().splitlines()
+        except OSError:
+            continue
+        # Type 2 AppImages are recognised by the bytes "AI\x02" (hex 414902).
+        if lines[:1] == ["enabled"] and any(
+            line.startswith("magic ") and "414902" in line for line in lines
+        ):
+            return True
+    return False
+
+
+def appimagelauncher_folder() -> Path | None:
+    """AppImageLauncher's applications folder when it is installed, else None.
+
+    It is installed if its programs are on PATH or its binfmt handler is registered. The
+    folder is `destination` in its settings file, `~/Applications` by default.
+    """
+    found = any(shutil.which(name) for name in ("AppImageLauncher", "appimagelauncherd"))
+    if not found:
+        with contextlib.suppress(OSError):
+            for entry in BINFMT_DIR.iterdir():
+                with contextlib.suppress(OSError, UnicodeDecodeError):
+                    if "appimagelauncher" in entry.read_text().lower():
+                        found = True
+                        break
+    if not found:
+        return None
+    home = Path.home()
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "appimagelauncher.cfg"
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        for line in config.read_text().splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "destination" and value.strip():
+                return Path(value.strip()).expanduser()
+    return home / "Applications"
+
+
+def nixos_cannot_start() -> bool:
+    """NixOS stops generic Linux programs, which AppImages carry, unless they run through
+    its AppImage support (binfmt) or nix-ld."""
+    return (
+        NIXOS_MARKER.exists() and not os.environ.get("NIX_LD") and appimages_registered() is False
+    )

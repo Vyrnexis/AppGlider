@@ -42,7 +42,15 @@ from appglider.github.http import RepositoryMoved, file_stamp
 from appglider.github.icons import MAX_ICON_BYTES, normalise_icon
 from appglider.github.versions import VERSION, check_cancel, release_version, version_key
 from appglider.install.appimage import FREE_SPACE_MARGIN as FREE_SPACE_MARGIN  # re-exported
-from appglider.install.appimage import check_appimage, clean_environment
+from appglider.install.appimage import (
+    NIXOS_APPIMAGE_HELP,
+    check_appimage,
+    clean_environment,
+    nixos_cannot_start,
+)
+from appglider.install.appimage import (
+    appimagelauncher_folder as appimagelauncher_folder,  # re-exported
+)
 from appglider.install.desktopentry import read_identity
 from appglider.install.hooks import InstallCommands, run_after, run_before
 from appglider.install.launch_options import LaunchOptions, load_launch_options, options_json
@@ -195,70 +203,6 @@ class _InstallPlan:
 
 # Folders next to an AppImage that its runtime uses as home and settings (portable mode).
 PORTABLE_SUFFIXES = (".home", ".config")
-NIXOS_MARKER = Path("/etc/NIXOS")
-BINFMT_DIR = Path("/proc/sys/fs/binfmt_misc")
-NIXOS_APPIMAGE_HELP = (
-    "NixOS cannot start AppImages until AppImage support is turned on. Add "
-    "programs.appimage.enable = true; and programs.appimage.binfmt = true; to your NixOS "
-    "configuration, run sudo nixos-rebuild switch, then try again."
-)
-
-
-def appimages_registered() -> bool | None:
-    """Whether the kernel hands AppImages to a runner; None when that cannot be read."""
-    try:
-        if BINFMT_DIR.joinpath("status").read_text().strip() != "enabled":
-            return False
-        entries = list(BINFMT_DIR.iterdir())
-    except OSError:
-        return None
-    for entry in entries:
-        if entry.name in ("register", "status"):
-            continue
-        try:
-            lines = entry.read_text().splitlines()
-        except OSError:
-            continue
-        # Type 2 AppImages are recognised by the bytes "AI\x02" (hex 414902).
-        if lines[:1] == ["enabled"] and any(
-            line.startswith("magic ") and "414902" in line for line in lines
-        ):
-            return True
-    return False
-
-
-def appimagelauncher_folder() -> Path | None:
-    """AppImageLauncher's applications folder when it is installed, else None.
-
-    It is installed if its programs are on PATH or its binfmt handler is registered. The
-    folder is `destination` in its settings file, `~/Applications` by default.
-    """
-    found = any(shutil.which(name) for name in ("AppImageLauncher", "appimagelauncherd"))
-    if not found:
-        with contextlib.suppress(OSError):
-            for entry in BINFMT_DIR.iterdir():
-                with contextlib.suppress(OSError, UnicodeDecodeError):
-                    if "appimagelauncher" in entry.read_text().lower():
-                        found = True
-                        break
-    if not found:
-        return None
-    home = Path.home()
-    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "appimagelauncher.cfg"
-    with contextlib.suppress(OSError, UnicodeDecodeError):
-        for line in config.read_text().splitlines():
-            key, _, value = line.partition("=")
-            if key.strip() == "destination" and value.strip():
-                return Path(value.strip()).expanduser()
-    return home / "Applications"
-
-
-def nixos_cannot_start() -> bool:
-    """NixOS stops generic Linux programs, which AppImages carry, unless they run through
-    its AppImage support (binfmt) or nix-ld."""
-    return (
-        NIXOS_MARKER.exists() and not os.environ.get("NIX_LD") and appimages_registered() is False
-    )
 
 
 class AppRunning(ValueError):
