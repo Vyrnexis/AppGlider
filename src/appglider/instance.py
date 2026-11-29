@@ -105,12 +105,10 @@ class SingleInstance(QObject):
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             self.socket_path.unlink(missing_ok=True)
-            # Created owner-only, so there is no moment when others could connect.
-            previous = os.umask(0o177)
-            try:
-                server.bind(str(self.socket_path))
-            finally:
-                os.umask(previous)
+            # The folder is private (XDG_RUNTIME_DIR or our own 0700 folder), so others cannot
+            # reach the socket even before chmod. No umask change: it is process-wide.
+            server.bind(str(self.socket_path))
+            self.socket_path.chmod(0o600)
             server.listen(4)
             server.setblocking(False)
         except OSError:
