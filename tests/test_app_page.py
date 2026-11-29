@@ -30,6 +30,7 @@ from appglider.github.icons import IconCandidate, normalise_icon
 from appglider.github.release_info import ReleaseInfo, ReleaseOption, info_path
 from appglider.install.library import AppRunning, Library
 from appglider.ui.controls import MessageBox, Segmented, Switch
+from appglider.ui.jobs import TaskResult
 from appglider.ui.pages.app_page import (
     NotesBrowser,
     format_date,
@@ -489,6 +490,20 @@ class AppPageTests(unittest.TestCase):
             download.assert_not_called()
         self.assertIs(self.window.pages.currentWidget(), self.page)
         self.assertEqual(self.page.app_id, BAMBU.id)
+
+    def test_leaving_and_returning_keeps_the_result_of_a_page_job(self) -> None:
+        window = self.window
+        window.open_app(APP.id)
+        with (
+            patch("appglider.ui.window.QThreadPool.globalInstance"),
+            patch.object(self.page, "build_finished") as built,
+        ):
+            self.page.choose_build()
+            window.open_app(APPS[5].id)
+            window.open_app(APP.id)
+            window.task.signals.finished.emit(TaskResult("Choose a build."))
+        built.assert_called_once_with()
+        self.assertEqual(self.page.pending, "")
 
     def test_icon_search_saves_the_found_icon_or_asks_between_several(self) -> None:
         window = self.window

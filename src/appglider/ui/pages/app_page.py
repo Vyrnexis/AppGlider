@@ -661,8 +661,6 @@ class AppPage(QScrollArea):
 
     def show_app(self, app_id: str, back_label: str) -> None:
         self.app_id = app_id
-        if self.pending_app != app_id:
-            self.pending = ""
         self.icon_key = None
         self.message = ""
         self.message_failed = False
