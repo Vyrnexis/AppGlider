@@ -50,18 +50,20 @@ The interface is one main window with a sidebar and stacked pages. Code lives in
 | `github/release_info.py`, `github/status.py` | Stable and preview metadata; GitHub status for display, with no requests |
 | `github/icons.py` | Bounded icon discovery and image normalisation |
 | `install/library.py` | Managed installs, ownership, rollback, launching and uninstall |
+| `install/place.py` | Copy a chosen AppImage safely and read its details with `unsquashfs` |
 | `install/appimage.py` | AppImage header checks and the clean launch environment |
 | `install/shortcuts.py`, `install/desktopentry.py` | Menu entries, the login entry and the app's own `.desktop` details |
-| `install/launch_options.py` | Per-app arguments and environment variables |
+| `install/hooks.py`, `install/launch_options.py` | Before- and after-install commands; per-app arguments and environment variables |
 | `install/self_update.py` | Check for, download and install new AppGlider versions; remove the replaced image |
 | `ui/window.py` | Main window: sidebar, banners, footer, tasks, theme selection |
 | `ui/tray.py` | Tray icon, its menu and update notifications |
+| `ui/errors.py` | Plain error descriptions shared across the interface |
 | `ui/jobs.py`, `ui/release_checks.py` | Cancellable workers and Qt result signals; the background release-check queue |
 | `ui/rows.py`, `ui/app_status.py` | Library row widgets, drag reordering; the status chip logic shared with the App page |
 | `ui/theme.py`, `ui/controls.py` | Colour tokens, palette, stylesheet and painted icons; switch, segmented and space-bar controls |
 | `ui/pages/app_page.py` | App page: release notes, versions, preferences (including launch options), Manage |
-| `ui/pages/settings_page.py` | Settings page and its six sections (instant apply), including Space used |
-| `ui/pages/add_page.py`, `ui/pages/catalog_preview.py` | Add app page; the read-only preview shown before a catalog is imported |
+| `ui/pages/settings_page.py` | Settings page and its five sections (instant apply), including Space used |
+| `ui/pages/add_page.py`, `ui/pages/icon_picker.py`, `ui/pages/catalog_preview.py` | Add app page; icon picker dialog; read-only preview before importing a catalog |
 
 Visual values (colours, radii, sizes) are defined once, as theme tokens, in `ui/theme.py`;
 [the design brief](design.md) describes them and the rules for new screens. Sidebar and
@@ -202,11 +204,12 @@ keep the numbers in the guide's keys in step with the pictures.
 ## Website
 
 `site/` is the website at [appglider.org](https://appglider.org/). Cloudflare Pages
-publishes that folder from `main` on every push; there is no build step. It is plain HTML,
-`styles.css` and `site.js`, with no external fonts, scripts or tracking. `_headers` sets a
-strict Content Security Policy, so keep scripts and styles in their files: no inline
-`style` attributes or event handlers. The only outside request is `site.js` asking GitHub's
-API for the latest release.
+publishes that folder from `main` on every push after building the ignored `site/docs/`
+output with `python packaging/build_docs.py` (using `packaging/docs-requirements.txt`). The
+rest of the site is plain HTML, `styles.css` and `site.js`, with no external fonts, scripts
+or tracking. `_headers` sets a strict Content Security Policy, so keep scripts and styles in
+their files: no inline `style` attributes or event handlers. The only outside request is
+`site.js` asking GitHub's API for the latest release.
 
 - **Version:** `data-version` on `<body>` is the only hard-coded version, a fallback until
   `site.js` reads the latest release; update it when you release. Download buttons always
