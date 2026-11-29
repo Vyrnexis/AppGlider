@@ -2242,16 +2242,18 @@ class LauncherWindow(TrayMixin):
             app = next((app for app in self.apps if app.id == app_id), None)
             if app and app.build_variant == variant:
                 self.release_errors[app.id] = error
-            return
-        for app in self.apps:
-            info = result.release_infos.get(app.id)
-            if info is not None:
-                if info.build_variant != app.build_variant:
-                    self.checks.add([app.id])
-                    continue
-                self.release_infos[app.id] = info
-                self.release_errors.pop(app.id, None)
-                self.apply_release_info(app)
+        else:
+            for app in self.apps:
+                info = result.release_infos.get(app.id)
+                if info is not None:
+                    if info.build_variant != app.build_variant:
+                        self.checks.add([app.id])
+                        continue
+                    self.release_infos[app.id] = info
+                    self.release_errors.pop(app.id, None)
+                    self.apply_release_info(app)
+        # Other checks may still be running, so this app's result is shown now.
+        self.refresh()
 
     def release_checks_drained(self) -> None:
         if self.close_after_release:

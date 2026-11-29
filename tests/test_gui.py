@@ -1876,6 +1876,36 @@ class LibraryTests(unittest.TestCase):
                 self.assertFalse(self.window.checks.busy)
                 self.assertFalse(self.window.checks.queue)
 
+    def test_a_row_shows_its_result_while_other_checks_still_run(self) -> None:
+        other = APPS[1]
+        record = Installed(Path(self.temp.name) / "example.AppImage", "0.9.0", True)
+        window = self.window
+        info = self.release_info()
+        for outcome, chip in (("result", "↑ v1.0.0"), ("error", "Check failed")):
+            with (
+                self.subTest(outcome=outcome),
+                patch("appglider.ui.window.QThreadPool.globalInstance"),
+                patch("appglider.ui.window.github_status.quota_plentiful", return_value=True),
+            ):
+                window.release_infos.clear()
+                window.releases.clear()
+                window.installed = {APP.id: record, other.id: record}
+                window.open_app(APP.id)
+                window.checks.add([APP.id, other.id])
+                task = window.checks.tasks[APP.id]
+                self.assertEqual(window.cards[APP.id].chip.text(), "Checking…")
+                if outcome == "result":
+                    task.signals.finished.emit(TaskResult("Done", release_infos={APP.id: info}))
+                    self.assertEqual(window.updates_count.text(), "1")
+                else:
+                    task.signals.failed.emit("unexpected reply")
+                self.assertTrue(window.checks.is_checking(other.id))
+                self.assertEqual(window.cards[APP.id].chip.text(), chip)
+                self.assertEqual(window.app_page.check_button.text(), "Check now")
+                self.assertEqual(window.app_page.chip.text(), chip)
+                window.checks.tasks[other.id].signals.finished.emit(TaskResult("Done"))
+                window.close_app()
+
     def test_refresh_only_checks_installed_apps_and_respects_release_preferences(self) -> None:
         info = self.release_info()
         payload = appimage_bytes()
