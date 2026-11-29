@@ -316,6 +316,7 @@ class LauncherWindow(TrayMixin):
         self.welcome_shown = False
         self.return_to: str | None = None  # the row whose App page is open, to refocus on return
         self.close_after_task = False
+        self.close_after_page_work = False  # a file copy or catalog download is ending
         self.quitting = False
         self.self_state = self_update.SelfUpdate()
         self.self_task: Lookup | None = None
@@ -994,7 +995,9 @@ class LauncherWindow(TrayMixin):
     def quit_launcher(self) -> None:
         self.show_launcher()
         self.quitting = True
-        if not self.close() and not self.close_after_task and not self.close_after_release:
+        closing = self.close()
+        waiting = self.close_after_task or self.close_after_release or self.close_after_page_work
+        if not closing and not waiting:
             self.quitting = False
 
     def refresh(self) -> None:
@@ -1380,7 +1383,8 @@ class LauncherWindow(TrayMixin):
     def copy_failed(self, error: str) -> None:
         """The Add page was left before its file copy failed, so its status line is not seen."""
         self.footer.setText(f"Couldn't add the file: {error}")
-        MessageBox.warning(self, "Couldn't add the file", error)
+        if not self.close_after_page_work:
+            MessageBox.warning(self, "Couldn't add the file", error)
 
     def app_added(self, app_id: str, warning: str) -> None:
         self.catalog_changed()
@@ -2675,6 +2679,48 @@ class LauncherWindow(TrayMixin):
             15000,
         )
 
+    def page_tasks(self) -> list[Task]:
+        """The Add page's file copy and the Settings page's catalog download, while running."""
+        pages = (
+            (self.add_page.copying, self.add_page.task),
+            (self.settings_page.importing, self.settings_page.task),
+        )
+        return [task for running, task in pages if running and task is not None]
+
+    def confirm_quit_during_page_work(self) -> bool:
+        """Ask to quit once the copy or download ends; return True when closing must wait."""
+        if self.add_page.copying:
+            accepted, _ = MessageBox.confirm(
+                self,
+                "Finish copying and quit?",
+                "AppGlider will finish copying the file into your library, then quit.",
+                "Finish and quit",
+            )
+        else:
+            accepted, _ = MessageBox.confirm(
+                self,
+                "Stop downloading the catalog and quit?",
+                "AppGlider will cancel it, wait for it to stop, then quit. Nothing is imported.",
+                "Stop and quit",
+            )
+        if not accepted:
+            return True
+        self.quitting = True
+        tasks = self.page_tasks()
+        if not tasks:
+            return False  # it ended while the question was open
+        self.close_after_page_work = True
+        self.settings_page.stop()
+        for task in tasks:
+            # Connected after the page's own handlers, so the page has dealt with the result.
+            task.signals.finished.connect(self.page_work_ended)
+            task.signals.failed.connect(self.page_work_ended)
+        return True
+
+    def page_work_ended(self, result: object) -> None:
+        if not self.page_tasks():
+            self.close()
+
     def closeEvent(self, event: QCloseEvent) -> None:
         self.settings.setValue("window/geometry", self.saveGeometry())
         if (
@@ -2701,11 +2747,17 @@ class LauncherWindow(TrayMixin):
                 self.cancel_task()
             event.ignore()
             return
+        if self.page_tasks() and (
+            self.close_after_page_work or self.confirm_quit_during_page_work()
+        ):
+            event.ignore()
+            return
         if self.checks.busy:
             self.quitting = True
             self.close_after_release = True
             self.checks.stop()
             self.add_page.stop()
+            self.settings_page.stop()
             self.tray.hide()
             self.hide()
             event.ignore()
@@ -2717,6 +2769,7 @@ class LauncherWindow(TrayMixin):
         if self.names_task is not None:
             self.names_task.cancel.set()
         self.add_page.stop()
+        self.settings_page.stop()
         self.tray.hide()
         super().closeEvent(event)
 

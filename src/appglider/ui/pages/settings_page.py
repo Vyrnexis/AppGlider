@@ -168,6 +168,7 @@ class SettingsPage(QWidget):
         self.settings: QSettings = launcher.settings
         self.task: Task | None = None
         self.importing = False  # a catalog is being downloaded from an address
+        self.closing = False  # the window is closing: a download's result is dropped
         self.setObjectName("settingsPage")
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 12)
@@ -993,12 +994,22 @@ class SettingsPage(QWidget):
         self.importing = False
         self.import_changed.emit()
 
+    def stop(self) -> None:
+        """The window is closing: cancel a catalog download and show nothing more about it."""
+        self.closing = True
+        if self.task is not None:
+            self.task.cancel.set()
+
     def address_failed(self, error: str) -> None:
         self.address_done()
+        if self.closing:
+            return
         self.say_catalog(f"Cannot import from that address: {error}", error=True)
 
     def address_downloaded(self, result: TaskResult, name: str) -> None:
         self.address_done()
+        if self.closing:
+            return
         if not isinstance(result.chosen, ParsedCatalog):
             self.say_catalog(f"Cannot import from that address: {result.message}", error=True)
             return

@@ -72,7 +72,7 @@ from appglider.github.http import RateLimited
 from appglider.github.release_info import ReleaseInfo, ReleaseOption, info_path
 from appglider.install.library import AppRunning, Installed, Library, previous_copy
 from appglider.ui.controls import SpaceBar
-from appglider.ui.jobs import TaskResult
+from appglider.ui.jobs import Task, TaskResult
 from appglider.ui.pages.settings_page import SettingsPage, format_space, tray_available
 from appglider.ui.rows import ORDER_MIME
 from appglider.ui.theme import THEMES
@@ -1178,6 +1178,46 @@ class LibraryTests(unittest.TestCase):
             self.window.task_finished(TaskResult("Cancelled"))
             self.assertIsNone(self.window.task)
             self.assertFalse(self.window.tray.isVisible())
+
+    def test_quitting_during_a_file_copy_asks_and_waits_for_it(self) -> None:
+        window = self.window
+        page = window.add_page
+        page.task = Task(lambda cancel, progress: TaskResult("Done"))
+        page.task.signals.finished.connect(page.file_added)
+        task = page.task
+        page.copying = True
+        with patch("appglider.ui.window.MessageBox.confirm") as ask:
+            ask.return_value = (False, False)
+            window.quit_launcher()
+            self.assertEqual(ask.call_args.args[1], "Finish copying and quit?")
+            self.assertTrue(window.isVisible())
+            self.assertFalse(window.quitting)
+            ask.return_value = (True, False)
+            window.quit_launcher()
+            window.quit_launcher()  # asked once; the second request just keeps waiting
+            self.assertEqual(ask.call_count, 2)
+        self.assertTrue(window.isVisible())
+        self.assertTrue(window.quitting)
+        self.assertFalse(task.cancel.is_set())  # the copy is allowed to finish
+        task.signals.finished.emit(TaskResult("Cancelled"))
+        self.assertFalse(window.isVisible())
+
+    def test_quitting_during_a_catalog_download_cancels_it_and_drops_the_result(self) -> None:
+        window = self.window
+        page = window.settings_page
+        page.address.setText("github.com/owner/repo/blob/main/apps.toml")
+        with patch("appglider.ui.pages.settings_page.QThreadPool.globalInstance"):
+            page.import_address()
+        task = page.task
+        with patch("appglider.ui.window.MessageBox.confirm", return_value=(True, False)):
+            window.quit_launcher()
+        self.assertTrue(task.cancel.is_set())
+        self.assertTrue(window.isVisible())
+        with patch.object(page, "review_catalog") as review:
+            task.signals.finished.emit(TaskResult("Cancelled"))
+        review.assert_not_called()
+        self.assertFalse(page.importing)
+        self.assertFalse(window.isVisible())
 
     def test_catalog_icons_and_install_actions(self) -> None:
         self.assertEqual(len(APPS), 14)
