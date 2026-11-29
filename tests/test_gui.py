@@ -318,7 +318,7 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual(QImage(str(icon)).pixelColor(0, 0).alpha(), 0)
 
     def test_background_checks_are_cheap_and_explicit_details_checks_are_full(self) -> None:
-        with patch("appglider.ui.window.discover_releases", return_value=object()) as discover:
+        with patch("appglider.ui.checking.discover_releases", return_value=object()) as discover:
             for force in (False, True):
                 operation = self.window.release_operation(APP, force)
                 operation(Event(), lambda *args: None)
@@ -891,7 +891,7 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(card.chip.text(), "‖ Held · v1.1.0 out")
         self.assertIn("Held at v1.0.0 · v1.1.0 available", card.chip.toolTip())
         self.assertEqual(card.hold_action.text(), "Release hold")
-        with patch("appglider.ui.window.discover_releases") as discover:
+        with patch("appglider.ui.checking.discover_releases") as discover:
             window.update_all()
             self.assertIsNone(window.task)
             window.notify_updates()
@@ -1787,7 +1787,7 @@ class LibraryTests(unittest.TestCase):
     def test_empty_library_and_added_repositories_make_no_background_requests(self) -> None:
         info = self.release_info()
         atomic_json(info_path(APP, self.window.library.data_dir / "release-cache"), asdict(info))
-        with patch("appglider.ui.window.discover_releases") as discover:
+        with patch("appglider.ui.checking.discover_releases") as discover:
             self.window.refresh_releases()
             self.window.refresh_releases(force=True)
             self.window.library.add_repository(custom_app("example/another-app"))
@@ -2001,7 +2001,7 @@ class LibraryTests(unittest.TestCase):
             self.window.library.install(
                 APP, release_for("0.9.0", payload), Event(), lambda *args: None
             )
-        with patch("appglider.ui.window.discover_releases", return_value=info) as discover:
+        with patch("appglider.ui.checking.discover_releases", return_value=info) as discover:
             self.window.refresh_releases()
             self.assertTrue(self.window.cards[APP.id].action_button.isEnabled())
             self.wait_for_release_checks()
@@ -2101,7 +2101,7 @@ class LibraryTests(unittest.TestCase):
         self.window.scan_installed()
         self.assertIn("check needed", self.window.cards[APP.id].chip.toolTip())
         with (
-            patch("appglider.ui.window.discover_releases", side_effect=OSError("Offline")),
+            patch("appglider.ui.checking.discover_releases", side_effect=OSError("Offline")),
             patch("appglider.ui.window.MessageBox.warning") as warning,
         ):
             self.window.refresh_releases()

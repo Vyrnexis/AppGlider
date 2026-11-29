@@ -989,7 +989,7 @@ class RepositoryGuiTests(unittest.TestCase):
         self.window.app_page.back_button.click()
         release = custom_release("0.9.5")
         info = ReleaseInfo(ReleaseOption(release.version, release), None, time.time())
-        with patch("appglider.ui.window.discover_releases", return_value=info) as discover:
+        with patch("appglider.ui.checking.discover_releases", return_value=info) as discover:
             self.window.refresh_releases()
             deadline = time.monotonic() + 10
             while self.window.checks.busy and time.monotonic() < deadline:
