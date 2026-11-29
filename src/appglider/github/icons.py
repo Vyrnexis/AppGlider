@@ -83,6 +83,47 @@ def icon_pixmap(path: Path, size: int) -> QPixmap:
     return pixmap
 
 
+MAX_USES = 64
+
+
+def local_name(name: str) -> str:
+    return name.rsplit("}", 1)[-1]
+
+
+def check_svg_elements(document: ET.Element) -> None:
+    """Refuse links to anything outside the file, and <use> chains that multiply."""
+    ids = {element.get("id"): element for element in document.iter() if element.get("id")}
+    uses = 0
+    for element in document.iter():
+        tag = local_name(str(element.tag))
+        for key, value in element.attrib.items():
+            if local_name(key) == "href" and not value.startswith("#"):
+                raise ValueError("SVG icons must not reference external images or files.")
+        # Text after a child element (its tail) is part of the parent's content, so a
+        # <style> split by an empty element still counts as one stylesheet.
+        text = " ".join([*element.attrib.values(), element.text or "", element.tail or ""])
+        if "@import" in text.lower() or any(
+            not value.strip(" \t\r\n\"'").startswith("#")
+            for value in re.findall(r"url\s*\((.*?)\)", text, re.I | re.S)
+        ):
+            raise ValueError("SVG icons must not load external resources.")
+        # CSS escapes (\69mport) would hide the words checked above.
+        style = "".join(element.itertext()) if tag == "style" else ""
+        if "\\" in style + element.get("style", ""):
+            raise ValueError("SVG icons must not load external resources.")
+        if tag == "use":
+            uses += 1
+            target = next(
+                (ids.get(v[1:]) for k, v in element.attrib.items() if local_name(k) == "href"),
+                None,
+            )
+            nested = target is not None and any(
+                local_name(str(inner.tag)) == "use" for inner in target.iter()
+            )
+            if uses > MAX_USES or nested:
+                raise ValueError("The SVG icon repeats its shapes too many times.")
+
+
 def normalise_icon(data: bytes) -> bytes:
     if not data or len(data) > MAX_ICON_BYTES:
         raise ValueError("Choose a PNG or SVG icon smaller than 2 MiB.")
@@ -109,16 +150,7 @@ def normalise_icon(data: bytes) -> bytes:
             document = ET.fromstring(text_svg)
         except ET.ParseError as error:
             raise ValueError("The SVG icon is malformed.") from error
-        for element in document.iter():
-            for key, value in element.attrib.items():
-                if key.rsplit("}", 1)[-1] == "href" and not value.startswith("#"):
-                    raise ValueError("SVG icons must not reference external images or files.")
-            text = " ".join([*element.attrib.values(), element.text or ""])
-            if "@import" in text.lower() or any(
-                not value.strip(" \t\r\n\"'").startswith("#")
-                for value in re.findall(r"url\s*\((.*?)\)", text, re.I | re.S)
-            ):
-                raise ValueError("SVG icons must not load external resources.")
+        check_svg_elements(document)
         buffer.close()
         buffer.setData(QByteArray(text_svg.encode()))
         buffer.open(QIODevice.OpenModeFlag.ReadOnly)

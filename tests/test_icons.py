@@ -3,6 +3,7 @@
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from threading import Event
@@ -123,10 +124,39 @@ class IconTests(unittest.TestCase):
             b'<!DOCTYPE svg PUBLIC "a" "b"><!DOCTYPE svg [<!ENTITY x "y">]>' + SVG,
             SVG.replace(b"<path", b'<style>@import "https://example.com/a.css";</style><path'),
             SVG.replace(b'fill="#39b3d7"', b'fill="url(file:///tmp/image)"'),
+            SVG.replace(b"<path", b'<style><x/>@import url("/tmp/evil.css");</style><path'),
+            SVG.replace(b"<path", b'<style>@\\69mport "/tmp/evil.css";</style><path'),
+            SVG.replace(b"<path", b'<path style="fill: u\\72l(/tmp/image)"/><path'),
         ]
         for data in invalid:
             with self.subTest(data=data[:80]), self.assertRaises(ValueError):
                 normalise_icon(data)
+
+    def test_shared_shapes_are_accepted_but_repeated_reuse_is_refused_before_drawing(self):
+        shared = SVG.replace(
+            b"<path",
+            b'<defs><rect id="r" width="8" height="8"/></defs>'
+            b'<use href="#r"/><use href="#r"/><path',
+        )
+        self.assertTrue(normalise_icon(shared).startswith(b"\x89PNG"))
+        # Each level uses the one before it four times: 4**12 copies from a tiny file.
+        levels = ['<g id="l0"><rect width="1" height="1"/></g>']
+        for depth in range(1, 13):
+            uses = "".join(f'<use href="#l{depth - 1}"/>' for _ in range(4))
+            levels.append(f'<g id="l{depth}">{uses}</g>')
+        bomb = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><defs>'
+            + "".join(levels)
+            + '</defs><use href="#l12"/></svg>'
+        ).encode()
+        flat = SVG.replace(
+            b"<path", b'<rect id="r" width="1" height="1"/>' + b'<use href="#r"/>' * 65 + b"<path"
+        )
+        for data in (bomb, flat):
+            started = time.monotonic()
+            with self.assertRaisesRegex(ValueError, "repeats"):
+                normalise_icon(data)
+            self.assertLess(time.monotonic() - started, 1)
 
     def repository(self, files):
         """A fake repository: the API tree, the raw files and the web folder listings."""
