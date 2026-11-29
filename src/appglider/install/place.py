@@ -12,13 +12,7 @@ from threading import Event
 from appglider.github.icons import normalise_icon
 from appglider.github.versions import check_cancel, release_version
 from appglider.install.appimage import FREE_SPACE_MARGIN, check_appimage
-from appglider.install.desktopentry import (
-    MAX_ICON_FILE,
-    _icon_name,
-    _read_regular,
-    _text,
-    parse_groups,
-)
+from appglider.install.desktopentry import identity_in_tree
 
 COPY_CHUNK = 1024 * 1024
 
@@ -211,24 +205,13 @@ def _read_inside(source: Path) -> tuple[str, str, bytes | None] | None:
             )
             if not names:
                 return None
-            found = _fetch(tool, source, offset, root, Path(names[0]))
-            text = _read_regular(root, found) if found is not None else None
-            if text is None:
-                return None
-            entry = parse_groups(text).get("Desktop Entry", {})
-            name = _text(entry.get("Name", ""), 128)
-            version = _text(entry.get("X-AppImage-Version", ""), 128)
-            icon_name = entry.get("Icon", "").strip()
-            candidates = [f"{icon_name}.png", f"{icon_name}.svg"] if _icon_name(icon_name) else []
-            for relative in (*candidates, ".DirIcon"):
-                icon_file = _fetch(tool, source, offset, root, Path(relative))
-                if icon_file is None:
-                    continue
-                with (root / icon_file).open("rb") as handle:
-                    data = handle.read(MAX_ICON_FILE + 1)
-                if 0 < len(data) <= MAX_ICON_FILE:
-                    return name, version, data
-            return name, version, None
+            identity = identity_in_tree(
+                root,
+                Path(names[0]),
+                lambda relative: _fetch(tool, source, offset, root, relative),
+                need_entry=True,
+            )
+            return None if identity is None else (identity.name, identity.version, identity.icon)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
 

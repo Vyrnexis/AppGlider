@@ -285,6 +285,22 @@ class ExtractionTests(unittest.TestCase):
         )
         self.assertIsNone(self.extract(path))
 
+    def test_an_icon_through_a_directory_link_cannot_escape(self) -> None:
+        (self.root / "outside").mkdir()
+        (self.root / "outside" / "private.png").write_bytes(b"PRIVATE")
+        path = self.script(
+            f"""\
+            mkdir -p squashfs-root
+            case "$2" in
+              '*.desktop') printf '[Desktop Entry]\\nName=E\\nIcon=x\\n' > squashfs-root/c.desktop;;
+              x.png) ln -s dir/private.png squashfs-root/x.png ;;
+              dir/private.png) ln -s {self.root}/outside squashfs-root/dir ;;
+            esac
+            """
+        )
+        identity = desktopentry.read_identity(path, clean_environment())
+        self.assertEqual((identity.name, identity.icon), ("E", None))
+
     def test_failures_give_none(self) -> None:
         self.assertIsNone(self.extract(self.root / "missing.AppImage"))
         self.assertIsNone(self.extract(self.script("exit 3\n")))

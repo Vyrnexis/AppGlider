@@ -93,6 +93,29 @@ class DescribeTests(Base):
         self.assertIn("-o 228", log)
         self.assertNotIn("--appimage-extract", log)
 
+    def test_an_icon_through_a_directory_link_is_not_read(self) -> None:
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "private.png").write_bytes(b"PRIVATE")
+        image = self.downloads / "Fancy-3.4.5-x86_64.AppImage"
+        image.write_bytes(elf_with_squashfs())
+        tool = self.root / "unsquashfs"
+        tool.write_text(
+            FAKE_TOOL.replace(
+                'fancy.png) printf PNGDATA > "$dest/fancy.png";;',
+                'fancy.png) ln -s dir/private.png "$dest/fancy.png";;\n'
+                f'  dir/private.png) ln -s {outside} "$dest/dir";;',
+            )
+        )
+        tool.chmod(0o755)
+        with (
+            patch("appglider.install.place.shutil.which", return_value=str(tool)),
+            patch("appglider.install.place.normalise_icon", side_effect=lambda data: data),
+        ):
+            info = describe_appimage(image)
+        self.assertEqual((info.name, info.icon), ("Fancy", None))
+        self.assertIn("dir/private.png", Path(f"{tool}.log").read_text())
+
     def test_without_a_reader_the_preview_comes_from_the_file_name_and_says_so(self) -> None:
         image = self.source("Cool-App-1.2.0-x86_64.AppImage")
         with patch("appglider.install.place.shutil.which", return_value=None):

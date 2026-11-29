@@ -12,7 +12,7 @@ import signal
 import stat
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -207,20 +207,28 @@ def _extract(path: Path, pattern: str, directory: Path, environment: Mapping[str
         raise
 
 
-def _read_regular(root: Path, relative: Path) -> str | None:
-    """Read a small regular file strictly inside the extracted tree, or None."""
+def _read_bytes(root: Path, relative: Path, limit: int) -> bytes | None:
+    """Read a regular file of at most `limit` bytes strictly inside the extracted tree."""
     target = root / relative
     try:
         if not stat.S_ISREG(target.lstat().st_mode):
             return None
+        # A folder on the way may itself be a link out of the tree.
         if not target.resolve().is_relative_to(root.resolve()):
             return None
         with target.open("rb") as source:
-            data = source.read(MAX_DESKTOP_BYTES + 1)
-        if len(data) > MAX_DESKTOP_BYTES:
-            return None
-        return data.decode("utf-8")
-    except (OSError, UnicodeDecodeError):
+            data = source.read(limit + 1)
+    except OSError:
+        return None
+    return data if len(data) <= limit else None
+
+
+def _read_regular(root: Path, relative: Path) -> str | None:
+    """Read a small regular text file strictly inside the extracted tree, or None."""
+    data = _read_bytes(root, relative, MAX_DESKTOP_BYTES)
+    try:
+        return data.decode("utf-8") if data is not None else None
+    except UnicodeDecodeError:
         return None
 
 
@@ -275,6 +283,36 @@ class AppImageIdentity:
     icon: bytes | None = None
 
 
+def identity_in_tree(
+    root: Path,
+    desktop: Path | None,
+    fetch: Callable[[Path], Path | None],
+    *,
+    need_entry: bool = False,
+) -> AppImageIdentity | None:
+    """Name, version and icon from the files of an AppImage extracted under `root`.
+
+    `fetch` extracts one path relative to `root` and returns where it ended up after links
+    that stay inside the tree, or None. With `need_entry`, None is returned when `desktop`
+    cannot be read; otherwise whatever cannot be read is left empty.
+    """
+    found = fetch(desktop) if desktop is not None else None
+    text = _read_regular(root, found) if found is not None else None
+    if text is None and need_entry:
+        return None
+    entry = parse_groups(text).get("Desktop Entry", {}) if text else {}
+    name = _text(entry.get("Name", ""), 128)
+    version = _text(entry.get("X-AppImage-Version", ""), 128)
+    icon_name = entry.get("Icon", "").strip()
+    candidates = [f"{icon_name}.png", f"{icon_name}.svg"] if _icon_name(icon_name) else []
+    for relative in (*candidates, ".DirIcon"):
+        icon_file = fetch(Path(relative))
+        data = _read_bytes(root, icon_file, MAX_ICON_FILE) if icon_file is not None else None
+        if data:
+            return AppImageIdentity(name, version, data)
+    return AppImageIdentity(name, version)
+
+
 def _extract_file(
     path: Path, root: Path, directory: Path, environment: Mapping[str, str], relative: Path
 ) -> Path | None:
@@ -310,27 +348,12 @@ def read_identity(path: Path, environment: Mapping[str, str]) -> AppImageIdentit
             _extract(path, "*.desktop", directory, environment)
             root = directory / "squashfs-root"
             names = sorted(entry.name for entry in root.glob("*.desktop"))
-            found = (
-                _extract_file(path, root, directory, environment, Path(names[0])) if names else None
+            identity = identity_in_tree(
+                root,
+                Path(names[0]) if names else None,
+                lambda relative: _extract_file(path, root, directory, environment, relative),
             )
-            text = _read_regular(root, found) if found is not None else None
-            entry = parse_groups(text).get("Desktop Entry", {}) if text else {}
-            name = _text(entry.get("Name", ""), 128)
-            version = _text(entry.get("X-AppImage-Version", ""), 128)
-            icon_name = entry.get("Icon", "").strip()
-            candidates = [f"{icon_name}.png", f"{icon_name}.svg"] if _icon_name(icon_name) else []
-            for relative in (*candidates, ".DirIcon"):
-                found = _extract_file(path, root, directory, environment, Path(relative))
-                if found is None:
-                    continue
-                try:
-                    with (root / found).open("rb") as source:
-                        data = source.read(MAX_ICON_FILE + 1)
-                except OSError:
-                    continue
-                if 0 < len(data) <= MAX_ICON_FILE:
-                    return AppImageIdentity(name, version, data)
-            return AppImageIdentity(name, version)
+            return identity or AppImageIdentity()
     except (OSError, subprocess.SubprocessError, ValueError):
         return AppImageIdentity()
 
