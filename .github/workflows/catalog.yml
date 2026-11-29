@@ -3,12 +3,12 @@ name: Community catalog
 on:
   push:
     paths:
-      - 'docs/catalogs/**'
+      - 'docs/catalogs/community.toml'
       - 'packaging/check_catalog.py'
       - '.github/workflows/catalog.yml'
   pull_request:
     paths:
-      - 'docs/catalogs/**'
+      - 'docs/catalogs/community.toml'
       - 'packaging/check_catalog.py'
       - '.github/workflows/catalog.yml'
   workflow_dispatch:
