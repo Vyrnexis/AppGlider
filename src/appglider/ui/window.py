@@ -111,8 +111,7 @@ from appglider.install.library import (
 from appglider.install.place import describe_appimage, place_appimage, replaceable
 from appglider.ui.app_status import (
     WAITING,
-    AppStatus,
-    app_status,
+    StatusInputs,
     version_text,
     waiting_version,
 )
@@ -1175,34 +1174,33 @@ class LauncherWindow(TrayMixin):
         else:
             self.empty.setText("No apps match your search.\nTry another name or clear the search.")
 
-    def status_for(self, app: App) -> AppStatus:
-        app_id = app.id
-        return app_status(
-            app,
-            self.installed.get(app_id),
-            self.releases.get(app_id),
-            self.check_errors.get(app_id, ""),
-            self.release_infos.get(app_id),
-            self.checks.is_checking(app_id),
-            self.release_errors.get(app_id, ""),
-            self.working.get(app_id, ""),
-            self.missing.get(app_id),
+    def status_inputs(self, app_id: str) -> StatusInputs:
+        return StatusInputs(
+            installed=self.installed.get(app_id),
+            release=self.releases.get(app_id),
+            error=self.check_errors.get(app_id, ""),
+            info=self.release_infos.get(app_id),
+            refreshing=self.checks.is_checking(app_id),
+            refresh_error=self.release_errors.get(app_id, ""),
+            working=self.working.get(app_id, ""),
+            missing=self.missing.get(app_id),
         )
 
     def apply_row(self, card: AppRow) -> None:
         app_id = card.app.id
-        working = self.working.get(app_id, "")
+        inputs = self.status_inputs(app_id)
+        working = inputs.working
         process = self.library.processes.get(app_id)
         card.set_state(
-            self.installed.get(app_id),
-            self.releases.get(app_id),
+            inputs.installed,
+            inputs.release,
             self.busy,
-            self.check_errors.get(app_id, ""),
-            self.release_infos.get(app_id),
-            self.checks.is_checking(app_id),
-            self.release_errors.get(app_id, ""),
+            inputs.error,
+            inputs.info,
+            inputs.refreshing,
+            inputs.refresh_error,
             working,
-            self.missing.get(app_id),
+            inputs.missing,
             process is not None and process.poll() is None,
             self.work_progress if working and working != WAITING else None,
         )
@@ -1213,7 +1211,9 @@ class LauncherWindow(TrayMixin):
         choose: list[App] = []
         for app in self.apps:
             if self.has_update(app.id):
-                (choose if self.status_for(app).mode == "build" else ready).append(app)
+                (
+                    choose if self.status_inputs(app.id).status(app).mode == "build" else ready
+                ).append(app)
         return ready, choose
 
     def updatable_apps(self, waiting: Iterable[App]) -> list[App]:

@@ -60,8 +60,8 @@ from appglider.install.launch_options import (
     parse_environment,
 )
 from appglider.install.library import PreviousCopy, previous_copy
-from appglider.ui.app_status import app_status, waiting_version
 from appglider.ui.app_status import version_text as version_text
+from appglider.ui.app_status import waiting_version
 from appglider.ui.controls import (
     WAIT_TIP,
     MessageBox,
@@ -681,23 +681,11 @@ class AppPage(QScrollArea):
             return
         # Read focus first: disabling or hiding the focused button moves it elsewhere.
         focused = QApplication.focusWidget()
-        installed = launcher.installed.get(app.id)
-        release = launcher.releases.get(app.id)
-        info = launcher.release_infos.get(app.id)
+        inputs = launcher.status_inputs(app.id)
+        installed, release, info = inputs.installed, inputs.release, inputs.info
         busy = launcher.busy
         managed = bool(installed and installed.managed)
-        status = app_status(
-            app,
-            installed,
-            release,
-            launcher.check_errors.get(app.id, ""),
-            info,
-            launcher.checks.is_checking(app.id),
-            launcher.release_errors.get(app.id, ""),
-            launcher.working.get(app.id, ""),
-            launcher.missing.get(app.id),
-            self.running,
-        )
+        status = inputs.status(app, self.running)
         self.refresh_header(app, status.mode, status.state, status.text, status.tooltip, busy)
         self.refresh_notes(app, release, info, installed is not None)
         previous = previous_copy(installed)

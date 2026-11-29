@@ -25,6 +25,34 @@ class AppStatus:
     build_required: bool
 
 
+@dataclass(frozen=True)
+class StatusInputs:
+    """What the window knows about one app, as its status, row and page take it."""
+
+    installed: Installed | None
+    release: Release | None
+    error: str
+    info: ReleaseInfo | None
+    refreshing: bool
+    refresh_error: str
+    working: str
+    missing: Installed | None
+
+    def status(self, app: App, running: bool = False) -> AppStatus:
+        return app_status(
+            app,
+            self.installed,
+            self.release,
+            self.error,
+            self.info,
+            self.refreshing,
+            self.refresh_error,
+            self.working,
+            self.missing,
+            running,
+        )
+
+
 MANUAL_TEXT = "◇ Manual"
 RUNNING_TEXT = "▶ Running"
 # Chips that say nothing needing action: a running app shows "Running" in their place.
