@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from catalog_fixture import APPS, stock
+from catalog_fixture import APPS, make_test_library, reopen, stock
 from gui_helpers import close_window, wait_until
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QPalette
@@ -30,7 +30,6 @@ from appglider.github.assets import Release, select_release
 from appglider.github.icons import IconCandidate, normalise_icon
 from appglider.github.release_info import ReleaseInfo, ReleaseOption, discover_releases
 from appglider.github.versions import architecture, check_cancel
-from appglider.install.library import Library
 from appglider.ui.jobs import TaskResult
 from appglider.ui.pages.catalog_preview import CatalogPreviewDialog
 from appglider.ui.window import LauncherWindow
@@ -55,7 +54,7 @@ class CatalogTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.library = Library(self.root / "data", self.root / "apps", self.root / "desktop")
+        self.library = make_test_library(self.root)
 
     def install(self, version):
         payload = appimage_bytes(version.encode())
@@ -123,7 +122,7 @@ class CatalogTests(unittest.TestCase):
         self.assertFalse(self.library.data_dir.exists())
         self.library.add_repository(CUSTOM)
         self.assertEqual(self.library.apps, (CUSTOM,))
-        reopened = Library(self.library.data_dir, self.library.apps_dir)
+        reopened = reopen(self.library)
         self.assertEqual(reopened.apps[-1], CUSTOM)
         self.assertFalse((self.library.data_dir / "library.json").exists())
         self.assertEqual(len(APPS), 14)
@@ -212,7 +211,7 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Uninstall"):
             self.library.remove_repository(CUSTOM.id)
         self.library.rollback(CUSTOM)
-        reopened = Library(self.library.data_dir, self.library.apps_dir, self.library.desktop_dir)
+        reopened = reopen(self.library)
         self.assertEqual(reopened.scan()[CUSTOM.id].path, first.path)
         shortcut = self.library.desktop_dir / f"appglider-{CUSTOM.id}.desktop"
         self.assertIn("Name=LightCraft Classic\n", shortcut.read_text())
@@ -289,7 +288,7 @@ class RepositoryGuiTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.library = stock(Library(self.root / "data", self.root / "apps", self.root / "desktop"))
+        self.library = stock(make_test_library(self.root))
         self.settings = QSettings(str(self.root / "settings.ini"), QSettings.Format.IniFormat)
         icons = patch("appglider.ui.pages.add_page.discover_icons", return_value=())
         icons.start()
@@ -400,7 +399,7 @@ class RepositoryGuiTests(unittest.TestCase):
 
     def test_the_example_catalog_button_previews_then_adds_the_example_apps(self):
         empty = self.root / "empty"
-        library = Library(empty / "data", empty / "apps", empty / "desktop")
+        library = make_test_library(empty)
         window = LauncherWindow(self.settings, library)
         self.addCleanup(close_window, window)
         page = window.settings_page
@@ -551,9 +550,7 @@ class RepositoryGuiTests(unittest.TestCase):
         self.assertEqual(self.window.cards[CUSTOM.id].app.name, CUSTOM.name)
         self.assertFalse(self.dialog.add_button.isEnabled())
         self.assertEqual(self.window.cards[CUSTOM.id].action_button.text(), "Install")
-        reopened = LauncherWindow(
-            self.settings, Library(self.library.data_dir, self.library.apps_dir)
-        )
+        reopened = LauncherWindow(self.settings, reopen(self.library))
         self.addCleanup(reopened.deleteLater)
         self.addCleanup(reopened.close)
         self.assertIn(CUSTOM.id, reopened.cards)
@@ -1039,7 +1036,7 @@ class RepositoryGuiTests(unittest.TestCase):
         self.assertTrue(self.dialog.add_button.isEnabled())
         self.dialog.add_repository()
         self.assertTrue(self.window.cards[CUSTOM.id].app.include_prereleases)
-        reopened = Library(self.library.data_dir, self.library.apps_dir)
+        reopened = reopen(self.library)
         self.assertTrue(reopened.apps[-1].include_prereleases)
         self.assertEqual(self.dialog.release_channel.currentIndex(), 1)
 

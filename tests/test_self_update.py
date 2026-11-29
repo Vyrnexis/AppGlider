@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, PropertyMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from catalog_fixture import stock
+from catalog_fixture import make_test_library, stock
 from gui_helpers import close_window, wait_until
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
@@ -27,7 +27,6 @@ from appglider import app as app_module
 from appglider.github.assets import Release
 from appglider.github.versions import Cancelled, check_cancel
 from appglider.install import self_update
-from appglider.install.library import Library
 from appglider.install.self_update import CheckFailed, SelfUpdate
 from appglider.instance import SingleInstance
 from appglider.ui.jobs import TaskResult
@@ -714,14 +713,7 @@ class WindowTests(unittest.TestCase):
                 side_effect=lambda url: self.opened.append(url.toString()),
             )
         )
-        library = stock(
-            Library(
-                root / "data",
-                root / "apps",
-                desktop_dir=root / "desktop",
-                autostart_dir=root / "autostart",
-            )
-        )
+        library = stock(make_test_library(root))
         self.window = LauncherWindow(self.settings, library)
         self.window.show()
         self.qt.processEvents()

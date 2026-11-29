@@ -10,7 +10,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import test_manual_apps as manual
-from catalog_fixture import APPS, stock
+from catalog_fixture import APPS, make_test_library, stock
 from gui_helpers import close_window
 from PySide6.QtCore import QRectF, QSettings, QStandardPaths, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
@@ -22,7 +22,6 @@ from test_repositories import CUSTOM, custom_release
 from appglider import APP_ICON
 from appglider.github.http import RepositoryMoved
 from appglider.github.icons import IconCandidate, normalise_icon
-from appglider.install.library import Library
 from appglider.ui.controls import WAIT_TIP, paint_space_segments
 from appglider.ui.jobs import TaskResult
 from appglider.ui.pages import add_page as add_module
@@ -136,8 +135,11 @@ class AddPageTests(GuiBase):
             ) as pick:
                 page.choose_file()
                 self.assertEqual(pick.call_args.args[2], downloads)
-        with patch.object(QStandardPaths, "writableLocation", return_value=""):
-            self.assertEqual(start_folder(), str(Path.home()))
+        with (
+            patch.object(QStandardPaths, "writableLocation", return_value=""),
+            patch.object(add_module.Path, "home", return_value=self.root),
+        ):
+            self.assertEqual(start_folder(), str(self.root))
 
     def test_a_chosen_icon_file_is_added_to_the_options_and_selected(self) -> None:
         page = self.page
@@ -295,7 +297,7 @@ class SettingsBase(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.settings = QSettings(str(self.root / "settings.ini"), QSettings.Format.IniFormat)
-        self.library = stock(Library(self.root / "data", self.root / "apps", self.root / "desktop"))
+        self.library = stock(make_test_library(self.root))
         self.window = LauncherWindow(self.settings, self.library)
         self.window.resize(1040, 700)
         self.window.show()

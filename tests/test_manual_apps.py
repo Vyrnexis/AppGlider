@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from catalog_fixture import APPS, stock
+from catalog_fixture import APPS, make_test_library, stock
 from gui_helpers import close_window, wait_until
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QBoxLayout
@@ -39,7 +39,7 @@ class Base(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.library = stock(Library(self.root / "data", self.root / "apps", self.root / "desktop"))
+        self.library = stock(make_test_library(self.root))
         self.downloads = self.root / "Downloads"
         self.downloads.mkdir()
 

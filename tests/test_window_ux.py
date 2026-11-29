@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from catalog_fixture import stock
+from catalog_fixture import make_test_library, stock
 from gui_helpers import close_window, search, wait_until
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication, QCheckBox, QMessageBox
@@ -30,12 +30,7 @@ CONFIRM = "appglider.ui.window.MessageBox.confirm"
 
 
 def make_library(root: str) -> Library:
-    return Library(
-        Path(root) / "data",
-        Path(root) / "apps",
-        desktop_dir=Path(root) / "desktop",
-        autostart_dir=Path(root) / "autostart",
-    )
+    return make_test_library(Path(root))
 
 
 class WindowCase(unittest.TestCase):

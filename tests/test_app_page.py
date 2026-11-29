@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from catalog_fixture import APPS, stock
+from catalog_fixture import APPS, make_test_library, reopen, stock
 from gui_helpers import close_window, search, wait_until
 from PySide6.QtCore import QSettings, Qt, QThreadPool, QUrl
 from PySide6.QtGui import QImage
@@ -28,7 +28,7 @@ from appglider.github.assets import Release
 from appglider.github.http import UNREACHABLE
 from appglider.github.icons import IconCandidate, normalise_icon
 from appglider.github.release_info import ReleaseInfo, ReleaseOption, info_path
-from appglider.install.library import AppRunning, Library
+from appglider.install.library import AppRunning
 from appglider.ui.controls import MessageBox, Segmented, Switch
 from appglider.ui.jobs import TaskResult
 from appglider.ui.notes import NotesBrowser
@@ -57,7 +57,7 @@ class AppPageTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
-        self.library = stock(Library(root / "data", root / "apps", root / "desktop"))
+        self.library = stock(make_test_library(root))
         self.settings = QSettings(str(root / "settings.ini"), QSettings.Format.IniFormat)
         self.settings.setValue("appearance/theme", "Light")
         self.window = LauncherWindow(self.settings, self.library)
@@ -527,9 +527,7 @@ class AppPageTests(unittest.TestCase):
                 picker.call_args.args[1], [("assets/red.svg", red), ("assets/blue.svg", blue)]
             )
         self.assertEqual(cached.read_bytes(), blue)
-        self.assertEqual(
-            Library(self.library.data_dir, self.library.apps_dir).icon_path(APP), cached
-        )
+        self.assertEqual(reopen(self.library).icon_path(APP), cached)
         self.page.default_icon_action.trigger()
         self.assertEqual(cached.read_bytes(), normalise_icon(APP_ICON.read_bytes()))
 

@@ -11,13 +11,12 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-from catalog_fixture import stock
+from catalog_fixture import make_test_library, reopen, stock
 from test_library import APP, appimage_bytes, ignore_progress
 from test_releases import Response, public_assets
 
 from appglider.core.catalog import custom_app
 from appglider.github import assets, download, http, pages, versions
-from appglider.install.library import Library
 
 
 def metadata(version, prerelease=False, draft=False):
@@ -66,7 +65,7 @@ class PrereleaseTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.library = stock(Library(self.root / "data", self.root / "apps", self.root / "desktop"))
+        self.library = stock(make_test_library(self.root))
         self.app = replace(APP, include_prereleases=True)
         self.arch = patch.object(versions, "architecture", return_value="x86_64")
         self.arch.start()
@@ -272,9 +271,7 @@ class PrereleaseTests(unittest.TestCase):
             release = self.api(APP, data, [])
             with patch.object(http, "request", return_value=io.BytesIO(appimage_bytes())):
                 self.library.install(APP, release, Event(), ignore_progress)
-            reopened = Library(
-                self.library.data_dir, self.library.apps_dir, self.library.desktop_dir
-            )
+            reopened = reopen(self.library)
             self.assertEqual(reopened.scan()[APP.id].version, version)
         self.library.rollback(APP)
         self.assertEqual(self.library.scan()[APP.id].version, "0.6")
@@ -309,7 +306,7 @@ class PrereleaseTests(unittest.TestCase):
         for app in (APP, custom):
             self.library.set_release_preference(app.id, True)
         self.assertEqual(path.read_bytes(), contents)
-        reopened = Library(self.library.data_dir, self.library.apps_dir)
+        reopened = reopen(self.library)
         apps = {app.id: app for app in reopened.apps}
         self.assertTrue(apps[APP.id].include_prereleases)
         self.assertTrue(apps[custom.id].include_prereleases)

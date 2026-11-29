@@ -18,7 +18,7 @@ from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import MagicMock, patch
 
-from catalog_fixture import APPS, stock
+from catalog_fixture import APPS, make_test_library, reopen, stock
 
 from appglider import APP_TASKBAR_ICON
 from appglider.core.storage import atomic_json
@@ -71,14 +71,7 @@ class LibraryTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.external = self.root / "external"
         self.external.mkdir()
-        self.library = stock(
-            Library(
-                self.root / "data",
-                self.root / "apps",
-                desktop_dir=self.root / "desktop",
-                autostart_dir=self.root / "autostart",
-            )
-        )
+        self.library = stock(make_test_library(self.root))
 
     def install(self, version: str):
         data = appimage_bytes(version.encode())
@@ -139,7 +132,7 @@ class LibraryTests(unittest.TestCase):
         self.library._save({APP.id: Installed(location, None, False)})
         self.assertEqual(self.library.scan(), {})
         installed = self.install("1.0.0")
-        reopened = Library(self.root / "data", self.root / "apps")
+        reopened = reopen(self.library)
         self.assertEqual(reopened.scan()[APP.id].path, installed.path)
         self.assertTrue(reopened.scan()[APP.id].managed)
         self.assertEqual(location.read_bytes(), appimage_bytes(b"original external copy"))
@@ -959,7 +952,7 @@ class LibraryTests(unittest.TestCase):
         held: list[bool] = []
 
         def digest(handle, name):
-            other = Library(self.library.data_dir, self.library.apps_dir)
+            other = reopen(self.library)
             try:
                 with other._lock(timeout=0):
                     held.append(False)
@@ -1001,7 +994,7 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue(second.path.is_file())
 
     def test_lock_waits_briefly_then_reports_another_launcher(self) -> None:
-        other = Library(self.library.data_dir, self.library.apps_dir)
+        other = reopen(self.library)
         with self.library._lock():
             outcome: list[Exception] = []
 
@@ -1031,7 +1024,7 @@ class LibraryTests(unittest.TestCase):
         worker.join(5)
 
     def test_taking_the_lock_again_in_one_thread_fails_at_once(self) -> None:
-        other = Library(self.library.data_dir, self.library.apps_dir)
+        other = reopen(self.library)
         with self.library._lock():
             started = time.monotonic()
             with self.assertRaisesRegex(RuntimeError, "already held"):
@@ -1374,9 +1367,7 @@ class LibraryTests(unittest.TestCase):
         shortcut.write_text(
             shortcut.read_text().replace("Name=PhotoCraft", "Name=Outdated application label")
         )
-        reopened = Library(
-            self.library.data_dir, self.library.apps_dir, desktop_dir=self.library.desktop_dir
-        )
+        reopened = reopen(self.library)
         self.assertEqual(reopened.scan()[APP.id], installed)
         reopened.create_shortcut(APP)
         self.assertIn("Name=PhotoCraft\n", shortcut.read_text())

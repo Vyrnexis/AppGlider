@@ -6,12 +6,11 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-from catalog_fixture import APPS, STARTER_ENTRIES, stock
+from catalog_fixture import APPS, STARTER_ENTRIES, make_test_library, reopen, stock
 from test_library import APP, appimage_bytes, ignore_progress, release_for
 
 from appglider.core.catalog import custom_app
 from appglider.core.catalogfile import EXAMPLE_CATALOG, CatalogEntry, parse, read, render
-from appglider.install.library import Library
 
 
 class CatalogImportTests(unittest.TestCase):
@@ -19,7 +18,7 @@ class CatalogImportTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
-        self.library = Library(root / "data", root / "apps", desktop_dir=root / "desktop")
+        self.library = make_test_library(root)
 
     def saved(self, name: str) -> object:
         return json.loads((self.library.data_dir / name).read_text())
@@ -96,9 +95,7 @@ class CatalogImportTests(unittest.TestCase):
         with patch("appglider.github.http.request", return_value=io.BytesIO(data)):
             self.library.install(APP, release_for("1.0.0", data), Event(), ignore_progress)
         (self.library.data_dir / "repositories.json").unlink()  # as in a 0.4.0 library
-        fresh = Library(
-            self.library.data_dir, self.library.apps_dir, desktop_dir=self.library.desktop_dir
-        )
+        fresh = reopen(self.library)
         self.assertEqual(fresh.apps, ())
         self.assertEqual(fresh.scan(), {})
         self.assertEqual([orphan.app_id for orphan in fresh.orphans()], [APP.id])
@@ -126,9 +123,7 @@ class CatalogImportTests(unittest.TestCase):
 
     def test_description_survives_a_restart_and_old_files_still_load(self) -> None:
         self.library.add_repository(custom_app("owner/described", "D", description="About D"))
-        reopened = Library(
-            self.library.data_dir, self.library.apps_dir, desktop_dir=self.library.desktop_dir
-        )
+        reopened = reopen(self.library)
         self.assertEqual(
             next(app for app in reopened.apps if app.repo == "owner/described").description,
             "About D",
@@ -136,18 +131,14 @@ class CatalogImportTests(unittest.TestCase):
         (self.library.data_dir / "repositories.json").write_text(
             '[{"repo": "owner/old", "name": "Old"}]'
         )
-        old = Library(
-            self.library.data_dir, self.library.apps_dir, desktop_dir=self.library.desktop_dir
-        )
+        old = reopen(self.library)
         self.assertEqual(old.apps[-1].description, "AppImage from owner/old")
 
     def test_bad_saved_description_keeps_the_file_untouched(self) -> None:
         path = self.library.data_dir / "repositories.json"
         path.parent.mkdir(parents=True)
         path.write_text('[{"repo": "owner/x", "name": "X", "description": 5}]')
-        broken = Library(
-            self.library.data_dir, self.library.apps_dir, desktop_dir=self.library.desktop_dir
-        )
+        broken = reopen(self.library)
         with self.assertRaisesRegex(ValueError, "file was preserved"):
             broken.apps
         self.assertIn('"description": 5', path.read_text())
@@ -158,7 +149,7 @@ class CatalogImportTests(unittest.TestCase):
         )
         text = render(self.library.export_entries(), "Backup")
         other_root = Path(self.temp.name) / "other"
-        other = Library(other_root / "data", other_root / "apps", desktop_dir=other_root / "d")
+        other = make_test_library(other_root)
         parsed = parse(text)
         self.assertEqual(parsed.skipped, ())
         other.import_catalog(parsed.entries)

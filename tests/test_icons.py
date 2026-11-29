@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from catalog_fixture import stock
+from catalog_fixture import make_test_library, reopen, stock
 from PySide6.QtCore import QBuffer, QIODevice
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
@@ -29,7 +29,6 @@ from appglider.github.icons import (
     without_instructions,
 )
 from appglider.github.versions import Cancelled
-from appglider.install.library import Library
 
 SVG = (
     b'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">'
@@ -47,7 +46,7 @@ class IconTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.library = stock(Library(self.root / "data", self.root / "apps", self.root / "desktop"))
+        self.library = stock(make_test_library(self.root))
 
     def test_png_and_svg_are_normalised_to_bounded_png(self):
         for data in (SVG, APP_ICON.read_bytes()):
@@ -575,7 +574,7 @@ class IconTests(unittest.TestCase):
         path = self.library.icon_path(CUSTOM)
         original = path.read_bytes()
         self.assertNotEqual(path, APP_ICON)
-        reopened = Library(self.library.data_dir, self.library.apps_dir, self.library.desktop_dir)
+        reopened = reopen(self.library)
         self.assertEqual(reopened.icon_path(CUSTOM), path)
         self.assertEqual(reopened.apps[-1], CUSTOM)
         with patch("appglider.core.storage.os.replace", side_effect=OSError("Disk full")):

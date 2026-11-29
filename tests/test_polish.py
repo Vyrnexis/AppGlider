@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from catalog_fixture import stock
+from catalog_fixture import make_test_library, stock
 from gui_helpers import close_window
 from PySide6.QtCore import QSettings, Qt, QtMsgType, qInstallMessageHandler
 from PySide6.QtTest import QTest
@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
 
 from appglider.core.preferences import install_commands
 from appglider.install.hooks import InstallCommands
-from appglider.install.library import Library
 from appglider.ui.pages.settings_page import checked_folder
 from appglider.ui.theme import THEMES, stylesheet
 from appglider.ui.window import LauncherWindow
@@ -43,13 +42,7 @@ class PolishTests(unittest.TestCase):
             str(Path(self.temp.name) / "settings.ini"), QSettings.Format.IniFormat
         )
         self.settings.setValue("appearance/theme", "Light")
-        library = stock(
-            Library(
-                Path(self.temp.name) / "data",
-                Path(self.temp.name) / "apps",
-                desktop_dir=Path(self.temp.name) / "desktop",
-            )
-        )
+        library = stock(make_test_library(Path(self.temp.name)))
         self.window = LauncherWindow(self.settings, library)
         self.window.resize(860, 560)
         self.window.show()
@@ -269,11 +262,7 @@ class PolishTests(unittest.TestCase):
     def test_saved_commands_apply_at_startup(self) -> None:
         self.settings.setValue("install/before-command", " echo {file} ")
         self.settings.setValue("install/after-command", "echo hi")
-        library = Library(
-            Path(self.temp.name) / "data2",
-            Path(self.temp.name) / "apps2",
-            desktop_dir=Path(self.temp.name) / "desktop2",
-        )
+        library = make_test_library(Path(self.temp.name) / "second")
         window = LauncherWindow(self.settings, stock(library))
         self.addCleanup(close_window, window)
         self.assertEqual(window.library.commands, InstallCommands("echo {file}", "echo hi"))

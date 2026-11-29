@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-from catalog_fixture import stock
+from catalog_fixture import make_test_library, stock
 from test_library import APP, appimage_bytes, ignore_progress, release_for
 
 from appglider.install.launch_options import (
@@ -20,7 +20,7 @@ from appglider.install.launch_options import (
     parse_arguments,
     parse_environment,
 )
-from appglider.install.library import Installed, Library
+from appglider.install.library import Installed
 
 GROUPS = {
     "Desktop Entry": {
@@ -74,9 +74,7 @@ class LibraryCase(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.library = stock(
-            Library(self.root / "data", self.root / "apps", desktop_dir=self.root / "desktop")
-        )
+        self.library = stock(make_test_library(self.root))
         self.shortcut = self.library.desktop_dir / f"appglider-{APP.id}.desktop"
         self.path = self.library.data_dir / "launch-options.json"
         self.extract = patch(

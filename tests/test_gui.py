@@ -14,7 +14,7 @@ from unittest.mock import Mock, PropertyMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from catalog_fixture import APPS, STARTER_ENTRIES, stock
+from catalog_fixture import APPS, STARTER_ENTRIES, make_test_library, stock
 from gui_helpers import close_window, search, wait_until
 from PySide6.QtCore import (
     QCoreApplication,
@@ -70,7 +70,7 @@ from appglider.github import status as github_status
 from appglider.github.assets import Release
 from appglider.github.http import RateLimited
 from appglider.github.release_info import ReleaseInfo, ReleaseOption, info_path
-from appglider.install.library import AppRunning, Installed, Library, previous_copy
+from appglider.install.library import AppRunning, Installed, previous_copy
 from appglider.ui.controls import SpaceBar
 from appglider.ui.jobs import Task, TaskResult
 from appglider.ui.pages.settings_page import SettingsPage, format_space, tray_available
@@ -100,14 +100,7 @@ class LibraryTests(unittest.TestCase):
         check = patch("appglider.install.self_update.check", return_value=None)  # no network
         check.start()
         self.addCleanup(check.stop)
-        library = stock(
-            Library(
-                Path(self.temp.name) / "data",
-                Path(self.temp.name) / "apps",
-                desktop_dir=Path(self.temp.name) / "desktop",
-                autostart_dir=Path(self.temp.name) / "autostart",
-            )
-        )
+        library = stock(make_test_library(Path(self.temp.name)))
         self.window = LauncherWindow(self.settings, library)
         self.window.show()
         self.qt.processEvents()
@@ -118,7 +111,7 @@ class LibraryTests(unittest.TestCase):
 
     def test_empty_library_shows_a_welcome_with_add_and_import(self) -> None:
         root = Path(self.temp.name) / "empty"
-        library = Library(root / "data", root / "apps", desktop_dir=root / "desktop")
+        library = make_test_library(root)
         window = LauncherWindow(self.settings, library)
         self.addCleanup(close_window, window)
         window.show()

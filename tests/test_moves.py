@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from catalog_fixture import make_test_library, reopen
 from gui_helpers import close_window, wait_until
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
@@ -24,7 +25,6 @@ from appglider.github.assets import Release, RepositoryMismatch
 from appglider.github.http import MissingResource, RepositoryMoved
 from appglider.github.release_info import inspect_entries
 from appglider.github.versions import architecture
-from appglider.install.library import Library
 from appglider.ui.window import LauncherWindow
 
 OLD = custom_app("emmertex/lightcraft-classic", "LightCraft Classic")
@@ -152,7 +152,7 @@ class LibraryMoveTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.library = Library(self.root / "data", self.root / "apps", self.root / "desktop")
+        self.library = make_test_library(self.root)
         self.library.add_repository(OLD)
 
     def test_the_old_address_of_a_moved_repository_is_not_added_again(self) -> None:
@@ -171,7 +171,7 @@ class LibraryMoveTests(unittest.TestCase):
         for name, data in before.items():
             self.assertEqual((self.library.data_dir / name).read_bytes(), data)
         self.assertFalse((self.library.data_dir / "release-preferences.json").exists())
-        reopened = Library(self.library.data_dir, self.library.apps_dir, self.library.desktop_dir)
+        reopened = reopen(self.library)
         self.assertEqual([app.repo for app in reopened.apps], [NEW])
 
     def install(self, repo: str, version: str) -> None:
@@ -189,7 +189,7 @@ class LibraryMoveTests(unittest.TestCase):
         self.assertEqual(self.library.moves, [(OLD.name, OLD.repo, NEW)])
         saved = json.loads((self.library.data_dir / "repositories.json").read_text())
         self.assertEqual(saved, [{"repo": NEW, "name": OLD.name, "id": OLD.id}])
-        reopened = Library(self.library.data_dir, self.library.apps_dir, self.library.desktop_dir)
+        reopened = reopen(self.library)
         app = reopened.apps[0]
         self.assertEqual((app.id, app.repo), (OLD.id, NEW))
         self.assertTrue(app.hold_updates)
@@ -241,7 +241,7 @@ class WindowMoveTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         root = Path(self.temp.name)
-        self.library = Library(root / "data", root / "apps", root / "desktop")
+        self.library = make_test_library(root)
         self.library.add_repository(OLD)
         settings = QSettings(str(root / "settings.ini"), QSettings.Format.IniFormat)
         self.window = LauncherWindow(settings, self.library)

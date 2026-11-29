@@ -12,7 +12,7 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-from catalog_fixture import APPS, stock
+from catalog_fixture import APPS, make_test_library, stock
 from gui_helpers import close_window, wait_until
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
@@ -22,7 +22,6 @@ from appglider.core.catalog import manual_app
 from appglider.github.versions import Cancelled
 from appglider.install import hooks
 from appglider.install.hooks import InstallCommandFailed, InstallCommands, command_problem
-from appglider.install.library import Library
 from appglider.ui.window import LauncherWindow
 
 NAME = "Sketchpad-1.2.0-x86_64.AppImage"
@@ -35,14 +34,7 @@ class CommandBase(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.scripts = self.root / "scripts"
         self.scripts.mkdir()
-        self.library = stock(
-            Library(
-                self.root / "data",
-                self.root / "apps",
-                desktop_dir=self.root / "desktop",
-                autostart_dir=self.root / "autostart",
-            )
-        )
+        self.library = stock(make_test_library(self.root))
 
     def script(self, name: str, body: str) -> str:
         path = self.scripts / name

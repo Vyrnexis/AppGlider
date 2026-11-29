@@ -8,6 +8,7 @@ from unittest.mock import PropertyMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from catalog_fixture import make_test_library
 from gui_helpers import close_window, wait_until
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -17,7 +18,6 @@ from appglider.core.catalog import OWN_REPO, OWN_REPO_NOTE, custom_app
 from appglider.core.catalogfile import CatalogEntry
 from appglider.github.http import RepositoryMoved
 from appglider.install import self_update
-from appglider.install.library import Library
 from appglider.install.place import place_appimage
 from appglider.ui.window import LauncherWindow
 
@@ -97,7 +97,7 @@ class OwnRepositoryTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.library = Library(self.root / "data", self.root / "apps", self.root / "desktop")
+        self.library = make_test_library(self.root)
 
     def test_the_library_refuses_it_in_any_case(self) -> None:
         for text in (OWN_REPO, "vyrnexis/appglider", "https://github.com/Vyrnexis/AppGlider.git"):
@@ -160,7 +160,7 @@ class MoveSelfTests(unittest.TestCase):
         self.image.write_bytes(appimage_bytes(b"me"))
         self.settings = QSettings(str(self.root / "s.ini"), QSettings.Format.IniFormat)
         self.settings.setValue("installation/folder", str(self.apps))
-        library = Library(self.root / "data", self.apps, self.root / "desktop")
+        library = make_test_library(self.root, apps_dir=self.apps)
         self.window = LauncherWindow(self.settings, library)
         self.addCleanup(close_window, self.window)
         self.page = self.window.settings_page

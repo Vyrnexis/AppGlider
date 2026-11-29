@@ -10,14 +10,13 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import ANY, patch
 
-from catalog_fixture import APPS, stock
+from catalog_fixture import APPS, make_test_library, reopen, stock
 from test_library import appimage_bytes, ignore_progress
 from test_releases import Response, public_assets
 
 from appglider.core.catalog import custom_app
 from appglider.github import assets, download, http, pages, versions
 from appglider.github.release_info import cached_info, discover_releases, info_path
-from appglider.install.library import Library
 
 BAMBU = custom_app("bambulab/BambuStudio", "Bambu Studio")
 
@@ -61,7 +60,7 @@ class BuildTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.cache = self.root / "cache"
-        self.library = stock(Library(self.root / "data", self.root / "apps", self.root / "desktop"))
+        self.library = stock(make_test_library(self.root))
         arch = patch.object(versions, "architecture", return_value="x86_64")
         arch.start()
         self.addCleanup(arch.stop)
@@ -231,7 +230,7 @@ class BuildTests(unittest.TestCase):
         self.library.set_release_preference(app.id, True)
         other = chosen_bambu(index=0)
         self.library.set_build_variant(app.id, other.build_variant)
-        reopened = Library(self.library.data_dir, self.library.apps_dir)
+        reopened = reopen(self.library)
         actual = next(known for known in reopened.apps if known.id == app.id)
         self.assertTrue(actual.include_prereleases)
         self.assertEqual(actual.build_variant, other.build_variant)

@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from catalog_fixture import stock
+from catalog_fixture import make_test_library, stock
 from PySide6.QtCore import QSettings
 from test_library import appimage_bytes
 
@@ -53,7 +53,7 @@ class Base(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.library = stock(Library(self.root / "data", self.root / "apps", self.root / "desktop"))
+        self.library = stock(make_test_library(self.root))
         self.downloads = self.root / "Downloads"
         self.downloads.mkdir()
 

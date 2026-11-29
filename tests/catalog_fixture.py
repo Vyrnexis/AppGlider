@@ -20,3 +20,35 @@ def stock(library: Library) -> Library:
     library.system_data_dirs = ()  # never read the real /usr/share
     library.import_catalog(STARTER_ENTRIES)
     return library
+
+
+def make_test_library(
+    root: Path,
+    *,
+    data_dir: Path | None = None,
+    apps_dir: Path | None = None,
+    desktop_dir: Path | None = None,
+) -> Library:
+    """An empty library whose every folder is under ``root``, so no test reads or writes the
+    real ~/.local/share/applications, ~/.config/autostart or /usr/share/applications."""
+    root = Path(root)
+    library = Library(
+        data_dir or root / "data",
+        apps_dir or root / "apps",
+        desktop_dir=desktop_dir or root / "desktop",
+        autostart_dir=root / "autostart",
+    )
+    library.system_data_dirs = ()
+    return library
+
+
+def reopen(library: Library) -> Library:
+    """A second library over the same folders, as a restart would open it."""
+    other = Library(
+        library.data_dir,
+        library.apps_dir,
+        desktop_dir=library.desktop_dir,
+        autostart_dir=library.autostart_dir,
+    )
+    other.system_data_dirs = library.system_data_dirs
+    return other
