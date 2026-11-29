@@ -1288,6 +1288,38 @@ class Library(ShortcutsMixin):
             with contextlib.suppress(OSError):
                 new.rename(old)
 
+    def _commit_active(
+        self,
+        app: App,
+        records: dict[str, Installed],
+        installed: Installed,
+        source: Path | None,
+        purpose: str,
+    ) -> None:
+        """Save `installed` as the app's active file, moving portable data from `source`.
+
+        An app added from a file is named after the file in use, so its entry follows. When
+        saving fails, the folders are moved back and the entry is restored.
+        """
+        records[app.id] = installed
+        moved = [] if source is None else self._carry_portable(app, source, installed.path, purpose)
+        apps = self.apps
+        renamed = app.manual and installed.path.name != app.file
+        try:
+            if renamed:
+                self._save_repositories(
+                    tuple(
+                        replace(known, file=installed.path.name) if known.id == app.id else known
+                        for known in apps
+                    )
+                )
+            self._save(records)
+        except BaseException:
+            self._undo_moves(moved)
+            if renamed:
+                self._save_repositories(apps)
+            raise
+
     def _remove_file(self, app: App, path: Path) -> None:
         self._owned(app, path)
         if running(path):
@@ -1507,7 +1539,6 @@ class Library(ShortcutsMixin):
         previous, previous_prerelease, previous_version = _kept_previous(old, destination)
         made_dir = not version_dir.exists()
         created = False
-        moved: list[tuple[Path, Path]] = []
         try:
             version_dir.mkdir(exist_ok=True)
             if destination.exists():
@@ -1536,12 +1567,10 @@ class Library(ShortcutsMixin):
                 previous_prerelease,
                 previous_version,
             )
-            records[app.id] = installed
-            if old:
-                moved = self._carry_portable(app, old.path, destination, "the new version")
-            self._save(records)
+            self._commit_active(
+                app, records, installed, old.path if old else None, "the new version"
+            )
         except BaseException:
-            self._undo_moves(moved)
             if created:
                 with contextlib.suppress(OSError):
                     destination.unlink(missing_ok=True)
@@ -1581,23 +1610,7 @@ class Library(ShortcutsMixin):
                 (old.version or "") if app.manual else None,
                 retired,
             )
-            records[app.id] = installed
-            moved = self._carry_portable(app, old.path, old.previous, "the restored version")
-            apps = self.apps
-            try:
-                if app.manual and old.previous.name != app.file:
-                    # The header names the file in use, so it follows the restored one.
-                    self._save_repositories(
-                        tuple(
-                            replace(known, file=old.previous.name) if known.id == app.id else known
-                            for known in apps
-                        )
-                    )
-                self._save(records)
-            except BaseException:
-                self._undo_moves(moved)
-                self._save_repositories(apps)
-                raise
+            self._commit_active(app, records, installed, old.path, "the restored version")
             self._retire_files(app, installed, retired, records)
             self.save_desktop_metadata(app, metadata)
             self._shortcut(app, old.previous)
@@ -1954,7 +1967,6 @@ class Library(ShortcutsMixin):
                 previous, previous_prerelease, previous_version = _kept_previous(
                     old, placed, manual=True
                 )
-                moved = self._carry_portable(current, old.path, placed, "the new file")
                 installed = Installed(
                     placed,
                     version or None,
@@ -1964,21 +1976,7 @@ class Library(ShortcutsMixin):
                     previous_prerelease,
                     previous_version,
                 )
-                records[app.id] = installed
-                apps = self.apps
-                try:
-                    if source.name != current.file:  # the header names the file in use
-                        self._save_repositories(
-                            tuple(
-                                replace(known, file=source.name) if known.id == app.id else known
-                                for known in apps
-                            )
-                        )
-                    self._save(records)
-                except BaseException:
-                    self._undo_moves(moved)
-                    self._save_repositories(apps)
-                    raise
+                self._commit_active(current, records, installed, old.path, "the new file")
                 activated = True
                 self.save_desktop_metadata(current, metadata)
                 self._retire_files(
