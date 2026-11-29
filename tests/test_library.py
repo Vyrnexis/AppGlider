@@ -34,8 +34,8 @@ from appglider.install.library import (
     Orphan,
     appimagelauncher_folder,
     previous_copy,
-    process_handles_work,
 )
+from appglider.install.processes import process_handles_work
 from appglider.install.shortcuts import desktop_exec
 
 APP = APPS[0]
@@ -505,7 +505,7 @@ class LibraryTests(unittest.TestCase):
         ):
             with self.subTest(case), ExitStack() as stack:
                 for name, value in patched.items():
-                    stack.enter_context(patch(f"appglider.install.library.{name}", value))
+                    stack.enter_context(patch(f"appglider.install.processes.{name}", value))
                 self.check_force_close(installed.path)
 
     def check_force_close(self, path: Path) -> None:
@@ -527,7 +527,7 @@ class LibraryTests(unittest.TestCase):
 
     def test_this_system_can_hold_processes(self) -> None:
         self.assertTrue(process_handles_work())
-        with patch("appglider.install.library.PYTHON_PIDFD", False):
+        with patch("appglider.install.processes.PYTHON_PIDFD", False):
             self.assertTrue(process_handles_work())
 
     def test_force_close_needs_an_app_folder_appglider_made(self) -> None:
