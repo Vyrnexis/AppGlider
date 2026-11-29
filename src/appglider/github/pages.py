@@ -131,6 +131,9 @@ def page_entries(app: App, cancel: Event) -> list[Any]:
         location = ""
     prefix = f"https://github.com/{app.repo}/releases/tag/"
     if location and not location.lower().startswith(prefix.lower()):
+        new = http.moved_to(app.repo)
+        if new is not None:
+            raise http.RepositoryMoved(app.repo, new)
         raise ValueError("GitHub did not identify a stable release for this repository.")
     tag = unquote(location[len(prefix) :])
     if tag and (
@@ -150,6 +153,9 @@ def page_entries(app: App, cancel: Event) -> list[Any]:
             parser_list.feed(http.read_metadata(url).decode("utf-8"))
             parser_list.close()
             if not parser_list.entries:
+                new = http.moved_to(app.repo)
+                if new is not None:
+                    raise http.RepositoryMoved(app.repo, new)
                 raise ValueError("Could not read GitHub's public release listing; retry later.")
             entries.extend(parser_list.entries)
             if not parser_list.next_page:

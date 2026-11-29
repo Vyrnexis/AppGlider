@@ -21,9 +21,9 @@ from test_library import appimage_bytes
 
 from appglider.core.catalog import custom_app, load_apps
 from appglider.core.catalogfile import CatalogEntry
-from appglider.github import assets, http
+from appglider.github import assets, http, pages
 from appglider.github.assets import Release, RepositoryMismatch
-from appglider.github.http import RepositoryMoved
+from appglider.github.http import MissingResource, RepositoryMoved
 from appglider.github.release_info import inspect_entries
 from appglider.github.versions import architecture
 from appglider.install.library import Library
@@ -108,6 +108,45 @@ class DetectionTests(unittest.TestCase):
         data["assets"][0]["browser_download_url"] = "https://example.com/x.AppImage"  # type: ignore[index]
         with self.assertRaisesRegex(ValueError, "does not match its repository"):
             assets.select_release(OLD, data, architecture())
+
+    def test_public_pages_detect_a_moved_repository_before_failing(self) -> None:
+        class Redirected(io.BytesIO):
+            def geturl(self) -> str:
+                return f"https://github.com/{NEW}/releases/tag/v26.44.1"
+
+        with (
+            patch.object(http, "request", return_value=Redirected()),
+            patch.object(http, "moved_to", return_value=NEW),
+            self.assertRaises(RepositoryMoved) as moved,
+        ):
+            pages.page_entries(OLD, Event())
+        self.assertEqual((moved.exception.old, moved.exception.new), (OLD.repo, NEW))
+        with (
+            patch.object(http, "request", return_value=Redirected()),
+            patch.object(http, "moved_to", return_value=None),
+            self.assertRaisesRegex(ValueError, "stable release"),
+        ):
+            pages.page_entries(OLD, Event())
+
+        moved_html = (
+            f'<section data-release-anchor="release-v1.0.0">'
+            f'<a href="https://github.com/{NEW}/releases/tag/v1.0.0">v1.0.0</a>'
+            f"</section>"
+        ).encode()
+        with (
+            patch.object(http, "request", side_effect=MissingResource("404")),
+            patch.object(http, "read_metadata", return_value=moved_html),
+            patch.object(http, "moved_to", return_value=NEW),
+            self.assertRaises(RepositoryMoved),
+        ):
+            pages.page_entries(OLD, Event())
+        with (
+            patch.object(http, "request", side_effect=MissingResource("404")),
+            patch.object(http, "read_metadata", return_value=moved_html),
+            patch.object(http, "moved_to", return_value=None),
+            self.assertRaisesRegex(ValueError, "public release listing"),
+        ):
+            pages.page_entries(OLD, Event())
 
 
 class LibraryMoveTests(unittest.TestCase):
