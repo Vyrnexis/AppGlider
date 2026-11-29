@@ -61,7 +61,7 @@ def release_from_cache(app: App, item: Any) -> Release:
     url = item["url"]
     if not isinstance(url, str) or not url.lower().startswith(prefix.lower()):
         raise ValueError("Invalid cached download URL.")
-    tag = unquote(url[len(prefix) :].split("/", 1)[0])
+    tag = unquote(url[len(prefix) :].rsplit("/", 1)[0])
     release = select_release(
         app,
         {

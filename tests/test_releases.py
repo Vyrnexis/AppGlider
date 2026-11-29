@@ -310,6 +310,19 @@ class ReleaseTests(unittest.TestCase):
         parser = pages.ReleaseAssetsParser(prefix)
         parser.feed(f'<a href="{app.source_url}/releases/download/studio/v9.9.9/{name}">x</a>')
         self.assertEqual(parser.assets, {})
+        unescaped = assets.Release(
+            "0.6.0",
+            name,
+            f"{app.source_url}/releases/download/studio/v0.6.0/{name}",
+            100,
+            "a" * 64,
+        )
+        with patch.object(versions, "architecture", return_value="x86_64"):
+            atomic_json(
+                download.release_cache_path(app, self.cache),
+                {"checked_at": time.time(), "release": asdict(unescaped)},
+            )
+            self.assertEqual(download.cached_release(app, self.cache), unescaped)
 
     def test_cadcraft_prefixed_and_short_tags_agree_across_discovery_paths(self):
         app = custom_app("getcadcraft/studio")
