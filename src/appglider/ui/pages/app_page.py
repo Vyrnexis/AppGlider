@@ -52,7 +52,6 @@ from appglider.github.icons import (
     normalise_icon,
 )
 from appglider.github.release_info import ReleaseInfo, ReleaseOption, remember_release
-from appglider.github.versions import version_key
 from appglider.install.launch_options import (
     LaunchOptions,
     format_arguments,
@@ -61,7 +60,7 @@ from appglider.install.launch_options import (
     parse_environment,
 )
 from appglider.install.library import PreviousCopy, previous_copy
-from appglider.ui.app_status import app_status
+from appglider.ui.app_status import app_status, waiting_version
 from appglider.ui.app_status import version_text as version_text
 from appglider.ui.controls import (
     WAIT_TIP,
@@ -1061,17 +1060,11 @@ class AppPage(QScrollArea):
             return HOLD_HINT
         launcher = self.launcher
         text = f"Held at {version_text(installed.version)}"
-        release = launcher.releases.get(app.id)
-        info = launcher.release_infos.get(app.id)
-        choice = info.choice(app.include_prereleases) if info else None
-        if release and release.newer_than(installed.version):
-            text += f" · {version_text(release.version)} available"
-        elif (
-            choice
-            and choice.build_required
-            and version_key(choice.version) > version_key(installed.version)
-        ):
-            text += f" · {version_text(choice.version)} available"
+        pending = waiting_version(
+            app, installed, launcher.releases.get(app.id), launcher.release_infos.get(app.id)
+        )
+        if pending:
+            text += f" · {version_text(pending)} available"
         return text
 
     # Actions

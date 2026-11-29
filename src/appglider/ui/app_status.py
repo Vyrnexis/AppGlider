@@ -66,6 +66,25 @@ def manual_status(
     return AppStatus("replace", "none", "Not installed", "", False)
 
 
+def waiting_version(
+    app: App, installed: Installed | None, release: Release | None, info: ReleaseInfo | None
+) -> str | None:
+    """The newer version there is for an installed app, held or not: the known release, or
+    one that needs a build choice before it can be installed."""
+    if installed is None:
+        return None
+    if release and release.newer_than(installed.version):
+        return release.version
+    choice = info.choice(app.include_prereleases) if info else None
+    if (
+        choice
+        and choice.build_required
+        and version_key(choice.version) > version_key(installed.version)
+    ):
+        return choice.version
+    return None
+
+
 def app_status(
     app: App,
     installed: Installed | None,
@@ -87,20 +106,10 @@ def app_status(
     if app.manual:
         return manual_status(installed, working, missing, running, progress)
     held = bool(installed and app.hold_updates)
-    newer_release = bool(installed and release and release.newer_than(installed.version))
-    newer = newer_release and not held
+    newer = bool(installed and release and release.newer_than(installed.version)) and not held
     choice = info.choice(app.include_prereleases) if info else None
     build_required = bool(choice and choice.build_required) and not held
-    pending = ""
-    if held and installed:
-        if newer_release and release:
-            pending = release.version
-        elif (
-            choice
-            and choice.build_required
-            and version_key(choice.version) > version_key(installed.version)
-        ):
-            pending = choice.version
+    pending = (waiting_version(app, installed, release, info) or "") if held else ""
     waiting = bool(
         installed
         and installed.prerelease

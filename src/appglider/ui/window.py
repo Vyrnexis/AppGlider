@@ -92,7 +92,7 @@ from appglider.github.release_info import (
     info_path,
     remember_release,
 )
-from appglider.github.versions import Cancelled, check_cancel, version_key
+from appglider.github.versions import Cancelled, check_cancel
 from appglider.install import self_update
 from appglider.install.appimage import (
     check_appimage,
@@ -109,7 +109,13 @@ from appglider.install.library import (
     running,
 )
 from appglider.install.place import describe_appimage, place_appimage, replaceable
-from appglider.ui.app_status import WAITING, AppStatus, app_status, version_text
+from appglider.ui.app_status import (
+    WAITING,
+    AppStatus,
+    app_status,
+    version_text,
+    waiting_version,
+)
 from appglider.ui.controls import WAIT_TIP, MessageBox
 from appglider.ui.errors import describe_error
 from appglider.ui.jobs import Lookup, StepSignals, Task, TaskResult
@@ -1267,12 +1273,14 @@ class LauncherWindow(TrayMixin):
         for app in self.apps:
             if not self.has_update(app.id):
                 continue
-            info = self.release_infos.get(app.id)
-            choice = info.choice(app.include_prereleases) if info else None
-            if app.id in self.releases:
-                waiting[app.id] = self.releases[app.id].version
-            elif choice:
-                waiting[app.id] = choice.version
+            version = waiting_version(
+                app,
+                self.installed.get(app.id),
+                self.releases.get(app.id),
+                self.release_infos.get(app.id),
+            )
+            if version:
+                waiting[app.id] = version
         return waiting
 
     def new_updates(self) -> bool:
@@ -1446,19 +1454,13 @@ class LauncherWindow(TrayMixin):
 
     def has_update(self, app_id: str) -> bool:
         app = self.app_by_id(app_id)
-        if app is not None and app.hold_updates:
+        if app is None or app.hold_updates:
             return False
         installed, release = self.installed.get(app_id), self.releases.get(app_id)
+        # A known release settles it; only without one does a build still to be chosen count.
         if installed and release:
             return release.newer_than(installed.version)
-        info = self.release_infos.get(app_id)
-        choice = info.choice(app.include_prereleases) if info and app else None
-        return bool(
-            installed
-            and choice
-            and choice.build_required
-            and version_key(choice.version) > version_key(installed.version)
-        )
+        return waiting_version(app, installed, None, self.release_infos.get(app_id)) is not None
 
     def scan_installed(self) -> None:
         try:
