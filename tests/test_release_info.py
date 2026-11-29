@@ -395,6 +395,68 @@ class ReleaseInfoTests(unittest.TestCase):
         feed.assert_not_called()
         api.assert_called_once()
 
+    def test_unreachable_and_server_errors_during_inspection_keep_saved_cache(self):
+        saved = self.discover()
+        no_digest = {
+            **self.stable,
+            "assets": [{**self.stable["assets"][0], "digest": ""}],
+        }
+        download_cache = download.release_cache_path(APP, self.cache)
+        self.assertTrue(download_cache.is_file())
+        for failure in (http.Unreachable(), http.ServerError(503)):
+            with (
+                self.subTest(failure=failure),
+                patch.object(assets, "api_entries", return_value=[no_digest]),
+                patch.object(http, "read_metadata", side_effect=failure),
+                self.assertRaises(type(failure)),
+            ):
+                discover_releases(APP, Event(), self.cache, force=True)
+            self.assertEqual(cached_info(APP, self.cache), saved)
+            self.assertEqual(download.cached_release(APP, self.cache), saved.stable.release)
+
+    def test_cheap_check_rechecks_failed_options_unless_build_choice_is_required(self):
+        full_stable, full_beta = dict(self.stable), dict(self.beta)
+        self.entries = [{**full_stable, "assets": []}]
+        first = self.discover()
+        self.assertIsNone(first.stable.release)
+        self.entries = [full_beta, full_stable]
+        info, _, api = self.cheap("v1.2.3")
+        api.assert_called_once()
+        self.assertIsNotNone(info.stable.release)
+
+        self.entries = [{**full_beta, "assets": []}, full_stable]
+        self.discover()
+        self.entries = [full_beta, full_stable]
+        info, _, api = self.with_previews(["v1.3.0-beta.10", "v1.2.3"])
+        api.assert_called_once()
+        self.assertIsNotNone(info.preview.release)
+
+        ambiguous = {
+            **full_stable,
+            "assets": [
+                {**full_stable["assets"][0], "name": "A-x64.AppImage"},
+                {
+                    **full_stable["assets"][0],
+                    "name": "B-x64.AppImage",
+                    "browser_download_url": full_stable["assets"][0]["browser_download_url"].rsplit(
+                        "/", 1
+                    )[0]
+                    + "/B-x64.AppImage",
+                    "digest": "sha256:" + "0" * 64,
+                },
+            ],
+        }
+        ambiguous["assets"][0]["browser_download_url"] = (
+            ambiguous["assets"][0]["browser_download_url"].rsplit("/", 1)[0] + "/A-x64.AppImage"
+        )
+        self.entries = [ambiguous]
+        saved = self.discover()
+        self.assertTrue(saved.stable.build_required)
+        info, latest, api = self.cheap("v1.2.3")
+        latest.assert_called_once()
+        api.assert_not_called()
+        self.assertTrue(info.stable.build_required)
+
 
 class FeedTests(unittest.TestCase):
     ATOM = """<?xml version="1.0" encoding="UTF-8"?>

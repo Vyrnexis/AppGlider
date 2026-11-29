@@ -164,7 +164,7 @@ def inspect_entries(
             else:
                 release = assets.select_release(app, data, versions.architecture())
                 release = assets.with_checksum(app, data["tag_name"], release, cancel)
-        except http.RateLimited:
+        except (http.RateLimited, http.Unreachable, http.ServerError):
             raise
         except assets.RepositoryMismatch as mismatch:
             raise assets.confirmed_move(app, mismatch) from mismatch
@@ -190,23 +190,17 @@ def unchanged_source(
     that includes previews compares the newest version in the public release feed with the
     newest version we know. Neither uses the API allowance.
     """
+    choice = cached.choice(app.include_prereleases)
+    if choice is None or (choice.release is None and not choice.build_required):
+        return None
     if not app.include_prereleases:
-        if cached.stable is None:
-            return None
         tag = http.latest_tag(app.repo, cancel)
-        if tag is not None and release_version(tag) == cached.stable.version:
+        if tag is not None and release_version(tag) == choice.version:
             return "GitHub release page"
         return None
-    known = [
-        option.version
-        for option in (cached.stable, cached.preview, cached.newer_stable)
-        if option is not None
-    ]
-    tags = http.feed_tags(app, cache_dir, cancel) if known else None
+    tags = http.feed_tags(app, cache_dir, cancel)
     versions = [v for v in (release_version(tag) for tag in tags or []) if v]
-    if versions and version_key(max(versions, key=version_key)) <= (
-        version_key(max(known, key=version_key))
-    ):
+    if versions and version_key(max(versions, key=version_key)) <= version_key(choice.version):
         return "GitHub release feed"
     return None
 

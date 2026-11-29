@@ -114,6 +114,14 @@ class Unreachable(ValueError):
         super().__init__(UNREACHABLE)
 
 
+class ServerError(ValueError):
+    """GitHub failed on its side (HTTP 5xx)."""
+
+    def __init__(self, code: int) -> None:
+        self.code = code
+        super().__init__(status_text(code))
+
+
 def status_text(code: int) -> str:
     """A plain sentence for an HTTP error status from GitHub."""
     if code >= 500:
@@ -143,12 +151,14 @@ def request(url: str, *, method: str = "GET", etag: str = "") -> Any:
         try:
             return _open(req, host)
         except HTTPError as error:
-            if error.code in RETRY_STATUSES:
+            if error.code in RETRY_STATUSES and attempt < len(RETRY_DELAYS):
                 error.close()
-                if attempt < len(RETRY_DELAYS):
-                    time.sleep(RETRY_DELAYS[attempt])
-                    continue
-                raise ValueError(status_text(error.code)) from error
+                time.sleep(RETRY_DELAYS[attempt])
+                continue
+            if error.code >= 500:
+                code = error.code
+                error.close()
+                raise ServerError(code) from error
             raise
         except (URLError, OSError, HTTPException) as error:
             if timed_out(error) and attempt < len(RETRY_DELAYS):
@@ -302,6 +312,8 @@ def _fetch(url: str, headers: dict[str, str], limit: int) -> tuple[bytes, str]:
     except HTTPError as error:
         code = error.code
         error.close()
+        if code >= 500:
+            raise ServerError(code) from error
         raise ValueError(status_text(code)) from error
     except (URLError, OSError, HTTPException) as error:
         raise Unreachable from error
@@ -543,6 +555,8 @@ def read_metadata(url: str) -> bytes:
             return str(stored["body"]).encode()
         code = error.code
         error.close()
+        if code >= 500:
+            raise ServerError(code) from error
         raise ValueError(status_text(code)) from error
     except (OSError, HTTPException) as error:
         raise Unreachable from error
