@@ -1219,6 +1219,35 @@ class LibraryTests(unittest.TestCase):
         self.assertFalse(page.importing)
         self.assertFalse(window.isVisible())
 
+    def test_actions_for_an_app_that_has_gone_do_nothing(self) -> None:
+        window = self.window
+        self.assertIs(window.app_by_id(APP.id), window.cards[APP.id].app)
+        self.assertIsNone(window.app_by_id(None))
+        window.apps = window.apps[:1]
+        gone = "gone"
+        self.assertIsNone(window.app_by_id(gone))
+        with (
+            patch("appglider.ui.window.MessageBox.confirm") as ask,
+            patch("appglider.ui.window.MessageBox.warning") as warning,
+        ):
+            for action in (
+                window.launch_app,
+                window.create_shortcut,
+                window.release_check_started,
+                window.install_app,
+                window.rollback_app,
+                window.remove_app,
+                window.forget_missing,
+                window.open_app,
+                window.toggle_hold,
+            ):
+                with self.subTest(action=action.__name__):
+                    action(gone)
+        ask.assert_not_called()
+        warning.assert_not_called()
+        self.assertIsNone(window.task)
+        self.assertIsNone(window.menu_task)
+
     def test_catalog_icons_and_install_actions(self) -> None:
         self.assertEqual(len(APPS), 14)
         self.assertEqual(len({app.id for app in APPS}), 14)

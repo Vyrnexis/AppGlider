@@ -657,7 +657,7 @@ class AppPage(QScrollArea):
     # State
 
     def current_app(self) -> App | None:
-        return next((app for app in self.launcher.apps if app.id == self.app_id), None)
+        return self.launcher.app_by_id(self.app_id)
 
     def show_app(self, app_id: str, back_label: str) -> None:
         self.app_id = app_id

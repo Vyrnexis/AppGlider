@@ -824,6 +824,20 @@ class LauncherWindow(TrayMixin):
             text += f" · next {datetime.fromtimestamp(upcoming):%H:%M}"
         return text
 
+    @property
+    def apps(self) -> tuple[App, ...]:
+        """The library's apps, in the catalog's order."""
+        return self._apps
+
+    @apps.setter
+    def apps(self, apps: tuple[App, ...]) -> None:
+        self._apps = apps
+        self._apps_by_id = {app.id: app for app in apps}
+
+    def app_by_id(self, app_id: str | None) -> App | None:
+        """The listed app with this id; None when it is not, or no longer, in the library."""
+        return self._apps_by_id.get(app_id or "")
+
     def create_row(self, app: App) -> AppRow:
         card = AppRow(app, self.library.icon_path(app))
         card.setParent(self.app_list)
@@ -967,7 +981,7 @@ class LauncherWindow(TrayMixin):
         self.refresh()
 
     def toggle_hold(self, app_id: str) -> None:
-        app = next((app for app in self.apps if app.id == app_id), None)
+        app = self.app_by_id(app_id)
         if app is None or self.busy:
             return
         held = not app.hold_updates
@@ -1129,7 +1143,7 @@ class LauncherWindow(TrayMixin):
             self.welcome_add_button.setFocus()
         self.welcome_shown = welcome
         if self.app_page.app_id is not None:
-            if any(app.id == self.app_page.app_id for app in self.apps):
+            if self.app_by_id(self.app_page.app_id) is not None:
                 self.app_page.refresh()
             else:
                 self.close_app()
@@ -1151,8 +1165,8 @@ class LauncherWindow(TrayMixin):
         else:
             self.empty.setText("No apps match your search.\nTry another name or clear the search.")
 
-    def status_for(self, app_id: str) -> AppStatus:
-        app = next(app for app in self.apps if app.id == app_id)
+    def status_for(self, app: App) -> AppStatus:
+        app_id = app.id
         return app_status(
             app,
             self.installed.get(app_id),
@@ -1189,7 +1203,7 @@ class LauncherWindow(TrayMixin):
         choose: list[App] = []
         for app in self.apps:
             if self.has_update(app.id):
-                (choose if self.status_for(app.id).mode == "build" else ready).append(app)
+                (choose if self.status_for(app).mode == "build" else ready).append(app)
         return ready, choose
 
     def update_check_button(self) -> None:
@@ -1311,7 +1325,7 @@ class LauncherWindow(TrayMixin):
 
     def open_app(self, app_id: str) -> None:
         """Show the App page; the sidebar keeps the view it was opened from."""
-        if not any(app.id == app_id for app in self.apps):
+        if self.app_by_id(app_id) is None:
             return
         if self.pages.currentWidget() is not self.app_page:
             self.list_scroll = self.scroll_area.verticalScrollBar().value()
@@ -1388,7 +1402,7 @@ class LauncherWindow(TrayMixin):
 
     def app_added(self, app_id: str, warning: str) -> None:
         self.catalog_changed()
-        app = next((app for app in self.apps if app.id == app_id), None)
+        app = self.app_by_id(app_id)
         if self.pages.currentWidget() is self.add_page:
             self.open_app(app_id)  # not when the user left the page while the file was copied
         if app is not None:
@@ -1398,7 +1412,7 @@ class LauncherWindow(TrayMixin):
     def app_added_install(self, app_id: str, warning: str) -> None:
         """Add the app, then install it straight away ("Add and install")."""
         self.catalog_changed()
-        if not any(app.id == app_id for app in self.apps):
+        if self.app_by_id(app_id) is None:
             return
         if self.pages.currentWidget() is self.add_page:
             self.open_app(app_id)
@@ -1424,7 +1438,7 @@ class LauncherWindow(TrayMixin):
         dialog.deleteLater()
 
     def has_update(self, app_id: str) -> bool:
-        app = next((app for app in self.apps if app.id == app_id), None)
+        app = self.app_by_id(app_id)
         if app is not None and app.hold_updates:
             return False
         installed, release = self.installed.get(app_id), self.releases.get(app_id)
@@ -1510,7 +1524,9 @@ class LauncherWindow(TrayMixin):
         self.refresh()
 
     def launch_app(self, app_id: str) -> None:
-        app = next(app for app in self.apps if app.id == app_id)
+        app = self.app_by_id(app_id)
+        if app is None:
+            return
         installed = self.installed.get(app_id)
         if installed is None:
             self.scan_installed()
@@ -1586,7 +1602,7 @@ class LauncherWindow(TrayMixin):
 
     def page_failure(self, page: AppPage | None) -> str:
         """The dialog title for a task an App page started without naming its failure."""
-        app = next((app for app in self.apps if page is not None and app.id == page.app_id), None)
+        app = self.app_by_id(page.app_id if page is not None else None)
         name = app.name if app is not None else "the app"
         kinds = {
             "build": f"Couldn't check the builds for {name}",
@@ -1597,7 +1613,7 @@ class LauncherWindow(TrayMixin):
 
     def check_releases(self, app_id: str, page: AppPage | None = None) -> None:
         """A full release check of one app, even an uninstalled one (never downloads the app)."""
-        app = next((app for app in self.apps if app.id == app_id), None)
+        app = self.app_by_id(app_id)
         if app is None or self.busy:
             return
 
@@ -1619,8 +1635,8 @@ class LauncherWindow(TrayMixin):
 
     def create_shortcut(self, app_id: str) -> None:
         """Write the menu entry off the Qt thread: it may start the app's runtime to read it."""
-        app = next(app for app in self.apps if app.id == app_id)
-        if self.menu_task is not None:
+        app = self.app_by_id(app_id)
+        if app is None or self.menu_task is not None:
             return
         self.menu_app = app
         self.footer.setText(f"Creating menu shortcut for {app.name}…")
@@ -1644,7 +1660,7 @@ class LauncherWindow(TrayMixin):
 
     def app_running(self, app_id: str) -> bool:
         """Whether an app AppGlider installed is running now, however it was started."""
-        app = next((app for app in self.apps if app.id == app_id), None)
+        app = self.app_by_id(app_id)
         installed = self.installed.get(app_id)
         if app is None or installed is None or not installed.managed:
             return False
@@ -1655,7 +1671,7 @@ class LauncherWindow(TrayMixin):
 
     def offer_force_close(self, app_id: str, message: str) -> None:
         """An action stopped because the app is running: say so, and offer to force close it."""
-        app = next((app for app in self.apps if app.id == app_id), None)
+        app = self.app_by_id(app_id)
         if app is None:
             return
         box = MessageBox(
@@ -1700,7 +1716,7 @@ class LauncherWindow(TrayMixin):
 
     def force_close_app(self, app_id: str) -> None:
         """Ask, then close every process of the app off the Qt thread (it may wait seconds)."""
-        app = next((app for app in self.apps if app.id == app_id), None)
+        app = self.app_by_id(app_id)
         if app is None or self.force_task is not None:
             return
         box = MessageBox(
@@ -2224,13 +2240,13 @@ class LauncherWindow(TrayMixin):
     def checkable_app(self, app_id: str) -> App | None:
         if app_id not in self.installed:
             return None
-        app = next((app for app in self.apps if app.id == app_id), None)
+        app = self.app_by_id(app_id)
         # An app added from a file has no repository: it is never checked.
         return None if app is None or app.manual else app
 
     def release_check_started(self, app_id: str) -> None:
-        if self.task is None:
-            app = next(app for app in self.apps if app.id == app_id)
+        app = self.app_by_id(app_id)
+        if self.task is None and app is not None:
             self.footer.setText(f"Checking releases for {app.name}…")
         self.refresh()
 
@@ -2239,7 +2255,7 @@ class LauncherWindow(TrayMixin):
     ) -> None:
         self.show_moves()
         if result is None:
-            app = next((app for app in self.apps if app.id == app_id), None)
+            app = self.app_by_id(app_id)
             if app and app.build_variant == variant:
                 self.release_errors[app.id] = error
         else:
@@ -2323,8 +2339,8 @@ class LauncherWindow(TrayMixin):
             self.notify_when_idle()
 
     def install_app(self, app_id: str) -> None:
-        app = next(app for app in self.apps if app.id == app_id)
-        if app.manual:
+        app = self.app_by_id(app_id)
+        if app is None or app.manual:
             return
         installed = self.installed.get(app_id)
 
@@ -2461,7 +2477,7 @@ class LauncherWindow(TrayMixin):
 
     def replace_file(self, app_id: str) -> None:
         """Ask for a newer AppImage and make it the app's file; the old one stays for Roll back."""
-        app = next((app for app in self.apps if app.id == app_id), None)
+        app = self.app_by_id(app_id)
         if app is None or not app.manual or self.busy:
             return
         path, _ = QFileDialog.getOpenFileName(
@@ -2502,8 +2518,8 @@ class LauncherWindow(TrayMixin):
         )
 
     def rollback_app(self, app_id: str) -> None:
-        app = next(app for app in self.apps if app.id == app_id)
-        if self.busy:
+        app = self.app_by_id(app_id)
+        if app is None or self.busy:
             return
         if self.app_running(app_id):
             self.offer_force_close(
@@ -2547,8 +2563,8 @@ class LauncherWindow(TrayMixin):
 
     def remove_app(self, app_id: str) -> None:
         """Uninstall the app's file. A GitHub app stays in the library unless asked otherwise."""
-        app = next(app for app in self.apps if app.id == app_id)
-        if self.busy:
+        app = self.app_by_id(app_id)
+        if app is None or self.busy:
             return
         if self.app_running(app_id):
             self.offer_force_close(
@@ -2602,9 +2618,9 @@ class LauncherWindow(TrayMixin):
         )
 
     def forget_missing(self, app_id: str) -> None:
-        app = next(app for app in self.apps if app.id == app_id)
+        app = self.app_by_id(app_id)
         missing = self.missing.get(app_id)
-        if self.busy or missing is None:
+        if app is None or self.busy or missing is None:
             return
         if app.manual:
             accepted, _ = MessageBox.confirm(
@@ -2648,7 +2664,7 @@ class LauncherWindow(TrayMixin):
 
     def remove_from_library(self, app_id: str) -> None:
         """Remove a repository whose app is neither installed nor missing, after asking."""
-        app = next((app for app in self.apps if app.id == app_id), None)
+        app = self.app_by_id(app_id)
         if app is None or self.busy or app_id in self.installed or app_id in self.missing:
             return
         accepted, _ = MessageBox.confirm(
