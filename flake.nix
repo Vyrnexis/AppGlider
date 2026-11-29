@@ -75,7 +75,7 @@
 
           pythonImportsCheck = [ "appglider" ];
 
-          # The unit tests need a display and network; run them with
+          # Tests live outside `src` above and use offscreen Qt; run them in
           # `nix develop` instead (see devShells.default).
           doCheck = false;
 
@@ -110,6 +110,7 @@
               ps.pyside6
               ps.setuptools
               ps.mypy
+              ps.markdown
             ]))
             pkgs.ruff
           ];
