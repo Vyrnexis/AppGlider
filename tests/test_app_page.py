@@ -1297,6 +1297,10 @@ class AppPageTests(unittest.TestCase):
         )
         tagged = replace(release, url=release.url.replace("studio-v0.6", "v1%2B2"))
         self.assertEqual(release_page_url(tagged), "https://github.com/o/r/releases/tag/v1%2B2")
+        slashed = replace(release, url=release.url.replace("studio-v0.6", "studio/v0.6"))
+        self.assertEqual(
+            release_page_url(slashed), "https://github.com/o/r/releases/tag/studio/v0.6"
+        )
 
     def test_the_result_of_a_check_arrives_in_the_labels(self) -> None:
         info = self.release_info()

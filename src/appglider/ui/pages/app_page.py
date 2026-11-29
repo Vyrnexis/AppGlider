@@ -111,7 +111,8 @@ def format_date(day: str) -> str:
 def release_page_url(release: Release) -> str:
     """The release's page on GitHub, keeping the tag exactly as it appears in the download URL."""
     base, _, rest = release.url.partition("/releases/download/")
-    return f"{base}/releases/tag/{rest.split('/', 1)[0]}"
+    # The file name has no "/", but the tag before it may.
+    return f"{base}/releases/tag/{rest.rsplit('/', 1)[0]}"
 
 
 # Tags GitHub renders in release notes. Qt's Markdown reader hides everything after any raw
