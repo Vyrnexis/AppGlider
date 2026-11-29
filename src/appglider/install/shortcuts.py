@@ -98,7 +98,11 @@ class ShortcutsMixin:
         def _owned(self, app: App, path: Path) -> Path: ...
 
     def _remove_dangling_shortcuts(self, removed: list[Path]) -> list[str]:
-        """Delete menu entries, such as an app's own, that launch a removed AppImage."""
+        """Delete AppGlider's menu entries that launch a removed AppImage.
+
+        Entries without the X-AppGlider marker belong to someone else and are left alone,
+        even when they launch the removed file.
+        """
         targets = {str(path) for path in removed}
         errors: list[str] = []
         try:
@@ -110,6 +114,8 @@ class ShortcutsMixin:
                 if entry.is_symlink() or not entry.is_file():
                     continue
                 lines = entry.read_text().splitlines()
+                if "X-AppGlider=true" not in lines:
+                    continue
                 command = next(shlex.split(line[5:]) for line in lines if line.startswith("Exec="))
             except (OSError, ValueError, StopIteration):
                 continue
