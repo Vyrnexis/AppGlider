@@ -1,0 +1,10 @@
+build/
+dist/
+nimcache/
+*.out
+/appglider_cli
+/appglider
+.claude/
+AGENTS.md
+HANDOFF.md
+CLAUDE.md
