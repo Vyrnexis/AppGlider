@@ -27,6 +27,7 @@ from appglider.github.download import download, latest_release
 from appglider.github.versions import Cancelled, architecture, version_key
 from appglider.install import library as library_module
 from appglider.install.appimage import appimagelauncher_folder, check_appimage
+from appglider.install.launch_options import LaunchOptions
 from appglider.install.library import (
     AppRunning,
     Installed,
@@ -853,6 +854,44 @@ class LibraryTests(unittest.TestCase):
                 self.library.launch(APP, installed)
         self.assertEqual(log.stat().st_size, 6 * 1024 * 1024)
         self.assertFalse(log.with_name(log.name + ".1").exists())
+
+    def test_terminal_apps_launch_through_the_desktop(self) -> None:
+        installed = self.install("1.0.0")
+        self.library.set_launch_options(APP.id, LaunchOptions(("--flag",), (("THEME", "dark"),)))
+
+        def launch(desktop: str) -> MagicMock:
+            with (
+                patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": desktop}),
+                patch("appglider.install.shortcuts.shutil.which", lambda tool: f"/usr/bin/{tool}"),
+                patch("appglider.install.library.subprocess.Popen") as spawn,
+            ):
+                spawn.return_value.poll.return_value = None
+                self.library.processes.clear()
+                self.library.launch(APP, installed)
+                return spawn
+
+        self.assertEqual(launch("KDE").call_args.args[0][0], str(installed.path))  # no metadata
+        stamp = self.library._stamp(installed.path)
+        groups = {"Desktop Entry": {"Exec": "ms %F", "Terminal": "true"}}
+        self.library.save_desktop_metadata(APP, (stamp, groups))
+
+        entry = self.library.data_dir / "launch" / f"{APP.id}.desktop"
+        self.assertEqual(
+            launch("KDE").call_args.args[0], ["/usr/bin/kioclient", "exec", str(entry)]
+        )
+        self.assertEqual(launch("GNOME").call_args.args[0], ["/usr/bin/gio", "launch", str(entry)])
+        text = entry.read_text()
+        self.assertIn("Terminal=true", text)
+        self.assertIn('"THEME=dark"', text)
+        self.assertIn(f'"{installed.path}" "--flag"', text)
+        self.assertEqual(entry.stat().st_mode & 0o777, 0o700)
+
+        self.library.processes.clear()
+        with patch("appglider.install.shortcuts.shutil.which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "runs in a terminal"):
+                self.library.launch(APP, installed)
+        self.library.remove(APP)
+        self.assertFalse(entry.exists())
 
     def test_other_changes_succeed_while_a_download_is_in_progress(self) -> None:
         data = appimage_bytes(b"slow")

@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -493,6 +494,45 @@ class ShortcutsMixin:
         text = shortcut_text(app, path, icon, self._desktop_metadata(app, path), options, name)
         atomic_bytes(shortcut, text.encode())
         return name
+
+    def terminal_launch(self, app: App, path: Path, options: LaunchOptions) -> list[str] | None:
+        """The command that opens a terminal app the way its menu entry would, else None.
+
+        Apps whose own entry says Terminal=true get a private entry in AppGlider's data
+        folder, run by the desktop, so they open in the terminal the desktop is set to use.
+        """
+        metadata = self._desktop_metadata(app, path)
+        if metadata is None or not metadata.terminal:
+            return None
+        runner = desktop_runner(dict(os.environ))
+        if runner is None:
+            raise ValueError(TERMINAL_HELP.format(name=app.name))
+        entry = self.data_dir / "launch" / f"{app.id}.desktop"
+        if entry.parent.is_symlink() or entry.is_symlink():
+            raise OSError("The launch entry path is a symbolic link; it was left untouched.")
+        entry.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        text = shortcut_text(app, path, self.icon_path(app), metadata, options)
+        atomic_bytes(entry, text.encode())
+        entry.chmod(0o700)  # KDE runs only entries outside the menu that are executable
+        return [*runner, str(entry)]
+
+
+TERMINAL_HELP = (
+    "{name} runs in a terminal, and AppGlider found no desktop tool to open one. "
+    "Add it to the app menu and open it from there."
+)
+
+
+def desktop_runner(environment: dict[str, str]) -> list[str] | None:
+    """The desktop's own tool for running an entry, so Terminal=true uses its terminal."""
+    desktops = environment.get("XDG_CURRENT_DESKTOP", "").upper().split(":")
+    if "KDE" in desktops:
+        for tool in ("kioclient", "kioclient6", "kioclient5"):
+            if found := shutil.which(tool):
+                return [found, "exec"]
+    if found := shutil.which("gio"):
+        return [found, "launch"]
+    return None
 
 
 def exec_target(command: list[str]) -> str:

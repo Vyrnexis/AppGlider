@@ -102,6 +102,11 @@ either way `library/sort` is then removed.
   `ai.storyteller.solidcraft.desktop`. AppGlider does not create or edit these. When you
   uninstall the app, any entry in your applications folder whose command is one of the
   removed AppImages is deleted; entries for other programs are untouched.
+- **Launch** runs an app whose details say `Terminal=true` through the desktop: AppGlider
+  writes the same entry, with the app's launch options, to `launch/<app>.desktop` (mode 0700, as
+  KDE runs only executable entries outside the menu) and runs it with `kioclient exec` on KDE or
+  `gio launch` elsewhere, so the desktop opens it in its own terminal. The file goes with the app
+  on uninstall.
 
 ## Tray and single instance
 

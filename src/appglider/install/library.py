@@ -440,12 +440,18 @@ class Library(ManualFilesMixin):
             if app is not None and app.manual:
                 self._discard_manual_files(app, stale)
 
+    def _discard_desktop_files(self, app_id: str) -> None:
+        """Drop the saved desktop details and the private launch entry of an app."""
+        for folder, name in (("desktop", f"{app_id}.json"), ("launch", f"{app_id}.desktop")):
+            with contextlib.suppress(OSError):
+                if not (self.data_dir / folder).is_symlink():
+                    (self.data_dir / folder / name).unlink(missing_ok=True)
+
     def _forget(self, app_id: str, records: dict[str, Installed]) -> None:
         # Called with the lock held. Only the record and AppGlider's own files about it go.
         stale = records.pop(app_id)
         self._save(records)
-        with contextlib.suppress(OSError):
-            (self.data_dir / "desktop" / f"{app_id}.json").unlink(missing_ok=True)
+        self._discard_desktop_files(app_id)
         shortcut = self.desktop_dir / f"appglider-{app_id}.desktop"
         with contextlib.suppress(OSError):
             if self._owned_shortcut(shortcut):
@@ -710,9 +716,13 @@ class Library(ManualFilesMixin):
         with contextlib.suppress(OSError):
             if log.stat().st_size > MAX_LOG_BYTES:
                 os.replace(log, log.with_name(log.name + ".1"))
+        # A terminal app goes through the desktop, which opens it in the user's terminal.
+        command = self.terminal_launch(app, installed.path, options)
+        if command is not None:
+            environment = clean_environment()  # the entry carries the app's own variables
         with log.open("ab") as output:
             process = subprocess.Popen(
-                [str(installed.path), *options.arguments],
+                command or [str(installed.path), *options.arguments],
                 cwd=installed.path.parent,
                 env=environment,
                 stdin=subprocess.DEVNULL,
@@ -1383,8 +1393,7 @@ class Library(ManualFilesMixin):
                 self._save_update_hold(app.id, False)
             except (OSError, ValueError) as error:
                 errors.append(str(error))
-            with contextlib.suppress(OSError):
-                self._metadata_path(app).unlink(missing_ok=True)
+            self._discard_desktop_files(app.id)
             shortcut = self.desktop_dir / f"appglider-{app.id}.desktop"
             try:
                 if self._owned_shortcut(shortcut):
