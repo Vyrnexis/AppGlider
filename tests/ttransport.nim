@@ -1,0 +1,317 @@
+## Tests of github/transport: framing (Content-Length, chunked, read-to-close),
+## size caps, timeouts, head limits and TLS failures, against the fake server
+## (plain http, test builds only) and raw local sockets.
+
+import std/[httpcore, nativesockets, net, os, posix, strutils, times, unittest]
+import appglider/github/transport
+import ./fakegithub
+
+var fake = startFake()
+
+type Got = object
+  code: int
+  headers: HttpHeaders
+  body: string
+  chunks: int
+
+proc request(path: string, meth = "GET", maxBody = -1'i64, ioMs = 3000,
+             port = 0, host = "127.0.0.1", secure = false): Request =
+  Request(secure: secure, host: host, port: (if port != 0: port else: fake.port),
+          target: "/" & path, meth: meth, headers: @[("User-Agent", "test")],
+          connectTimeoutMs: 1000, ioTimeoutMs: ioMs, maxBody: maxBody)
+
+proc fetch(req: Request): Got =
+  var body = ""
+  var chunks = 0
+  let answer = stream(req, nil, proc (data: openArray[char]) =
+    inc chunks
+    for ch in data: body.add ch)
+  Got(code: answer.code, headers: answer.headers, body: body, chunks: chunks)
+
+proc fetch(path: string, meth = "GET", maxBody = -1'i64, ioMs = 3000): Got =
+  fetch(request(path, meth, maxBody, ioMs))
+
+proc failure(req: Request): ref CatchableError =
+  ## The error a request raises (checks that there is one).
+  try:
+    discard fetch(req)
+  except CatchableError as e:
+    return e
+  nil
+
+template route(key: string, replies: varargs[Reply]) =
+  fake.route(key, replies)
+
+suite "framing":
+  setup:
+    fake.clearRoutes()
+
+  test "a Content-Length body arrives with case-insensitive headers":
+    route "h/x", reply(200, repeat('a', 40_000), {"X-Thing": "yes"})
+    let got = fetch("h/x")
+    check got.code == 200
+    check got.body.len == 40_000
+    check got.chunks >= 3  # delivered piece by piece
+    check got.headers["x-thing"] == "yes"
+    check got.headers["CONTENT-LENGTH"] == "40000"
+
+  test "the request line, Host and Connection headers":
+    route "h/x", reply(200, "ok")
+    discard fetch("h/x?q=1")
+    let seen = fake.requests[0]
+    check seen.target == "/x?q=1"
+    check seen.header("host") == "127.0.0.1:" & $fake.port
+    check seen.header("connection") == "close"
+    check seen.header("accept-encoding") == "identity"
+    check seen.header("user-agent") == "test"
+
+  test "chunked encoding, extensions and trailers":
+    route "h/c", reply(raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" &
+      "5\r\nhello\r\n6;ext=1\r\n world\r\nA\r\n0123456789\r\n0\r\nX-Trailer: a\r\n\r\n")
+    check fetch("h/c").body == "hello world0123456789"
+
+  test "chunked encoding split at every byte":
+    let raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
+    route "h/c", reply(raw = raw, pauseAt = 41, pauseMs = 50)
+    check fetch("h/c").body == "abc"
+
+  test "damaged chunked bodies are errors":
+    let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    for body in ["zz\r\nabc\r\n0\r\n\r\n",       # bad size
+                 "3\r\nabcXX0\r\n\r\n",          # no CRLF after the data
+                 "5\r\nabc",                     # ends inside a chunk
+                 "3\r\nabc\r\n",                 # ends before the last chunk
+                 "\r\n", "fffffffffffffffff\r\n"]:
+      route "h/c", reply(raw = head & body)
+      let error = failure(request("h/c"))
+      check error != nil
+      check error of TransportError
+
+  test "a short Content-Length body is an error":
+    route "h/s", reply(200, "0123456789", cutAfter = 4)
+    let error = failure(request("h/s"))
+    check error of TransportError
+    check not TransportError(error[]).timedOut
+    check "closed before the whole answer" in error.msg
+
+  test "a body without a length ends with the connection":
+    route "h/n", reply(200, "until close", noLength = true)
+    check fetch("h/n").body == "until close"
+
+  test "an empty body and HEAD, 204 and 304 read nothing":
+    route "h/e", reply(200, "")
+    check fetch("h/e").body == ""
+    route "HEAD h/x", reply(200, "abcdef")
+    var got = fetch("h/x", "HEAD")
+    check got.body == "" and got.chunks == 0
+    check got.headers["Content-Length"] == "6"
+    route "h/204", reply(204, "")
+    route "h/304", reply(304, noLength = true)
+    check fetch("h/204").code == 204
+    check fetch("h/304").code == 304
+
+  test "100 Continue answers are skipped":
+    route "h/x", reply(raw = "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi")
+    let got = fetch("h/x")
+    check got.code == 200 and got.body == "hi"
+
+  test "folded header lines are joined":
+    route "h/x", reply(raw = "HTTP/1.1 200 OK\r\nX-Long: one\r\n  two\r\nContent-Length: 0\r\n\r\n")
+    check fetch("h/x").headers["x-long"] == "one two"
+
+  test "contradicting or malformed Content-Length headers are errors":
+    for headers in ["Content-Length: 3\r\nContent-Length: 4\r\n", "Content-Length: -1\r\n",
+                    "Content-Length: abc\r\n", "Content-Length: 99999999999999999999\r\n"]:
+      route "h/x", reply(raw = "HTTP/1.1 200 OK\r\n" & headers & "\r\nabcd")
+      check failure(request("h/x")) of TransportError
+    route "h/x", reply(raw = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nhi")
+    check fetch("h/x").body == "hi"
+
+  test "an answer that is not HTTP is an error":
+    for raw in ["garbage\r\n\r\n", "HTTP/2 200\r\n\r\n", "HTTP/1.1 20x OK\r\n\r\n", "\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nbad header line\r\n\r\n"]:
+      route "h/x", reply(raw = raw)
+      check failure(request("h/x")) of TransportError
+
+  test "callbacks decide about the body and their errors pass through":
+    route "h/x", reply(200, "abcdef")
+    var chunks = 0
+    discard stream(request("h/x"), proc (code: int, h: HttpHeaders): bool = false,
+                   proc (data: openArray[char]) = inc chunks)
+    check chunks == 0
+    expect(ValueError):
+      discard stream(request("h/x"), proc (code: int, h: HttpHeaders): bool =
+        raise newException(ValueError, "head"), nil)
+    expect(KeyError):
+      discard stream(request("h/x"), nil, proc (data: openArray[char]) =
+        raise newException(KeyError, "chunk"))
+
+  test "malformed requests are refused before connecting":
+    for target in ["x\r\nHost: evil", "x y"]:
+      var req = request("h/x")
+      req.target = "/" & target
+      expect(ValueError): discard fetch(req)
+    var req = request("h/x")
+    req.headers = @[("X-A", "b\r\nX-B: c")]
+    expect(ValueError): discard fetch(req)
+    req = request("h/x")
+    req.meth = "POST"
+    expect(ValueError): discard fetch(req)
+    check fake.requests.len == 0
+
+suite "size caps":
+  setup:
+    fake.clearRoutes()
+
+  test "a declared length above the cap is refused before any byte is read":
+    route "h/big", reply(200, repeat('x', 5000))
+    var delivered = 0
+    expect(ResponseTooLarge):
+      discard stream(request("h/big", maxBody = 1000), nil,
+                     proc (data: openArray[char]) = delivered += data.len)
+    check delivered == 0
+
+  test "a chunked body is cut at the cap without overshoot":
+    var raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    for _ in 1 .. 50: raw.add "64\r\n" & repeat('y', 100) & "\r\n"
+    raw.add "0\r\n\r\n"
+    route "h/big", reply(raw = raw)
+    var delivered = 0
+    expect(ResponseTooLarge):
+      discard stream(request("h/big", maxBody = 1234), nil,
+                     proc (data: openArray[char]) = delivered += data.len)
+    check delivered <= 1234
+    check delivered > 0
+
+  test "a body without a length is cut at the cap without overshoot":
+    route "h/big", reply(200, repeat('z', 100_000), noLength = true)
+    var delivered = 0
+    expect(ResponseTooLarge):
+      discard stream(request("h/big", maxBody = 40_000), nil,
+                     proc (data: openArray[char]) = delivered += data.len)
+    check delivered <= 40_000
+
+  test "a body exactly at the cap is accepted":
+    route "h/ok", reply(200, repeat('x', 1000))
+    check fetch("h/ok", maxBody = 1000).body.len == 1000
+    route "h/c", reply(raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3e8\r\n" &
+      repeat('x', 1000) & "\r\n0\r\n\r\n")
+    check fetch("h/c", maxBody = 1000).body.len == 1000
+
+  test "other answers are cut quietly at 64 KiB":
+    route "h/e", reply(404, repeat('e', 200_000))
+    let got = fetch("h/e", maxBody = 10)
+    check got.code == 404
+    check got.body.len == errorBodyCap
+    route "h/m", reply(503, repeat('e', 200_000), noLength = true)
+    check fetch("h/m").body.len == errorBodyCap
+
+suite "timeouts":
+  setup:
+    fake.clearRoutes()
+
+  test "a stalled body times out":
+    route "h/s", reply(raw = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc",
+                       pauseAt = 41, pauseMs = 2000)
+    let started = epochTime()
+    let error = failure(request("h/s", ioMs = 300))
+    check error of TransportError
+    check TransportError(error[]).timedOut
+    check epochTime() - started < 1.5
+
+  test "a server that never answers times out":
+    route "h/s", reply(200, "late", delayMs = 2000)
+    let started = epochTime()
+    let error = failure(request("h/s", ioMs = 300))
+    check error of TransportError
+    check TransportError(error[]).timedOut
+    check epochTime() - started < 1.5
+
+  test "a connection that is refused fails at once and is not a timeout":
+    let s = newSocket()
+    s.bindAddr(Port(0), "127.0.0.1")
+    let dead = int(s.getLocalAddr()[1])
+    s.close()
+    let started = epochTime()
+    let error = failure(request("h/x", port = dead))
+    check error of TransportError
+    check not TransportError(error[]).timedOut
+    check epochTime() - started < 1
+
+  test "a connect that cannot complete times out":
+    # A listener whose queue is full ignores further connection attempts.
+    let server = newSocket()
+    server.setSockOpt(OptReuseAddr, true)
+    server.bindAddr(Port(0), "127.0.0.1")
+    server.listen(1)
+    let port = int(server.getLocalAddr()[1])
+    var fillers: seq[SocketHandle]
+    for _ in 1 .. 6:
+      let fd = createNativeSocket()
+      fd.setBlocking(false)
+      var address: Sockaddr_in
+      address.sin_family = TSa_Family(AF_INET)
+      address.sin_port = posix.htons(uint16(port))
+      address.sin_addr.s_addr = posix.htonl(INADDR_LOOPBACK)
+      discard connect(fd, cast[ptr SockAddr](addr address), SockLen(sizeof(address)))
+      fillers.add fd
+    sleep(100)
+    var req = request("h/x", port = port)
+    req.connectTimeoutMs = 400
+    let started = epochTime()
+    let error = failure(req)
+    let took = epochTime() - started
+    for fd in fillers: fd.close()
+    server.close()
+    check error of TransportError
+    check TransportError(error[]).timedOut
+    check took >= 0.3 and took < 2
+
+  test "the TLS handshake with a silent server times out":
+    let server = newSocket()
+    server.bindAddr(Port(0), "127.0.0.1")
+    server.listen()
+    let port = int(server.getLocalAddr()[1])
+    var req = request("x", port = port, ioMs = 400, secure = true)
+    let started = epochTime()
+    let error = failure(req)
+    server.close()
+    check error of TransportError
+    check TransportError(error[]).timedOut
+    check epochTime() - started < 3
+
+  test "TLS to a plain http server fails":
+    route "h/x", reply(200, "plain")
+    let error = failure(request("h/x", secure = true, ioMs = 1000))
+    check error of TransportError
+    check "TLS" in error.msg
+
+suite "head limits":
+  setup:
+    fake.clearRoutes()
+
+  test "the whole head is capped":
+    var raw = "HTTP/1.1 200 OK\r\n"
+    for i in 1 .. 100: raw.add "X-Pad-" & $i & ": " & repeat('p', 1000) & "\r\n"
+    raw.add "Content-Length: 0\r\n\r\n"
+    route "h/x", reply(raw = raw)
+    let error = failure(request("h/x"))
+    check error of TransportError
+    check "too large" in error.msg
+
+  test "one line is capped":
+    route "h/x", reply(raw = "HTTP/1.1 200 OK\r\nX-Long: " & repeat('l', 20_000) &
+      "\r\nContent-Length: 0\r\n\r\n")
+    check "too long" in failure(request("h/x")).msg
+
+  test "the number of headers is capped":
+    var raw = "HTTP/1.1 200 OK\r\n"
+    for i in 1 .. 250: raw.add "X-" & $i & ": 1\r\n"
+    route "h/x", reply(raw = raw & "Content-Length: 0\r\n\r\n")
+    check "too many headers" in failure(request("h/x")).msg
+
+  test "a head that never ends is cut off":
+    route "h/x", reply(raw = "HTTP/1.1 200 OK\r\n" & repeat("X-A: b\r\n", 8000))
+    check failure(request("h/x")) of TransportError
+
+fake.stopFake()

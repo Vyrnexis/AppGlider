@@ -1,0 +1,699 @@
+## Tests of github/icons: SVG security checks, PNG/SVG normalisation, and
+## bounded repository icon discovery via API trees and public web listings.
+##
+## Skipped Python test cases from tests/test_icons.py:
+## - test_changed_icon_files_are_read_again_despite_the_pixmap_cache: GUI-only
+##   (tests Qt's QPixmap cache `icon_pixmap`).
+## - test_saved_icon_survives_restart_and_failed_replacement: tests
+##   `Library.set_icon`/`icon_path` (belongs to install/library.nim).
+## - test_unknown_and_symlinked_icon_locations_are_preserved: tests
+##   `Library.set_icon`/`icon_path` (belongs to install/library.nim).
+
+import std/[algorithm, json, monotimes, options, os, sequtils, sets, strutils, tables, times, unittest]
+import sdl3
+import sdl3_image as img
+import appglider/core/[cancel, catalog]
+import appglider/github/[http, icons]
+import ./fakegithub
+import ./helpers
+
+const
+  Svg =
+    """<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">""" &
+    """<path d="M0 0H64V64H0Z" fill="#39b3d7"/></svg>"""
+  PngMagic = "\x89PNG\r\n\x1a\n"
+
+var
+  fake = startFake()
+  fakeClockTicks: seq[float] = @[]
+  fakeClockIndex = 0
+  fakeNow = 1000.0
+
+proc statusClock(): float {.nimcall, gcsafe.} =
+  {.cast(gcsafe).}:
+    fakeNow
+
+proc scriptedMonoClock(): float {.nimcall, gcsafe.} =
+  {.cast(gcsafe).}:
+    if fakeClockIndex < fakeClockTicks.len:
+      result = fakeClockTicks[fakeClockIndex]
+      inc fakeClockIndex
+    else:
+      result = fakeClockTicks[^1]
+
+proc makePng(w, h: int, r, g, b, a: uint8): string =
+  let surf = createSurface(cint(w), cint(h), PIXELFORMAT_RGBA32)
+  assert surf != nil
+  defer: destroySurface(surf)
+  let details = getPixelFormatDetails(surf.format)
+  doAssert fillSurfaceRect(surf, nil, mapRGBA(details, nil, r, g, b, a))
+  let mem = ioFromDynamicMem()
+  assert mem != nil
+  defer: discard closeIO(mem)
+  doAssert img.savePNG_IO(surf, mem, false)
+  let sz = getIOSize(mem)
+  let ptrBuf = getPointerProperty(getIOProperties(mem), PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, nil)
+  result = newString(int(sz))
+  copyMem(addr result[0], ptrBuf, int(sz))
+
+proc makeAlphaPng(w, h: int): string =
+  ## Transparent canvas with a translucent coloured square in the middle.
+  let surf = createSurface(cint(w), cint(h), PIXELFORMAT_RGBA32)
+  assert surf != nil
+  defer: destroySurface(surf)
+  doAssert clearSurface(surf, 0, 0, 0, 0)
+  let details = getPixelFormatDetails(surf.format)
+  var box = Rect(x: cint(w div 4), y: cint(h div 4), w: cint(w div 2), h: cint(h div 2))
+  doAssert fillSurfaceRect(surf, addr box, mapRGBA(details, nil, 0x39, 0xb3, 0xd7, 0x80))
+  let mem = ioFromDynamicMem()
+  assert mem != nil
+  defer: discard closeIO(mem)
+  doAssert img.savePNG_IO(surf, mem, false)
+  let sz = getIOSize(mem)
+  let ptrBuf = getPointerProperty(getIOProperties(mem), PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, nil)
+  result = newString(int(sz))
+  copyMem(addr result[0], ptrBuf, int(sz))
+
+proc decodePng(data: string): tuple[w, h: int, surf: ptr Surface] =
+  let io = ioFromConstMem(unsafeAddr data[0], csize_t(data.len))
+  assert io != nil
+  let surf = img.loadPNG_IO(io)
+  discard closeIO(io)
+  assert surf != nil
+  (int(surf.w), int(surf.h), surf)
+
+proc pixelRgba(surf: ptr Surface, x, y: int): tuple[r, g, b, a: uint8] =
+  doAssert readSurfacePixel(surf, cint(x), cint(y), result.r, result.g, result.b, result.a)
+
+proc listingJson(items: seq[tuple[name, path, contentType: string]]): string =
+  var arr = newJArray()
+  for it in items:
+    arr.add %*{"name": it.name, "path": it.path, "contentType": it.contentType}
+  $(%*{"payload": {"codeViewTreeRoute": {"tree": {"items": arr}}}})
+
+proc quotePathLocal(path: string): string =
+  for c in path:
+    if c in {'A'..'Z', 'a'..'z', '0'..'9', '_', '.', '-', '~', '/'}: result.add c
+    else: result.add '%' & toHex(ord(c), 2)
+
+proc setupRepo(files: OrderedTable[string, string], repo = "owner/example-app",
+               overrideTree: Option[Reply] = none(Reply),
+               symlinkPaths: HashSet[string] = initHashSet[string]()) =
+  var entries = newJArray()
+  var dirs = initTable[string, seq[tuple[name, path, contentType: string]]]()
+  var seenChildren = initHashSet[string]()
+  dirs[""] = @[]
+  for path, data in files:
+    let mode = if path in symlinkPaths: "120000" else: "100644"
+    entries.add %*{"path": path, "sha": repeat('a', 40), "mode": mode, "type": "blob", "size": data.len}
+    fake.route("raw.githubusercontent.com/" & repo & "/HEAD/" & quotePathLocal(path), reply(200, data))
+    let parts = path.split('/')
+    var prefix = ""
+    for i, part in parts:
+      let full = if prefix.len == 0: part else: prefix & "/" & part
+      let kind = if i < parts.high: "directory" else: "file"
+      let key = prefix & "\0" & part
+      if key notin seenChildren:
+        seenChildren.incl key
+        if prefix notin dirs: dirs[prefix] = @[]
+        dirs[prefix].add (part, full, kind)
+      if kind == "directory" and full notin dirs:
+        dirs[full] = @[]
+      prefix = full
+  let treeReply =
+    if overrideTree.isSome: overrideTree.get
+    else: reply(200, $(%*{"tree": entries, "truncated": false}))
+  fake.route("api.github.com/repos/" & repo & "/git/trees/HEAD?recursive=1", treeReply)
+  for dirPath, rawItems in dirs:
+    var items = rawItems
+    items.sort(proc (a, b: tuple[name, path, contentType: string]): int = cmp(a.name, b.name))
+    let routeKey =
+      if dirPath.len == 0: "github.com/" & repo & "/tree/HEAD"
+      else: "github.com/" & repo & "/tree/HEAD/" & quotePathLocal(dirPath)
+    fake.route(routeKey, reply(200, listingJson(items)))
+
+proc setupEndless(strongOnPage: int, repo = "owner/example-app", maxPages = 45) =
+  ## Populates the deterministic priority-queue expansion of an endless 3-child tree,
+  ## placing `ExampleApp.png` on the `strongOnPage`-th opened page (1-based).
+  var queue: seq[tuple[path: string, depth: int]] = @[("", 0)]
+  var opened = 0
+  while queue.len > 0 and opened < maxPages:
+    queue.sort(proc (a, b: tuple[path: string, depth: int]): int =
+      result = cmp(-folderPriority(a.path), -folderPriority(b.path))
+      if result == 0: result = cmp(a.depth, b.depth))
+    let (path, depth) = queue[0]
+    queue.delete(0)
+    inc opened
+    var items: seq[tuple[name, path, contentType: string]]
+    for name in ["assets", "icons", "images"]:
+      let child = if path.len == 0: name else: path & "/" & name
+      items.add (name, child, "directory")
+      if depth < 8 and worthOpening(child, depth):
+        queue.add (child, depth + 1)
+    if opened == strongOnPage:
+      items.add ("ExampleApp.png", "ExampleApp.png", "file")
+    let routeKey =
+      if path.len == 0: "github.com/" & repo & "/tree/HEAD"
+      else: "github.com/" & repo & "/tree/HEAD/" & quotePathLocal(path)
+    fake.route(routeKey, reply(200, listingJson(items)))
+  fake.route("raw.githubusercontent.com/" & repo & "/HEAD/ExampleApp.png", reply(200, Svg))
+
+template withIconClient(c, body: untyped) =
+  block:
+    fake.clearRoutes()
+    resetWalkTestLimits()
+    testListingPause = 0.0
+    fakeNow = 1000.0
+    let c = fake.newTestClient("")
+    c.status.setClock(statusClock)
+    try:
+      body
+    finally:
+      resetWalkTestLimits()
+      free(c)
+
+let custom = customApp("owner/example-app")
+
+let layout = {
+  "packaging/application.desktop": "[Desktop Entry]\nIcon=actual-app\n",
+  "assets/logo.svg": Svg.replace("39b3d7", "112233"),
+  "assets/linux/hicolor/512x512/apps/actual-app.svg": Svg,
+  "assets/screenshot.svg": Svg,
+}.toOrderedTable
+
+suite "normalisation and SVG security":
+  test "png and svg are normalised to bounded png":
+    let bigPng = makePng(1024, 1024, 0x39, 0xb3, 0xd7, 0xff)
+    for data in [Svg, bigPng]:
+      let png = normaliseIcon(data)
+      check png.startsWith(PngMagic)
+      let (w, h, surf) = decodePng(png)
+      defer: destroySurface(surf)
+      check max(w, h) == 512
+
+  test "the standard svg document type line is accepted":
+    let doctype =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" &
+      "<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\"" &
+      " \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n"
+    let png = normaliseIcon(doctype & Svg)
+    let (w, h, surf) = decodePng(png)
+    defer: destroySurface(surf)
+    check w == 512 and h == 512
+
+  test "processing instructions are dropped so no local file is read":
+    withTempRoot dir:
+      let css = dir / "local.css"
+      writeFile(css, "path { fill: #ff0000; }")
+      let stylesheet = "<?xml-stylesheet type=\"text/css\" href=\"" & css & "\"?>"
+      let declaration = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+      for data in [
+        stylesheet & Svg,
+        declaration & stylesheet & Svg,
+        declaration & "<?xpacket begin='' id='W5M0'?>" & Svg,
+      ]:
+        let png = normaliseIcon(data)
+        let (_, _, surf) = decodePng(png)
+        defer: destroySurface(surf)
+        check pixelRgba(surf, 256, 256) == (0x39'u8, 0xb3'u8, 0xd7'u8, 0xff'u8)
+      try:
+        discard normaliseIcon("<?xml-stylesheet href='x'" & Svg)
+        fail()
+      except ValueError as e:
+        check "malformed" in e.msg
+    # Removing one instruction must not leave another behind.
+    check withoutInstructions("<svg><<?a?>?xml-stylesheet href='x'?>") == "<svg>"
+
+  test "raster icons are shrunk but never enlarged and alpha is preserved":
+    for (side, expected) in [(32, 32), (1024, 512)]:
+      let source = makePng(side, side, 0x39, 0xb3, 0xd7, 0xff)
+      let png = normaliseIcon(source)
+      let (w, h, surf) = decodePng(png)
+      defer: destroySurface(surf)
+      check (w, h) == (expected, expected)
+      check pixelRgba(surf, expected div 2, expected div 2) == (0x39'u8, 0xb3'u8, 0xd7'u8, 0xff'u8)
+    # Non-square PNG keeps aspect ratio and transparency.
+    let alphaSrc = makeAlphaPng(1024, 512)
+    let alphaOut = normaliseIcon(alphaSrc)
+    let (aw, ah, asurf) = decodePng(alphaOut)
+    defer: destroySurface(asurf)
+    check (aw, ah) == (512, 256)
+    check pixelRgba(asurf, 0, 0).a == 0'u8
+    let mid = pixelRgba(asurf, 256, 128)
+    check mid.a == 0x80'u8 and mid.r == 0x39'u8 and mid.g == 0xb3'u8 and mid.b == 0xd7'u8
+
+  test "invalid, large and external resource images are rejected":
+    let invalid = [
+      "",
+      "not an image",
+      repeat('x', MaxIconBytes + 1),
+      Svg.replace("width=\"64\"", "width=\"100000\""),
+      Svg.replace("<path", "<image href=\"file:///etc/passwd\"/><path"),
+      Svg.replace("<path", "<image xlink:href=\"file:///etc/passwd\"/><path"),
+      Svg.replace("<path", "<image href=\"https://example.com/icon.png\"/><path"),
+      "<!DOCTYPE svg [<!ENTITY x \"hello\">]>" & Svg,
+      "<!DOCTYPE svg PUBLIC \"a\" \"b\" [<!ENTITY x \"hello\">]>" & Svg,
+      "<!DOCTYPE svg PUBLIC \"a\" \"b\"><!DOCTYPE svg [<!ENTITY x \"y\">]>" & Svg,
+      Svg.replace("<path", "<style>@import \"https://example.com/a.css\";</style><path"),
+      Svg.replace("fill=\"#39b3d7\"", "fill=\"url(file:///tmp/image)\""),
+      Svg.replace("<path", "<style><x/>@import url(\"/tmp/evil.css\");</style><path"),
+      Svg.replace("<path", "<style>@\\69mport \"/tmp/evil.css\";</style><path"),
+      Svg.replace("<path", "<path style=\"fill: u\\72l(/tmp/image)\"/><path"),
+      Svg.replace("<path", "<style>@&#x69;mport \"/tmp/evil.css\";</style><path"),
+      "\xFF\xFE<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+    ]
+    for data in invalid:
+      expect(ValueError):
+        discard normaliseIcon(data)
+    # Huge PNG dimensions in IHDR are refused before decoding.
+    var hugePng = makePng(8, 8, 1, 2, 3, 255)
+    hugePng[16] = '\x00'; hugePng[17] = '\x00'; hugePng[18] = '\x20'; hugePng[19] = '\x00' # 8192
+    try:
+      discard normaliseIcon(hugePng)
+      fail()
+    except ValueError as e:
+      check e.msg == "Icon dimensions must be between 1 and 4096 pixels."
+
+  test "shared shapes are accepted but repeated reuse is refused before drawing":
+    let shared = Svg.replace(
+      "<path",
+      "<defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#39b3d7\"/></linearGradient>" &
+      "<rect id=\"r\" width=\"8\" height=\"8\" fill=\"url(#g)\"/></defs>" &
+      "<use href=\"#r\"/><use href=\"#r\"/><path",
+    )
+    check normaliseIcon(shared).startsWith(PngMagic)
+    # Non-square SVG keeps aspect ratio and transparent canvas outside drawn shapes.
+    let wideSvg =
+      """<svg xmlns="http://www.w3.org/2000/svg" width="200" height="64">""" &
+      """<rect x="50" y="16" width="100" height="32" fill="#39b3d7"/></svg>"""
+    let widePng = normaliseIcon(wideSvg)
+    check not squarish(widePng)
+    let (ww, wh, wsurf) = decodePng(widePng)
+    defer: destroySurface(wsurf)
+    check (ww, wh) == (512, 164)
+    check pixelRgba(wsurf, 0, 0).a == 0'u8
+    check pixelRgba(wsurf, 256, 82) == (0x39'u8, 0xb3'u8, 0xd7'u8, 0xff'u8)
+    # Each level uses the one before it four times: 4**12 copies from a tiny file.
+    var levels = @["<g id=\"l0\"><rect width=\"1\" height=\"1\"/></g>"]
+    for depth in 1 .. 12:
+      let uses = repeat("<use href=\"#l" & $(depth - 1) & "\"/>", 4)
+      levels.add "<g id=\"l" & $depth & "\">" & uses & "</g>"
+    let bomb =
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><defs>" &
+      levels.join("") &
+      "</defs><use href=\"#l12\"/></svg>"
+    let flat = Svg.replace(
+      "<path", "<rect id=\"r\" width=\"1\" height=\"1\"/>" & repeat("<use href=\"#r\"/>", 65) & "<path"
+    )
+    for data in [bomb, flat]:
+      let started = getMonoTime()
+      try:
+        discard normaliseIcon(data)
+        fail()
+      except ValueError as e:
+        check "repeats" in e.msg
+      check (getMonoTime() - started).inMilliseconds < 1000
+
+suite "repository icon discovery":
+  test "with plenty of allowance one api request lists files and images come from raw":
+    withIconClient(c):
+      var files = layout
+      files["assets/linked-icon.svg"] = Svg
+      setupRepo(files, symlinkPaths = toHashSet(["assets/linked-icon.svg"]))
+      let result = discoverIcons(c, custom)
+      check result.mapIt(it.name) == [
+        "assets/linux/hicolor/512x512/apps/actual-app.svg",
+        "assets/logo.svg",
+      ]
+      check result.allIt(it.png.startsWith(PngMagic))
+      let reqs = fake.requests
+      let apiReqs = reqs.filterIt(it.host == "api.github.com")
+      let webReqs = reqs.filterIt(it.host == "github.com")
+      let rawReqs = reqs.filterIt(it.host == "raw.githubusercontent.com")
+      check apiReqs.len == 1
+      check "/repos/owner/example-app/git/trees/HEAD" in apiReqs[0].target
+      check webReqs.len == 0
+      let readPaths = rawReqs.mapIt(it.target)
+      check not readPaths.anyIt("linked-icon.svg" in it)
+      check not readPaths.anyIt("screenshot.svg" in it)
+
+  test "the web walk finds the same icons without any api request":
+    let cases = [
+      ("low allowance", true, none(Reply)),
+      ("rate limited", false, some(reply(429, "", {"Retry-After": "60"}))),
+      ("too big for the listing", false, some(reply(200, """{"tree": [], "truncated": true}"""))),
+      ("unusable listing", false, some(reply(200, "[]"))),
+    ]
+    for (label, quotaLow, treeOverride) in cases:
+      withIconClient(c):
+        if quotaLow:
+          c.status.observeHeaders([
+            ("X-RateLimit-Remaining", "5"),
+            ("X-RateLimit-Limit", "60"),
+            ("X-RateLimit-Reset", "2000"),
+          ])
+        setupRepo(layout, overrideTree = treeOverride)
+        let result = discoverIcons(c, custom)
+        check result.mapIt(it.name) == [
+          "assets/linux/hicolor/512x512/apps/actual-app.svg",
+          "assets/logo.svg",
+        ]
+        check fake.requests.anyIt(it.host == "github.com")
+        if quotaLow:
+          check not fake.requests.anyIt(it.host == "api.github.com")
+
+  test "reverse dns icon names and project names decide the ranking":
+    withIconClient(c):
+      let files = {
+        "app.desktop": "[Desktop Entry]\nIcon=ai.vendor.example-app\n",
+        "assets/icons/zzz-logo.png": Svg,
+        "assets/icons/ai.vendor.example-app.svg": Svg,
+        "assets/icons/example-app-icon.svg": Svg,
+        "assets/icons/aaa-icon.svg": Svg,
+      }.toOrderedTable
+      setupRepo(files)
+      let result = discoverIcons(c, custom)
+      let names = result.mapIt(it.name)
+      check names[0] == "assets/icons/ai.vendor.example-app.svg"  # declared name
+      check names[1] == "assets/icons/example-app-icon.svg"       # matches the project
+    withIconClient(c):
+      let plain = {
+        "assets/icons/zzz-logo.png": Svg,
+        "assets/icons/example-app-icon.svg": Svg,
+        "assets/icons/aaa-icon.svg": Svg,
+      }.toOrderedTable
+      setupRepo(plain)
+      let result = discoverIcons(c, custom)
+      check result[0].name == "assets/icons/example-app-icon.svg"
+
+  test "images named after the project count and platform variants do not":
+    withIconClient(c):
+      var files = initOrderedTable[string, string]()
+      for name in [
+        "ExampleApp.svg",
+        "ExampleApp.png",
+        "ExampleApp_192px.png",
+        "ExampleApp_128px.png",
+        "ExampleApp_32px.png",
+        "ExampleApp-mac_128px.png",
+        "ExampleApp_about.svg",
+        "ExampleApp_gradient.svg",
+        "ExampleApp_192px_grayscale.png",
+        "ExampleAppTitle.png",
+        "unrelated.png",
+        "ams_icon.svg",
+      ]:
+        files["resources/images/" & name] = Svg
+      setupRepo(files)
+      let result = discoverIcons(c, custom)
+      let names = result.mapIt(it.name.rsplit('/', maxsplit = 1)[1])
+      check names[0 .. 2] == ["ExampleApp_192px.png", "ExampleApp_128px.png", "ExampleApp_32px.png"]
+      check "ExampleApp-mac_128px.png" notin names
+      check "ExampleApp_about.svg" notin names
+      check "ExampleApp_192px_grayscale.png" notin names
+      check "unrelated.png" notin names
+
+  test "preview build logos and non-square artwork come after the icon":
+    withIconClient(c):
+      let wide = Svg.replace("width=\"64\"", "width=\"200\"")
+      let files = {
+        "icons/insider/example_app.svg": Svg.replace("39b3d7", "ff8800"),
+        "icons/stable/example_app.svg": Svg,
+        "icons/corner_512.svg": wide,
+      }.toOrderedTable
+      setupRepo(files)
+      let result = discoverIcons(c, custom)
+      check result.mapIt(it.name) == ["icons/stable/example_app.svg", "icons/corner_512.svg"]
+
+  test "a very short project name does not match everything containing it":
+    withIconClient(c):
+      var files = initOrderedTable[string, string]()
+      for n in ["app", "happy", "map", "icon"]:
+        files["images/" & n & ".png"] = Svg
+      setupRepo(files, repo = "owner/app")
+      let found = discoverIcons(c, customApp("owner/app")).mapIt(it.name)
+      check found == ["images/icon.png"]  # "app" is too short to count as a name
+
+  test "bad candidates are bounded and missing images are skipped":
+    withIconClient(c):
+      var files = initOrderedTable[string, string]()
+      for n in 0 ..< 20:
+        files["assets/icon-" & $n & ".png"] = "broken" & char(n)
+      setupRepo(files)
+      let result = discoverIcons(c, custom)
+      check result.len == 0
+      check fake.requests.filterIt(it.host == "api.github.com").len == 1
+      check fake.requests.filterIt(it.host == "raw.githubusercontent.com").len == 8
+    withIconClient(c):
+      let files = {"assets/icon.svg": Svg, "assets/icon-b.svg": Svg}.toOrderedTable
+      setupRepo(files)
+      check discoverIcons(c, custom).len == 2
+
+  test "a broken image does not hide a good one with the same name":
+    withIconClient(c):
+      let files = {
+        "icons/512x512/example_app.png": "broken",
+        "icons/scalable/example_app.svg": Svg,
+      }.toOrderedTable
+      setupRepo(files)
+      let result = discoverIcons(c, custom)
+      check result.mapIt(it.name) == ["icons/scalable/example_app.svg"]
+
+  test "cancellation is honoured before any request and during the walk":
+    withIconClient(c):
+      let token = newCancelToken()
+      defer: free(token)
+      cancel(token)
+      expect(Cancelled):
+        discard discoverIcons(c, custom, token)
+      check fake.requests.len == 0
+    withIconClient(c):
+      c.status.observeHeaders([
+        ("X-RateLimit-Remaining", "5"),
+        ("X-RateLimit-Limit", "60"),
+        ("X-RateLimit-Reset", "2000"),
+      ])
+      fake.route("github.com/owner/example-app/tree/HEAD",
+                 reply(200, listingJson(@[("a", "a", "directory")])))
+      fake.route("github.com/owner/example-app/tree/HEAD/a",
+                 reply(200, listingJson(@[])))
+      let token = newCancelToken()
+      defer: free(token)
+      let onProgress: IconProgress = proc (msg: string) {.closure, gcsafe.} =
+        if "1 pages so far" in msg:
+          cancel(token)
+      expect(Cancelled):
+        discard discoverIcons(c, custom, token, onProgress)
+      check fake.hits("github.com/owner/example-app/tree/HEAD/a") == 0
+
+  test "a moved repository is followed by its new name":
+    withIconClient(c):
+      c.status.observeHeaders([
+        ("X-RateLimit-Remaining", "5"),
+        ("X-RateLimit-Limit", "60"),
+        ("X-RateLimit-Reset", "2000"),
+      ])
+      fake.route("github.com/owner/example-app/tree/HEAD",
+                 reply(301, "", {"Location": "https://github.com/new-owner/new-name/tree/HEAD"}))
+      fake.route("github.com/new-owner/new-name/tree/HEAD",
+                 reply(200, listingJson(@[
+                   ("assets", "assets", "directory"),
+                   ("logo.svg", "logo.svg", "file"),
+                 ])))
+      fake.route("github.com/new-owner/new-name/tree/HEAD/assets",
+                 reply(200, listingJson(@[])))
+      fake.route("raw.githubusercontent.com/new-owner/new-name/HEAD/logo.svg",
+                 reply(200, Svg))
+      let result = discoverIcons(c, custom)
+      check result.mapIt(it.name) == ["logo.svg"]
+      let webReqs = fake.requests.filterIt(it.host == "github.com")
+      check webReqs[0].target == "/owner/example-app/tree/HEAD"
+      check webReqs[1].target == "/new-owner/new-name/tree/HEAD"
+      check webReqs[2].target == "/new-owner/new-name/tree/HEAD/assets"
+      let rawReqs = fake.requests.filterIt(it.host == "raw.githubusercontent.com")
+      check rawReqs.len == 1
+      check rawReqs[0].target == "/new-owner/new-name/HEAD/logo.svg"
+
+  test "a listing too large for the api falls back to the web walk":
+    withIconClient(c):
+      c.setMetadataLimit(50)
+      setupRepo(layout, overrideTree = some(reply(200, repeat(' ', 100))))
+      let result = discoverIcons(c, custom)
+      check result.len == 2
+      check fake.requests.filterIt(it.host == "api.github.com").len == 1
+      check fake.requests.anyIt(it.host == "github.com")
+    withIconClient(c):
+      setupRepo(layout, overrideTree = some(reply(429, "", {"Retry-After": "60"})))
+      let result = discoverIcons(c, custom)
+      check result.len == 2
+      check fake.requests.filterIt(it.host == "api.github.com").len == 1
+      check fake.requests.anyIt(it.host == "github.com")
+
+suite "web folder walk":
+  test "the walk opens top levels then only artwork-like folders and skips dependencies":
+    withIconClient(c):
+      testExtraPages = 1000  # no early stop here
+      let tree = {
+        "": @["src", "docs", "assets", "3rdParty", "packaging", "README.md"],
+        "src": @["Gui", "Mod", "3rdParty", "main.cpp"],
+        "src/Gui": @["Icons", "Dialogs", "x.cpp"],
+        "src/Gui/Icons": @["app.svg"],
+        "src/Gui/Dialogs": @["dialog.cpp"],
+        "src/Mod": @["Part", "a.py"],
+        "src/Mod/Part": @["part.svg"],
+        "assets": @["icons", "notes.md"],
+        "assets/icons": @["app", "ui"],
+        "assets/icons/app": @["linux/exports/hicolor"],
+        "assets/icons/app/linux/exports/hicolor": @["16x16", "128x128", "512x512", "scalable"],
+        "assets/icons/app/linux/exports/hicolor/512x512": @["apps"],
+        "assets/icons/app/linux/exports/hicolor/512x512/apps": @["app.png"],
+        "assets/icons/app/linux/exports/hicolor/128x128": @["apps"],
+        "assets/icons/app/linux/exports/hicolor/128x128/apps": @["app.png"],
+        "assets/icons/app/linux/exports/hicolor/16x16": @["apps"],
+        "assets/icons/app/linux/exports/hicolor/16x16/apps": @["app.png"],
+        "assets/icons/app/linux/exports/hicolor/scalable": @["apps"],
+        "assets/icons/app/linux/exports/hicolor/scalable/apps": @["app.svg"],
+        "packaging": @["linux"],
+        "packaging/linux": @["app.desktop"],
+      }.toTable
+      for path, children in tree:
+        var items: seq[tuple[name, path, contentType: string]]
+        for name in children:
+          let full = if path.len == 0: name else: path & "/" & name
+          let base = name.rsplit('/', maxsplit = 1)[^1]
+          let kind = if full in tree: "directory" else: "file"
+          items.add (base, full, kind)
+        let key =
+          if path.len == 0: "github.com/owner/example-app/tree/HEAD"
+          else: "github.com/owner/example-app/tree/HEAD/" & quotePathLocal(path)
+        fake.route(key, reply(200, listingJson(items)))
+
+      let (files, _) = webFiles(c, custom)
+      var opened: seq[string]
+      const prefix = "/owner/example-app/tree/HEAD"
+      for req in fake.requests:
+        if req.host == "github.com" and req.target.startsWith(prefix):
+          var p = req.target[prefix.len .. ^1]
+          if p.startsWith("/"): p = p[1 .. ^1]
+          opened.add p
+
+      check "3rdParty" notin opened
+      check "docs" notin opened
+      check "src/3rdParty" notin opened
+      check "src/Gui" in opened          # second-level folders are all looked at
+      check "src/Gui/Icons" in opened    # then the artwork-like one inside
+      check "src/Gui/Dialogs" notin opened
+      check "src/Mod/Part" notin opened
+      const hicolor = "assets/icons/app/linux/exports/hicolor"
+      check (hicolor & "/512x512/apps") in opened
+      check (hicolor & "/128x128/apps") in opened
+      check (hicolor & "/16x16") notin opened  # only the largest sizes
+      check "src/Gui/Icons/app.svg" in files
+      for _, size in files:
+        check size.isNone
+      check opened[0] == ""
+
+  test "the walk stops a little after the first strong candidate":
+    for (page, total) in [(2, 8), (4, 10), (12, 24)]:  # page + max(6, page)
+      withIconClient(c):
+        setupEndless(page)
+        let (files, _) = webFiles(c, custom)
+        check fake.requests.len == total
+        check "ExampleApp.png" in files
+    withIconClient(c):
+      setupEndless(99)  # none: the page cap applies
+      discard webFiles(c, custom)
+      check fake.requests.len == 40
+
+  test "what counts as a strong candidate":
+    for (path, strong) in [
+      ("res/ExampleApp.png", true),
+      ("res/example_app_128px.svg", true),
+      ("assets/hicolor/512x512/apps/whatever.png", true),
+      ("res/ExampleApp-mac_128px.png", false),
+      ("res/ExampleApp_about.svg", false),
+      ("res/ExampleApp.ico", false),
+      ("res/other.png", false),
+    ]:
+      check isStrong(path, "exampleapp") == strong
+    check not isStrong("res/app.png", "app")  # names under four letters never match
+    check isStrong("x/hicolor/app.png", "app")
+
+  test "the search reports what it is doing so a slow one does not look frozen":
+    proc checkReports() =
+      withIconClient(c):
+        setupEndless(2)
+        fake.route("api.github.com/repos/owner/example-app/git/trees/HEAD?recursive=1",
+                   reply(429, "", {"Retry-After": "60"}))
+        var messages: seq[string]
+        let cb: IconProgress = proc (msg: string) {.closure, gcsafe.} =
+          messages.add msg
+        discard discoverIcons(c, custom, progress = cb)
+        check messages[0] == "Reading Example App's file list…"
+        check "up to half a minute" in messages[1]
+        let pages = messages.filterIt("pages so far" in it)
+        var expectedPages: seq[string]
+        for n in 1 .. 8:
+          expectedPages.add "Looking through Example App's folders… " & $n & " pages so far"
+        check pages == expectedPages
+        check messages[^1] == "Checking the possible icons…"
+      withIconClient(c):
+        c.status.observeHeaders([
+          ("X-RateLimit-Remaining", "5"),
+          ("X-RateLimit-Limit", "60"),
+          ("X-RateLimit-Reset", "2000"),
+        ])
+        fake.route("github.com/owner/example-app/tree/HEAD", reply(200, listingJson(@[])))
+        discard discoverIcons(c, custom)  # progress is optional
+    checkReports()
+
+  test "the walk is capped in pages and time and survives page failures":
+    proc setupDTree(depthLimit = 3) =
+      proc addNode(path: string, depth: int) =
+        var items: seq[tuple[name, path, contentType: string]]
+        for i in 0 ..< 3:
+          let name = "d" & $i
+          let child = if path.len == 0: name else: path & "/" & name
+          items.add (name, child, "directory")
+          if depth < depthLimit:
+            addNode(child, depth + 1)
+        let key =
+          if path.len == 0: "github.com/owner/example-app/tree/HEAD"
+          else: "github.com/owner/example-app/tree/HEAD/" & quotePathLocal(path)
+        fake.route(key, reply(200, listingJson(items)))
+      addNode("", 0)
+
+    withIconClient(c):
+      testMaxListings = 7
+      setupDTree()
+      discard webFiles(c, custom)
+      check fake.requests.len == 7
+
+    withIconClient(c):
+      fakeClockTicks = @[0.0, 0.0, 100.0, 100.0]
+      fakeClockIndex = 0
+      testMonoClock = scriptedMonoClock
+      setupDTree()
+      discard webFiles(c, custom)
+      check fake.requests.len == 1  # the time budget ended it
+
+    withIconClient(c):
+      fake.route("github.com/owner/example-app/tree/HEAD", reply(500))
+      let (files, _) = webFiles(c, custom)
+      check files.len == 0
+      check fake.requests.len == 1
+      check fake.requests[0].target == "/owner/example-app/tree/HEAD"
+
+    withIconClient(c):
+      fake.route("github.com/owner/example-app/tree/HEAD",
+                 reply(200, listingJson(@[
+                   ("assets", "assets", "directory"),
+                   ("logo.svg", "logo.svg", "file"),
+                 ])))
+      fake.route("github.com/owner/example-app/tree/HEAD/assets", reply(500))
+      let (files, _) = webFiles(c, custom)
+      var keys: seq[string]
+      for k in files.keys: keys.add k
+      check keys == ["logo.svg"]  # what was learnt before the failure stays
+
+stopFake(fake)
