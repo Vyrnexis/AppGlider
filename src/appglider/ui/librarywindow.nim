@@ -1010,7 +1010,6 @@ method paint*(l: LibraryList, c: Canvas) =
   let r = l.clientRect
   # Outer rounded surface card
   c.fillRoundRect(r, CardRadius, at.surface)
-  c.strokeRoundRect(r, CardRadius, at.line, 1)
 
   let cw = l.contentWidth
   let inner = rectF(1, 1, max(cw - 2, 0'f32), max(r.h - 2, 0'f32))
@@ -1019,6 +1018,7 @@ method paint*(l: LibraryList, c: Canvas) =
   if l.rows.len == 0:
     c.textRect(l.emptyMessage, font(DefaultFamily, 14'f32), inner, at.muted, taCenter, vaCenter)
     c.popClip()
+    c.strokeRoundRect(r, CardRadius, at.line, 1)
     return
 
   let nameFont = font(DefaultFamily, 14'f32, {fsBold})
@@ -1044,7 +1044,8 @@ method paint*(l: LibraryList, c: Canvas) =
       if isHovered: rowHoverCol.toHex
       else: at.tokens.surface
     if isHovered:
-      c.fillRect(rowR, rowHoverCol)
+      let hoverR = rectF(rowR.x + 1, rowR.y + 1, max(rowR.w - 2, 0'f32), max(rowR.h - 3, 0'f32))
+      c.fillRoundRect(hoverR, CardRadius - 2, rowHoverCol)
     if isSelected:
       c.strokeRoundRect(rowR.inflate(-2), 6, at.accentText, 1.5)
 
@@ -1146,7 +1147,8 @@ method paint*(l: LibraryList, c: Canvas) =
 
   if l.dragActive and l.dragFromIdx in 0 ..< l.rows.len and l.dragOverIdx in 0 ..< l.rows.len:
     let (srcR, _, _, _) = l.rowGeometry(l.dragFromIdx)
-    c.fillRect(srcR, tint(at.raised, 0.45))
+    let dragR = rectF(srcR.x + 1, srcR.y + 1, max(srcR.w - 2, 0'f32), max(srcR.h - 3, 0'f32))
+    c.fillRoundRect(dragR, CardRadius - 2, tint(at.raised, 0.45))
     if l.dragOverIdx != l.dragFromIdx:
       let (dstR, _, _, _) = l.rowGeometry(l.dragOverIdx)
       let lineY = if l.dragOverIdx > l.dragFromIdx: dstR.bottom - 1 else: dstR.y + 1
@@ -1154,6 +1156,7 @@ method paint*(l: LibraryList, c: Canvas) =
       c.fillEllipse(rectF(dstR.x + 5, lineY - 3, 6, 6), at.accentFill)
 
   c.popClip()
+  c.strokeRoundRect(r, CardRadius, at.line, 1)
   if l.focusVisible:
     drawFocusRing(c, r, l.theme)
 
