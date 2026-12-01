@@ -37,6 +37,9 @@ type
     onRemoveFromLibrary*: proc (app: App)
     onForgetMissing*: proc (app: App)
     onOpenUrl*: proc (url: string)
+    onFindIcon*: proc (app: App)
+    onChooseIcon*: proc (app: App)
+    onResetIcon*: proc (app: App)
 
   ButtonVariant = enum
     bvNormal
@@ -124,6 +127,8 @@ type
     pinSwitch: ToggleSwitch
     replaceLbl, replaceHint: Label
     replaceBtn: AppButton
+    iconLbl, iconHint: Label
+    findIconBtn, chooseIconBtn, resetIconBtn: AppButton
     launchOptsLbl, launchOptsHint: Label
     argsLbl, envLbl: Label
     argsEdit, envEdit: Edit
@@ -666,6 +671,21 @@ proc initAppPageView*(v: AppPageView, owner: Component = nil) =
     if v.hasApp and v.callbacks.onReplaceFile != nil:
       v.callbacks.onReplaceFile(v.currentItem.app)
 
+  v.iconLbl = makeRowLabel(v.prefsCard, "Icon", bold = true, size = 14'f32)
+  v.iconHint = makeRowLabel(v.prefsCard, "Used in the library, tray, and desktop menu", size = 12'f32)
+  v.findIconBtn = newAppButton(v.prefsCard, "Find on GitHub", bvNormal)
+  v.findIconBtn.onClick = proc (_: Control) =
+    if v.hasApp and v.callbacks.onFindIcon != nil:
+      v.callbacks.onFindIcon(v.currentItem.app)
+  v.chooseIconBtn = newAppButton(v.prefsCard, "Choose file…", bvNormal)
+  v.chooseIconBtn.onClick = proc (_: Control) =
+    if v.hasApp and v.callbacks.onChooseIcon != nil:
+      v.callbacks.onChooseIcon(v.currentItem.app)
+  v.resetIconBtn = newAppButton(v.prefsCard, "Reset", bvNormal)
+  v.resetIconBtn.onClick = proc (_: Control) =
+    if v.hasApp and v.callbacks.onResetIcon != nil:
+      v.callbacks.onResetIcon(v.currentItem.app)
+
   v.launchOptsLbl = makeRowLabel(v.prefsCard, "Launch options", bold = true, size = 14'f32)
   v.launchOptsHint = makeRowLabel(v.prefsCard, "Arguments and environment variables", size = 12'f32)
   v.argsLbl = makeRowLabel(v.prefsCard, "Arguments", size = 12'f32)
@@ -752,6 +772,11 @@ proc applyTheme*(v: AppPageView, at: AppTheme) =
   v.replaceLbl.fontColor = at.text
   v.replaceHint.fontColor = at.faint
   v.replaceBtn.appTheme = at
+  v.iconLbl.fontColor = at.text
+  v.iconHint.fontColor = at.faint
+  v.findIconBtn.appTheme = at
+  v.chooseIconBtn.appTheme = at
+  v.resetIconBtn.appTheme = at
   v.launchOptsLbl.fontColor = at.text
   v.launchOptsHint.fontColor = at.faint
   v.argsLbl.fontColor = at.muted
@@ -771,6 +796,11 @@ proc applyTheme*(v: AppPageView, at: AppTheme) =
   v.removeBtn.appTheme = at
 
   v.invalidate()
+
+proc clearIconCache*(v: AppPageView) =
+  ## Forces the header card to reload the app icon on the next `showApp`.
+  v.headerCard.iconPathLoaded = ""
+  v.headerCard.iconImage = nil
 
 proc newAppPageView*(parent: Container = nil, left = 0'f32, top = 0'f32,
                      width = -1'f32, height = -1'f32): AppPageView {.discardable.} =
@@ -967,7 +997,30 @@ proc layoutPrefsCard(v: AppPageView, colW: float32): float32 =
     v.replaceHint.visible = false
     v.replaceBtn.visible = false
 
-  # 5. Launch options (Arguments + Environment + Save)
+  # 5. Icon (Find on GitHub / Choose file… / Reset)
+  addDivider()
+  v.iconLbl.setBounds(CardPad, y, innerW, 20'f32)
+  v.iconHint.setBounds(CardPad, y + 20'f32, innerW, 18'f32)
+  y += 44'f32
+  var bx = CardPad
+  let gap = 8'f32
+  let isManual = v.hasApp and v.currentItem.app.manual
+  v.findIconBtn.visible = not isManual
+  if not isManual:
+    let fw = max(112'f32, v.findIconBtn.preferredSize.w)
+    v.findIconBtn.setBounds(bx, y, fw, 32'f32)
+    bx += fw + gap
+  let cw = max(96'f32, v.chooseIconBtn.preferredSize.w)
+  let rw = max(64'f32, v.resetIconBtn.preferredSize.w)
+  if bx + cw + gap + rw > CardPad + innerW and bx > CardPad:
+    y += 38'f32
+    bx = CardPad
+  v.chooseIconBtn.setBounds(bx, y, cw, 32'f32)
+  bx += cw + gap
+  v.resetIconBtn.setBounds(bx, y, rw, 32'f32)
+  y += 32'f32
+
+  # 6. Launch options (Arguments + Environment + Save)
   addDivider()
   v.launchOptsLbl.setBounds(CardPad, y, innerW, 20'f32)
   v.launchOptsHint.setBounds(CardPad, y + 20'f32, innerW, 18'f32)
