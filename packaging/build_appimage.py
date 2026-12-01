@@ -64,6 +64,14 @@ def read_version() -> str:
     return version
 
 
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def download(item: dict[str, str]) -> Path:
     path = CACHE / item["name"]
     if not path.exists():
@@ -76,8 +84,7 @@ def download(item: dict[str, str]) -> Path:
             with temporary.open("wb") as target:
                 shutil.copyfileobj(source, target)
         temporary.replace(path)
-    with path.open("rb") as source:
-        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    digest = sha256_file(path)
     if digest != item["sha256"]:
         raise ValueError(f"Checksum mismatch: {path}. Remove it and review downloads.json.")
     return path
@@ -203,8 +210,7 @@ def main() -> None:
             if embedded != update_info:
                 raise SystemExit(f"Unexpected update information in {image.name}: {embedded!r}")
 
-        with image.open("rb") as source:
-            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        digest = sha256_file(image)
         (output / "SHA256SUMS.txt").write_text(f"{digest}  {image.name}\n")
         size_mb = image.stat().st_size / (1024 * 1024)
         print(f"Built {image} ({size_mb:.2f} MB)")
