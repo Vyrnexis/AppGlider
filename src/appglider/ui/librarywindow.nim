@@ -871,7 +871,7 @@ proc loadAppIcon(l: LibraryList, app: App): Image =
   if p.len == 0 or not fileExists(p):
     return nil
   try:
-    let img = loadImage(p)
+    let img = loadImageScaled(p, 80)
     l.iconCache[app.id] = img
     return img
   except CatchableError:
@@ -1243,6 +1243,13 @@ form MainWindow:
   var rowMenu: PopupMenu
   var buildChoiceMenu: PopupMenu
   var trayIcon: TrayIcon
+  var trayAppsMenu: TrayMenuItem
+  var trayCheckItem: TrayMenuItem
+  var trayUpdateItem: TrayMenuItem
+  var trayIconPath: string
+  var trayUpdateIconPath: string
+  var trayHasUpdates: bool = false
+  var trayAppsKey: seq[string]
   var notifier: Notifier
   var dbusTimer: Timer
   var checkTimer: Timer
@@ -1471,6 +1478,57 @@ form MainWindow:
       latestVersion = latestVer,
     )
 
+  proc launchApp(self: MainWindow, row: RowItem)
+
+  proc syncTrayMenu(self: MainWindow) =
+    if self.trayIcon == nil or not self.trayIcon.available:
+      return
+    let updCount = updatesCount(self.allRows)
+    let tip =
+      if updCount > 0: "AppGlider · Updates: " & $updCount
+      else: "AppGlider"
+    self.trayIcon.setTooltip(tip)
+
+    let wantUpdIcon = updCount > 0 or self.selfUpdateVersion.len > 0
+    if wantUpdIcon != self.trayHasUpdates:
+      self.trayHasUpdates = wantUpdIcon
+      if wantUpdIcon and self.trayUpdateIconPath.len > 0 and fileExists(self.trayUpdateIconPath):
+        self.trayIcon.setIcon(self.trayUpdateIconPath)
+      elif self.trayIconPath.len > 0:
+        self.trayIcon.setIcon(self.trayIconPath)
+
+    if self.trayCheckItem != nil:
+      self.trayCheckItem.setCaption(
+        if self.checking: "Checking for updates…" else: "Check for updates")
+      self.trayCheckItem.setEnabled(not self.checking)
+
+    let busy = self.updatingAll or self.workingAppId.len > 0
+    if self.trayUpdateItem != nil:
+      let updLabel = if updCount > 0: "Update all (" & $updCount & ")" else: "Update all"
+      self.trayUpdateItem.setCaption(updLabel)
+      self.trayUpdateItem.setEnabled(updCount > 0 and not busy)
+
+    if self.trayAppsMenu != nil:
+      var key: seq[string]
+      var installedRows: seq[RowItem]
+      for r in self.allRows:
+        if r.installed.isSome:
+          installedRows.add r
+          let hasUpd = r.status.mode == "update"
+          key.add r.app.id & "|" & r.app.name & "|" & (if hasUpd: "1" else: "0")
+      if key != self.trayAppsKey:
+        self.trayAppsKey = key
+        self.trayIcon.clearChildren(self.trayAppsMenu)
+        self.trayAppsMenu.setEnabled(installedRows.len > 0)
+        let win = self
+        for r in installedRows:
+          let itemRow = r
+          let label =
+            if r.status.mode == "update": r.app.name & " · update available"
+            else: r.app.name
+          discard self.trayIcon.addItem(self.trayAppsMenu, label, proc() =
+            win.launchApp(itemRow))
+
   proc rebuildRows(self: MainWindow) =
     let ordered = orderApps(self.allApps, self.pinnedIds, self.customOrderIds)
     var rows: seq[RowItem]
@@ -1507,6 +1565,7 @@ form MainWindow:
     self.sidebar.updatesBadge = updCount
     self.sidebar.activePage = self.activePage
     self.sidebar.invalidate()
+    self.syncTrayMenu()
 
     let onUpdates = self.activePage == npUpdates
     self.headerBar.title = if onUpdates: "Updates" else: "Library"
@@ -2983,22 +3042,29 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
       win.hide()
     else:
       win.bringToFront()
-  tray.addItem("Open AppGlider", proc() =
-    win.bringToFront())
-  tray.addItem("Check for updates", proc() =
-    win.startRefresh())
-  tray.addItem("Update all", proc() =
+  win.trayUpdateItem = tray.addItem("Update all", proc() =
     win.bringToFront()
     win.showPage("updates")
     if win.updatesBanner.onUpdateAll != nil:
-      win.updatesBanner.onUpdateAll(win.updatesBanner))
+      win.updatesBanner.onUpdateAll(win.updatesBanner), enabled = false)
+  tray.addItem("Open AppGlider", proc() =
+    win.bringToFront())
+  win.trayCheckItem = tray.addItem("Check for updates", proc() =
+    win.startRefresh())
+  win.trayAppsMenu = tray.addSubmenu("Installed apps", enabled = false)
   tray.addSeparator()
-  tray.addItem("Quit", proc() =
+  tray.addItem("Quit AppGlider", proc() =
     win.quitting = true
     win.stopBackgroundWork()
     Application.terminate())
   tray.show()
   win.trayIcon = tray
+  win.trayIconPath = iconPath
+  let updIcon = parentDir(iconPath) / "appglider-update.png"
+  if fileExists(updIcon):
+    win.trayUpdateIconPath = updIcon
+  win.trayAppsKey.setLen(0)
+  win.syncTrayMenu()
 
   let notifier = newNotifier("AppGlider", iconPath)
   notifier.onAction = proc(notificationId: uint32, actionKey: string) =
@@ -3048,7 +3114,7 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
     if win.lib != nil: win.lib.iconPath(app) else: ""
   if lib != nil and lib.defaultIcon.len > 0 and fileExists(lib.defaultIcon):
     try:
-      win.sidebar.brandIcon = loadImage(lib.defaultIcon)
+      win.sidebar.brandIcon = loadImageScaled(lib.defaultIcon, 52)
     except CatchableError:
       discard
   win.wirePageCallbacks()

@@ -393,7 +393,7 @@ proc loadHeaderIcon(h: HeaderCard, iconPath: string) =
   h.iconImage = nil
   if iconPath.len > 0 and fileExists(iconPath):
     try:
-      h.iconImage = loadImage(iconPath)
+      h.iconImage = loadImageScaled(iconPath, 128)
     except CatchableError:
       h.iconImage = nil
 
