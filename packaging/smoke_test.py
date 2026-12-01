@@ -36,6 +36,8 @@ def run_smoke(image: Path, home: Path, extra_args: list[str] | None = None) -> t
         XDG_DATA_HOME=str(home / ".local/share"),
         XDG_CACHE_HOME=str(home / ".cache"),
     )
+    if not environment.get("WAYLAND_DISPLAY") and not environment.get("DISPLAY"):
+        environment.setdefault("SDL_VIDEODRIVER", "dummy")
     args = [str(image), "--appimage-extract-and-run", "--smoke"]
     if extra_args:
         args.extend(extra_args)

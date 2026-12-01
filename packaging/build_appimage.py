@@ -18,6 +18,7 @@ PACKAGING = ROOT / "packaging"
 BUILD = ROOT / "build" / "appimage"
 CACHE = ROOT / "build" / "downloads"
 METAINFO = "io.github.vyrnexis.AppGlider.appdata.xml"
+UPDATE_INFORMATION = "gh-releases-zsync|Vyrnexis|AppGlider|latest|AppGlider-*x86_64.AppImage.zsync"
 RUNTIME_VARIABLES = ("APPDIR", "APPIMAGE", "ARGV0", "OWD")
 
 BUNDLED_LIBS = (
@@ -27,15 +28,28 @@ BUNDLED_LIBS = (
 )
 
 LIB_SEARCH_DIRS = (
+    Path("/usr/local/lib"),
     Path("/usr/lib/x86_64-linux-gnu"),
     Path("/usr/lib64"),
     Path("/usr/lib"),
-    Path("/usr/local/lib"),
 )
 
 
 def run(*args: str, cwd: Path = ROOT) -> None:
     subprocess.run(args, cwd=cwd, check=True)
+
+
+def installed_update_information(image: Path) -> str:
+    """Ask the image runtime for the update information embedded in it."""
+    environment = {k: v for k, v in os.environ.items() if k not in RUNTIME_VARIABLES}
+    result = subprocess.run(
+        [str(image), "--appimage-updateinformation"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=environment,
+    )
+    return result.stdout.strip()
 
 
 def read_version() -> str:
@@ -70,7 +84,12 @@ def download(item: dict[str, str]) -> Path:
 
 
 def find_shared_lib(soname: str) -> Path:
-    for directory in LIB_SEARCH_DIRS:
+    dirs: list[Path] = []
+    custom = os.environ.get("SDL3_LIB_DIR", "").strip()
+    if custom:
+        dirs.append(Path(custom))
+    dirs.extend(LIB_SEARCH_DIRS)
+    for directory in dirs:
         candidate = directory / soname
         if candidate.exists():
             return candidate.resolve()
@@ -116,7 +135,12 @@ def main() -> None:
 
         # Build the release GUI binary directly into AppDir.
         gui_bin = bindir / "appglider"
-        run("nim", "c", "-d:release", f"-o:{gui_bin}", "src/appglider.nim", cwd=ROOT)
+        nim_cmd = ["nim", "c", "-d:release", f"-o:{gui_bin}"]
+        nimvcl_path = os.environ.get("NIMVCL_PATH", "").strip()
+        if nimvcl_path:
+            nim_cmd.append(f"--path:{nimvcl_path}")
+        nim_cmd.append("src/appglider.nim")
+        run(*nim_cmd, cwd=ROOT)
         strip_if_available(gui_bin)
 
         # Stage AppRun, desktop entry, icon, AppStream metadata, and runtime assets.
@@ -144,10 +168,13 @@ def main() -> None:
         output.mkdir(exist_ok=True)
         image = output / f"AppGlider-{version}-x86_64.AppImage"
         staged_image = stage / image.name
+        zsync = image.with_name(image.name + ".zsync")
+        zsync.unlink(missing_ok=True)
 
         os.environ["ARCH"] = "x86_64"
         os.environ["VERSION"] = version
 
+        update_info = os.environ.get("APPGLIDER_UPDATE_INFORMATION", UPDATE_INFORMATION).strip()
         cmd = [
             str(binaries["tool"]),
             "--appimage-extract-and-run",
@@ -157,13 +184,25 @@ def main() -> None:
             "zstd",
             "--no-appstream",
         ]
-        update_info = os.environ.get("APPGLIDER_UPDATE_INFORMATION", "").strip()
         if update_info:
             cmd.extend(["--updateinformation", update_info])
         cmd.extend([str(appdir), str(staged_image)])
         run(*cmd, cwd=stage)
 
+        made = stage / (staged_image.name + ".zsync")
+        if made.is_file():
+            made.replace(zsync)
+        elif os.environ.get("GITHUB_ACTIONS") == "true":
+            raise SystemExit("appimagetool did not write the release .zsync file; install zsync.")
+        else:
+            print("Skipped the .zsync file: zsyncmake is not installed.")
+
         staged_image.replace(image)
+        if update_info:
+            embedded = installed_update_information(image)
+            if embedded != update_info:
+                raise SystemExit(f"Unexpected update information in {image.name}: {embedded!r}")
+
         with image.open("rb") as source:
             digest = hashlib.file_digest(source, "sha256").hexdigest()
         (output / "SHA256SUMS.txt").write_text(f"{digest}  {image.name}\n")

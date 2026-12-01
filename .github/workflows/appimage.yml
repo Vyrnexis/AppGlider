@@ -1,0 +1,186 @@
+name: Linux AppImage
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NIM_VERSION: '2.4.0'
+  NIMVCL_REF: '023f5ed'
+  SDL3_VERSION: '3.2.20'
+  SDL3_TTF_VERSION: '3.2.2'
+  SDL3_IMAGE_VERSION: '3.2.4'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout nimvcl
+        uses: actions/checkout@v4
+        with:
+          repository: Vyrnexis/nimvcl
+          ref: ${{ env.NIMVCL_REF }}
+          path: deps/nimvcl
+
+      - name: Verify release tag matches project version
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          nimble = Path("appglider.nimble").read_text()
+          match = re.search(r'^version\s*=\s*"([^"]+)"', nimble, re.MULTILINE)
+          if not match:
+              raise SystemExit("Could not read version from appglider.nimble.")
+          expected = f"v{match.group(1)}"
+          actual = os.environ["GITHUB_REF_NAME"]
+          if actual != expected:
+              raise SystemExit(f"Release tag {actual!r} must match project version {expected!r}.")
+          PY
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake ninja-build pkg-config binutils zsync zstd \
+            libssl-dev libdbus-1-dev libfreetype-dev libharfbuzz-dev \
+            libwayland-dev libxkbcommon-dev libx11-dev libxext-dev \
+            libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libgbm-dev libdrm-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev
+
+      - name: Cache SDL3 libraries
+        id: cache-sdl3
+        uses: actions/cache@v4
+        with:
+          path: /tmp/sdl3-prefix
+          key: sdl3-${{ runner.os }}-${{ env.SDL3_VERSION }}-${{ env.SDL3_TTF_VERSION }}-${{ env.SDL3_IMAGE_VERSION }}
+
+      - name: Build SDL3, SDL3_ttf and SDL3_image
+        if: steps.cache-sdl3.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          PREFIX=/tmp/sdl3-prefix
+          WORK=/tmp/sdl3-build
+          mkdir -p "$PREFIX" "$WORK"
+          cd "$WORK"
+
+          curl -fsSL "https://github.com/libsdl-org/SDL/releases/download/release-${SDL3_VERSION}/SDL3-${SDL3_VERSION}.tar.gz" | tar xz
+          cmake -S "SDL3-${SDL3_VERSION}" -B build-sdl3 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build build-sdl3
+          cmake --install build-sdl3
+
+          curl -fsSL "https://github.com/libsdl-org/SDL_ttf/releases/download/release-${SDL3_TTF_VERSION}/SDL3_ttf-${SDL3_TTF_VERSION}.tar.gz" | tar xz
+          cmake -S "SDL3_ttf-${SDL3_TTF_VERSION}" -B build-ttf -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DCMAKE_PREFIX_PATH="$PREFIX" \
+            -DSDLTTF_SAMPLES=OFF -DSDLTTF_VENDORED=OFF
+          cmake --build build-ttf
+          cmake --install build-ttf
+
+          curl -fsSL "https://github.com/libsdl-org/SDL_image/releases/download/release-${SDL3_IMAGE_VERSION}/SDL3_image-${SDL3_IMAGE_VERSION}.tar.gz" | tar xz
+          cmake -S "SDL3_image-${SDL3_IMAGE_VERSION}" -B build-img -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DCMAKE_PREFIX_PATH="$PREFIX" \
+            -DSDLIMAGE_SAMPLES=OFF -DSDLIMAGE_TESTS=OFF -DSDLIMAGE_VENDORED=OFF \
+            -DSDLIMAGE_AVIF=OFF -DSDLIMAGE_JXL=OFF -DSDLIMAGE_TIF=OFF -DSDLIMAGE_WEBP=OFF
+          cmake --build build-img
+          cmake --install build-img
+
+      - name: Setup Nim
+        uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: ${{ env.NIM_VERSION }}
+
+      - name: Install Nimble dependencies
+        run: nimble install -y --depsOnly
+
+      - name: Run test suite
+        env:
+          LD_LIBRARY_PATH: /tmp/sdl3-prefix/lib
+          SDL_VIDEODRIVER: dummy
+        run: bash scripts/test.sh --path:"$PWD/deps/nimvcl/src"
+
+      - name: Build and smoke-test AppImage
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+        env:
+          NIMVCL_PATH: ${{ github.workspace }}/deps/nimvcl/src
+          SDL3_LIB_DIR: /tmp/sdl3-prefix/lib
+          SDL_VIDEODRIVER: dummy
+        run: |
+          python3 packaging/build_appimage.py
+          python3 packaging/smoke_test.py dist/AppGlider-*-x86_64.AppImage
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+        with:
+          name: AppGlider-x86_64
+          path: |
+            dist/*.AppImage
+            dist/*.zsync
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  metainfo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate AppStream metadata
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y appstream
+          appstreamcli validate --no-net packaging/io.github.vyrnexis.AppGlider.appdata.xml
+
+  release:
+    needs: [build, metainfo]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: AppGlider-x86_64
+          path: dist
+      - name: Verify release asset checksum
+        working-directory: dist
+        run: sha256sum --check SHA256SUMS.txt
+      - name: Create draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          prerelease_flag=""
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            prerelease_flag="--prerelease"
+          fi
+          gh release create "$RELEASE_TAG" \
+            dist/*.AppImage dist/*.zsync dist/SHA256SUMS.txt \
+            src/appglider/assets/catalogs/artcraft.toml \
+            --verify-tag --draft $prerelease_flag \
+            --title "AppGlider $RELEASE_TAG" \
+            --generate-notes
