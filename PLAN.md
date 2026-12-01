@@ -43,13 +43,13 @@ Updated 2026-12-01. Steps refer to the module map in §2. Run `bash scripts/test
 | 24 | install/selfupdate | done (51 tests; reviewed against Python) |
 | 25 | CLI | done (29 tests; 1.4 MB release binary, ~1.5 ms startup; reviewed) |
 
-### Phase 1 completion status
+### Phase 1–3 completion status
 
-Phase 1 (1a + 1b) is complete and awaiting approval to begin Phase 2 (GUI).
-- All 25 module-map steps are ported, reviewed against the Python reference, and tested.
-- Two-way Python ↔ Nim compatibility verified in a disposable `HOME` (Python → Nim update → Python readback, and Nim → Python install → Nim readback).
-- Full Python test coverage inventory recorded in `tests/PORTED.md` (917 / 917 Python test cases mapped).
-- Remaining known items for Phase 2/3: `defaultIcon` and `taskbarIcon` wiring in the GUI entrypoint; `Library` procs `{.gcsafe.}` annotations for GUI worker threads; `squashfs-tools` (`unsquashfs`) for the 1 skipped real-extraction test in `tests/tplace.nim`.
+- **Phase 1 (core + CLI):** complete and committed (`7cd33f5`..`ab612ba`). All 25 module-map steps ported, reviewed against Python, two-way Python ↔ Nim compatibility verified in a disposable `HOME`, and 917/917 Python tests mapped in `tests/PORTED.md`.
+- **Phase 2 (Library page in `nimvcl`):** complete and committed (`b4fdb59`). Dark/Light visual tokens (`ui/tokens.nim`, `ui/theme.nim`), WCAG AA contrast tests (`tests/tcontrast.nim`), status/row view-model (`ui/appstatus.nim`, `tests/tappstatus.nim`), real bundled icons, `form`-macro `MainWindow` with background checks via `runOnUi`, `--smoke`, and Dark/Light screenshots.
+- **`nimvcl` additions & fixes:** 10 individual commits landed in `~/Projects/Github/Vyrnexis/nimvcl` (`Control.onPaint` + `Button.paint`, `Application.appId` + `stayAliveWhenHidden`, `Form.close` + `caHide` respecting `stayAliveWhenHidden`, `Form.bringToFront` with `XDG_ACTIVATION_TOKEN`, `ToggleSwitch`, `SegmentedControl`, `RichView`, dynamic `libdbus-1` `Notifier`, SDL3 `TrayIcon` with UI-thread dispatch, and exports).
+- **Phase 3 (full GUI + desktop integration):** complete. Added sanitized release-notes Markdown converter (`ui/notes.nim`, `tests/tnotes.nim`), App details page (`ui/apppage.nim`), Add app page (`ui/addpage.nim`), Settings page with Space used chart (`ui/settingspage.nim`), self-update banner, `TrayIcon` close-to-tray, D-Bus `Notifier`, and single-instance lock + wake-up.
+- **Next (Phase 4):** Packaging (AppImage build, host-library audit, clean distro smoke test) and accessibility backend (AccessKit / AT-SPI) once approved.
 
 ---
 

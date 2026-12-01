@@ -1,0 +1,292 @@
+## Headless unit tests for AppGlider's release-notes Markdown sanitizer &
+## converter (`src/appglider/ui/notes.nim`).
+
+import std/[strutils, unittest]
+import appglider/ui/notes
+
+suite "URL safety":
+  test "allows only http and https URLs with a non-empty host":
+    check isSafeWebUrl("https://example.com/page")
+    check isSafeWebUrl("http://example.com/page")
+    check isSafeWebUrl("HTTPS://Example.COM/path?a=1#frag")
+    check isSafeWebUrl("http://127.0.0.1:8080/ok")
+    check isSafeWebUrl("https://[::1]/ipv6")
+
+  test "rejects unsafe schemes, missing hosts, relative paths and control chars":
+    for bad in [
+      "",
+      "   ",
+      "file:///etc/passwd",
+      "javascript:alert(1)",
+      "JAVASCRIPT:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "ftp://example.com/x",
+      "mailto:a@example.com",
+      "relative/page.html",
+      "/etc/passwd",
+      "https:///nohost",
+      "https://",
+      "https://:80/nohost",
+      "https://example.com/has space",
+      "https://example.com/\x00null",
+    ]:
+      check not isSafeWebUrl(bad)
+
+suite "empty and basic block parsing":
+  test "empty and whitespace-only input produce an empty document":
+    for raw in ["", "   ", "\n\n\t\n", "\r\n\r\n"]:
+      let (doc, truncated) = markdownToRichDoc(raw)
+      check doc.blocks.len == 0
+      check not truncated
+
+  test "parses ATX headings h1 through h3 and strips optional closing hashes":
+    let md = "# Main Title\n\n## Changes ##\n\n### Bug Fixes\n"
+    let (doc, truncated) = markdownToRichDoc(md)
+    check not truncated
+    check doc.blocks.len == 3
+    check doc.blocks[0].kind == rbHeading
+    check doc.blocks[0].level == 1
+    check doc.blocks[0].runs == @[RichRun(text: "Main Title", styles: {}, href: "")]
+    check doc.blocks[1].kind == rbHeading
+    check doc.blocks[1].level == 2
+    check doc.blocks[1].runs == @[RichRun(text: "Changes", styles: {}, href: "")]
+    check doc.blocks[2].kind == rbHeading
+    check doc.blocks[2].level == 3
+    check doc.blocks[2].runs == @[RichRun(text: "Bug Fixes", styles: {}, href: "")]
+
+  test "parses unordered and ordered list items":
+    let md = "- Dash item\n* Star item\n+ Plus item\n1. First ordered\n2. Second ordered\n"
+    let (doc, _) = markdownToRichDoc(md)
+    check doc.blocks.len == 5
+    for blk in doc.blocks:
+      check blk.kind == rbListItem
+    check plainText(doc) == "Dash item\nStar item\nPlus item\nFirst ordered\nSecond ordered"
+
+  test "joins soft-wrapped paragraph lines and preserves hard breaks":
+    let md = "Line one\nline two\n\nFirst  \nSecond\n"
+    let (doc, _) = markdownToRichDoc(md)
+    check doc.blocks.len == 2
+    check doc.blocks[0].kind == rbParagraph
+    check doc.blocks[0].runs == @[RichRun(text: "Line one line two", styles: {}, href: "")]
+    check doc.blocks[1].kind == rbParagraph
+    check doc.blocks[1].runs == @[RichRun(text: "First\nSecond", styles: {}, href: "")]
+
+  test "skips thematic breaks and unwraps simple blockquotes":
+    let md = "Above\n\n---\n\n> Quoted note\n"
+    let (doc, _) = markdownToRichDoc(md)
+    check doc.blocks.len == 2
+    check plainText(doc) == "Above\nQuoted note"
+
+suite "inline formatting":
+  test "parses bold, italic, bold-italic and inline code runs":
+    let md = "Plain **bold** and *italic* and ***both*** and `code_here`."
+    let (doc, _) = markdownToRichDoc(md)
+    check doc.blocks.len == 1
+    let runs = doc.blocks[0].runs
+    check runs == @[
+      RichRun(text: "Plain ", styles: {}, href: ""),
+      RichRun(text: "bold", styles: {rsBold}, href: ""),
+      RichRun(text: " and ", styles: {}, href: ""),
+      RichRun(text: "italic", styles: {rsItalic}, href: ""),
+      RichRun(text: " and ", styles: {}, href: ""),
+      RichRun(text: "both", styles: {rsBold, rsItalic}, href: ""),
+      RichRun(text: " and ", styles: {}, href: ""),
+      RichRun(text: "code_here", styles: {rsCode}, href: ""),
+      RichRun(text: ".", styles: {}, href: ""),
+    ]
+
+  test "underscores inside snake_case identifiers stay plain":
+    let (doc, _) = markdownToRichDoc("Renamed app_image_path and _italic_ word.")
+    check doc.blocks.len == 1
+    check doc.blocks[0].runs == @[
+      RichRun(text: "Renamed app_image_path and ", styles: {}, href: ""),
+      RichRun(text: "italic", styles: {rsItalic}, href: ""),
+      RichRun(text: " word.", styles: {}, href: ""),
+    ]
+
+  test "inline code protects markdown markers and supports multi-backtick spans":
+    let (doc, _) = markdownToRichDoc("Use `**not bold**` or `` `nested` ``.")
+    check doc.blocks.len == 1
+    check doc.blocks[0].runs == @[
+      RichRun(text: "Use ", styles: {}, href: ""),
+      RichRun(text: "**not bold**", styles: {rsCode}, href: ""),
+      RichRun(text: " or ", styles: {}, href: ""),
+      RichRun(text: "`nested`", styles: {rsCode}, href: ""),
+      RichRun(text: ".", styles: {}, href: ""),
+    ]
+
+suite "links and images":
+  test "keeps https and http links with href and rsLink style":
+    let md = "See [Release](https://github.com/o/r/releases/tag/v1.0) and [Docs](http://example.com/docs)."
+    let (doc, _) = markdownToRichDoc(md)
+    check doc.blocks.len == 1
+    check doc.blocks[0].runs == @[
+      RichRun(text: "See ", styles: {}, href: ""),
+      RichRun(text: "Release", styles: {rsLink}, href: "https://github.com/o/r/releases/tag/v1.0"),
+      RichRun(text: " and ", styles: {}, href: ""),
+      RichRun(text: "Docs", styles: {rsLink}, href: "http://example.com/docs"),
+      RichRun(text: ".", styles: {}, href: ""),
+    ]
+
+  test "drops javascript, file, data and other unsafe URLs leaving plain link text":
+    let md =
+      "[click](javascript:alert(1)) " &
+      "[secret](file:///etc/passwd) " &
+      "[payload](data:text/html,<b>hi</b>) " &
+      "[mail](mailto:a@example.com) " &
+      "[ftp](ftp://example.com/a) " &
+      "[rel](relative/page.html) " &
+      "[empty](https:///nohost)"
+    let (doc, _) = markdownToRichDoc(md)
+    check doc.blocks.len == 1
+    for run in doc.blocks[0].runs:
+      check rsLink notin run.styles
+      check run.href == ""
+    check plainText(doc) == "click secret payload mail ftp rel empty"
+
+  test "strips markdown images without creating links":
+    let md = "![remote](https://example.com/x.png)\n\n![local](file:///etc/passwd)\n\nVisible text"
+    let (doc, _) = markdownToRichDoc(md)
+    check doc.blocks.len == 1
+    check plainText(doc) == "Visible text"
+    for run in doc.blocks[0].runs:
+      check rsLink notin run.styles
+      check run.href == ""
+
+suite "HTML sanitization and code blocks":
+  test "matches AppGlider HTML release-notes sanitization cases":
+    let cases = [
+      (
+        "<details>\n<summary>See the full list</summary>\n\n* Fix one\n* Fix two\n</details>",
+        "See the full list\nFix one\nFix two",
+      ),
+      (
+        "* skills in <repo>/.prime by @a\n* two",
+        "skills in <repo>/.prime by @a\ntwo",
+      ),
+      (
+        "<p align=\"center\">\n<img src=\"x.png\">\n</p>\n\n# Title",
+        "Title",
+      ),
+      (
+        "one <img src=x> two",
+        "one  two",
+      ),
+      (
+        "<!-- template -->\nshown",
+        "shown",
+      ),
+      (
+        "a<br>b",
+        "a\nb",
+      ),
+      (
+        "press <kbd>Ctrl</kbd>+<kbd>C</kbd>",
+        "press Ctrl+C",
+      ),
+      (
+        "`<div>` and <https://x.org> and a < b",
+        "<div> and https://x.org and a < b",
+      ),
+      (
+        "```\n<span>\n```",
+        "<span>",
+      ),
+    ]
+    for (notesMd, expected) in cases:
+      let (doc, _) = markdownToRichDoc(notesMd & "\n\nAfter")
+      check plainText(doc).strip() == expected & "\nAfter"
+
+  test "summary becomes bold and autolink becomes clickable":
+    let (doc1, _) = markdownToRichDoc("<details><summary>Changelog</summary></details>")
+    check doc1.blocks.len == 1
+    check doc1.blocks[0].runs == @[RichRun(text: "Changelog", styles: {rsBold}, href: "")]
+
+    let (doc2, _) = markdownToRichDoc("`<div>` and <https://x.org> and a < b")
+    check doc2.blocks.len == 1
+    check doc2.blocks[0].runs == @[
+      RichRun(text: "<div>", styles: {rsCode}, href: ""),
+      RichRun(text: " and ", styles: {}, href: ""),
+      RichRun(text: "https://x.org", styles: {rsLink}, href: "https://x.org"),
+      RichRun(text: " and a < b", styles: {}, href: ""),
+    ]
+
+  test "stray backtick does not protect HTML tags in later paragraphs":
+    let base =
+      "Use the `--flag option.\n\n<details>\n\nHIDDEN AFTER\n\n" &
+      "and the other ` quote.\n\nLAST LINE"
+    for nl in ["\n", "\r\n"]:
+      let (doc, _) = markdownToRichDoc(base.replace("\n", nl))
+      let shown = plainText(doc)
+      check "HIDDEN AFTER" in shown
+      check "LAST LINE" in shown
+      check "<details>" notin shown
+
+  test "strips raw script and iframe tags outside code":
+    let (doc, _) = markdownToRichDoc("Hello <script>alert(1)</script><iframe src=\"x\"></iframe> world")
+    let shown = plainText(doc)
+    check "<script>" notin shown
+    check "</script>" notin shown
+    check "<iframe" notin shown
+    check "Hello" in shown
+    check "world" in shown
+
+  test "fenced code blocks preserve raw markdown and HTML verbatim":
+    let md = "```nim\nlet x = **bold** # not heading\n<div>raw</div>\n```\n\n~~~sh\necho hi\n~~~"
+    let (doc, _) = markdownToRichDoc(md)
+    check doc.blocks.len == 2
+    check doc.blocks[0].kind == rbCodeBlock
+    check doc.blocks[0].code == "let x = **bold** # not heading\n<div>raw</div>"
+    check doc.blocks[1].kind == rbCodeBlock
+    check doc.blocks[1].code == "echo hi"
+
+suite "control characters and length cap":
+  test "strips ASCII and C1 control characters while preserving tabs and UTF-8":
+    let raw = "Hello\x00\x07\x1b[31m\x7f\u0085 world\t— café"
+    let (doc, truncated) = markdownToRichDoc(raw)
+    check not truncated
+    check plainText(doc) == "Hello[31m world\t— café"
+
+  test "caps overly long notes cleanly at MaxNotesLength":
+    let huge = "a".repeat(MaxNotesLength + 500)
+    let (doc, truncated) = markdownToRichDoc(huge)
+    check truncated
+    check plainText(doc).len == MaxNotesLength
+
+suite "5-line collapsed preview truncation":
+  test "short notes of 5 lines or fewer are not truncated when collapsed":
+    let shortMd = "- one\n- two\n- three\n- four\n- five"
+    let (doc, truncated) = releaseNotesDoc(shortMd, expanded = false)
+    check not truncated
+    check doc.blocks.len == 5
+
+  test "long notes truncate to 5 lines when collapsed and show all when expanded":
+    var lines: seq[string] = @[]
+    for n in 0 ..< 60:
+      lines.add "- change number " & $n
+    let longMd = lines.join("\n\n")
+
+    let (collapsedDoc, collapsedTrunc) = releaseNotesDoc(longMd, expanded = false)
+    check collapsedTrunc
+    check collapsedDoc.blocks.len == NotesPreviewLines
+    check plainText(collapsedDoc) ==
+      "change number 0\nchange number 1\nchange number 2\nchange number 3\nchange number 4"
+
+    let (expandedDoc, expandedTrunc) = releaseNotesDoc(longMd, expanded = true)
+    check not expandedTrunc
+    check expandedDoc.blocks.len == 60
+
+  test "truncates multi-line code blocks and hard-broken paragraphs mid-block":
+    let md = "## Heading\n\n```\nline1\nline2\nline3\nline4\nline5\nline6\n```"
+    let (doc, truncated) = releaseNotesDoc(md, expanded = false)
+    check truncated
+    check doc.blocks.len == 2
+    check doc.blocks[0].kind == rbHeading
+    check doc.blocks[1].kind == rbCodeBlock
+    check doc.blocks[1].code == "line1\nline2\nline3\nline4"
+
+    let brMd = "one<br>two<br>three<br>four<br>five<br>six"
+    let (brDoc, brTrunc) = markdownToRichDoc(brMd, maxLines = 3)
+    check brTrunc
+    check brDoc.blocks.len == 1
+    check plainText(brDoc) == "one\ntwo\nthree"

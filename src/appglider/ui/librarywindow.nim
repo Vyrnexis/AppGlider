@@ -1,13 +1,16 @@
-## AppGlider main window and Library page (Phase 2).
-## Uses nimvcl's `form` macro with owner-drawn Sidebar, UpdatesBanner and LibraryList,
-## plus background release checks delivered to the UI thread via `runOnUi`.
+## AppGlider main window and pages (Library, Updates, App details, Add app, Settings).
+## Uses nimvcl's `form` macro with owner-drawn Sidebar, SelfUpdateBanner,
+## UpdatesBanner and LibraryList, embedded Phase 3 views, desktop integration
+## (TrayIcon + D-Bus Notifier), and background work delivered via `runOnUi`.
 
-import std/[math, options, os, sets, strutils, tables, times]
+import std/[algorithm, math, options, os, sets, strutils, tables, times]
+from sdl3 import openURL
 import nimvcl
-import ../core/[cancel, catalog, preferences, qtini]
+import ../core/[cancel, catalog, catalogfile, preferences, qtini]
 import ../github/[assets, http, releaseinfo, status]
-import ../install/[library, records]
-import ./[appstatus, theme, tokens]
+import ../install/[launchoptions, library, manual, place, records, selfupdate]
+import ./[addpage, appstatus, notes, settingspage, theme, tokens]
+import ./apppage except CardRadius, ButtonRadius
 
 const
   SidebarWidth* = 210'f32
@@ -29,6 +32,12 @@ type
     npAddApp
     npSettings
 
+  ActiveView* = enum
+    avLibrary
+    avApp
+    avAdd
+    avSettings
+
   CheckResultMsg = object
     appId: string
     info: Option[ReleaseInfo]
@@ -43,6 +52,26 @@ type
     lib: Library
     apps: seq[App]
     cancel: CancelToken
+
+  RepoLookupJob = object
+    lib: Library
+    app: App
+
+  RepoLookupResultMsg = object
+    repo: string
+    name: string
+    version: string
+    description: string
+    error: string
+
+  SelfUpdateJob = object
+    lib: Library
+    cancel: CancelToken
+
+  SelfUpdateResultMsg = object
+    tag: string
+    failed: bool
+    checkedAt: float
 
 # --------------------------------------------------------- small draw helpers
 
@@ -331,6 +360,135 @@ method paint*(h: FilterHeader, c: Canvas) =
         c.fillRoundRect(rect, 6'f32, at.surface2)
       c.textRect(lbl, if active: pillBold else: pillFont, rect,
                  if active: at.text else: at.muted, taCenter, vaCenter)
+
+proc formatSizeBytes(bytes: int64): string =
+  let b = max(bytes, 0'i64)
+  if b < 1024:
+    return $b & " B"
+  let kb = float(b) / 1024.0
+  if kb < 1024.0:
+    return formatFloat(kb, ffDecimal, 1) & " KB"
+  let mb = kb / 1024.0
+  if mb < 1024.0:
+    return formatFloat(mb, ffDecimal, 1) & " MB"
+  let gb = mb / 1024.0
+  formatFloat(gb, ffDecimal, 2) & " GB"
+
+proc computeSpaceEntries*(lib: Library): seq[SpaceEntry] =
+  ## Computes active and kept-rollback byte sizes per installed app, sorted largest first.
+  if lib == nil: return @[]
+  var apps: seq[App]
+  var scanned: OrderedTable[string, Installed]
+  try:
+    apps = lib.apps
+    scanned = lib.scan()
+  except CatchableError:
+    return @[]
+  for app in apps:
+    if app.id notin scanned: continue
+    let inst = scanned[app.id]
+    var activeBytes = 0'i64
+    try:
+      if fileExists(inst.path):
+        activeBytes = getFileSize(inst.path)
+    except OSError:
+      discard
+    let prev = previousCopy(some(inst))
+    let prevBytes = if prev.isSome: prev.get.size else: 0'i64
+    if activeBytes > 0 or prevBytes > 0:
+      result.add SpaceEntry(
+        name: app.name,
+        activeBytes: activeBytes,
+        prevBytes: prevBytes,
+      )
+  result.sort(proc(a, b: SpaceEntry): int =
+    let ta = a.activeBytes + a.prevBytes
+    let tb = b.activeBytes + b.prevBytes
+    if ta != tb: cmp(tb, ta)
+    else: cmpIgnoreCase(a.name, b.name))
+
+# ---------------------------------------------------------- SelfUpdateBanner
+
+type
+  SelfUpdateBanner* = ref object of Control
+    appTheme*: AppTheme
+    version*: string
+    hotPart: int  # 0 none, 1 releases button, 2 dismiss
+    onOpenReleases*: NotifyEvent
+    onDismiss*: NotifyEvent
+
+proc initSelfUpdateBanner*(b: SelfUpdateBanner, owner: Component = nil) =
+  b.initControl(owner)
+  b.setBounds(0, 0, 400, 48)
+
+proc newSelfUpdateBanner*(parent: Container = nil, left = 0'f32, top = 0'f32,
+                          width = -1'f32, height = -1'f32): SelfUpdateBanner {.discardable.} =
+  new result
+  result.initSelfUpdateBanner(parent)
+  result.placeControl(parent, left, top, width, height)
+
+proc selfBannerRects(b: SelfUpdateBanner): tuple[btn, dismiss: RectF] =
+  let bh = 30'f32
+  let by = floor((b.height - bh) / 2)
+  let dismissW = 32'f32
+  let dismissR = rectF(b.width - 10 - dismissW, by, dismissW, bh)
+  let btnW = 158'f32
+  let btnR = rectF(dismissR.x - 6 - btnW, by, btnW, bh)
+  (btnR, dismissR)
+
+method doMouseMove*(b: SelfUpdateBanner, shift: ShiftState, x, y: float32) =
+  let (btnR, dismissR) = b.selfBannerRects()
+  let pt = pointF(x, y)
+  let hit =
+    if btnR.contains(pt): 1
+    elif dismissR.contains(pt): 2
+    else: 0
+  if hit != b.hotPart:
+    b.hotPart = hit
+    b.cursor = if hit > 0: crHand else: crDefault
+    b.invalidate()
+  procCall doMouseMove(Control(b), shift, x, y)
+
+method doMouseLeave*(b: SelfUpdateBanner) =
+  if b.hotPart != 0:
+    b.hotPart = 0
+    b.cursor = crDefault
+    b.invalidate()
+  procCall doMouseLeave(Control(b))
+
+method doMouseUp*(b: SelfUpdateBanner, button: MouseButton, shift: ShiftState, x, y: float32) =
+  if button == mbLeft:
+    let (btnR, dismissR) = b.selfBannerRects()
+    let pt = pointF(x, y)
+    if btnR.contains(pt) and b.onOpenReleases != nil:
+      b.onOpenReleases(b)
+    elif dismissR.contains(pt) and b.onDismiss != nil:
+      b.onDismiss(b)
+  procCall doMouseUp(Control(b), button, shift, x, y)
+
+method paint*(b: SelfUpdateBanner, c: Canvas) =
+  let at = b.appTheme
+  let r = b.clientRect
+  let bgCol = blendedBg(at.accentFill.toHex, at.tokens.bg, 0.14)
+  let borderCol = tint(at.accentText, 0.30)
+  c.fillRoundRect(r, CardRadius, bgCol)
+  c.strokeRoundRect(r, CardRadius, borderCol, 1)
+
+  let (btnR, dismissR) = b.selfBannerRects()
+  let msg = "AppGlider " & versionText(b.version) & " is available"
+  let msgFont = font(DefaultFamily, 14'f32, {fsBold})
+  c.textRect(msg, msgFont, rectF(16, 0, max(btnR.x - 24, 40'f32), r.h),
+             at.accentText, taLeft, vaCenter)
+
+  let btnFill = if b.hotPart == 1: at.raised else: at.surface2
+  c.fillRoundRect(btnR, ButtonRadius, btnFill)
+  c.strokeRoundRect(btnR, ButtonRadius, at.line, 1)
+  c.textRect("Releases on GitHub ↗", font(DefaultFamily, 13'f32, {fsBold}), btnR,
+             at.text, taCenter, vaCenter)
+
+  if b.hotPart == 2:
+    c.fillRoundRect(dismissR, ButtonRadius, tint(at.accentText, 0.16))
+  c.textRect("×", font(DefaultFamily, 16'f32), dismissR, at.muted, taCenter, vaCenter)
 
 # ------------------------------------------------------------ UpdatesBanner
 
@@ -886,6 +1044,39 @@ method paint*(b: RefreshButton, c: Canvas) =
     pointF(ax - 3.5, ay - 0.5),
   ], col)
 
+# ----------------------------------------- Safe wrappers for init-time resize
+
+type
+  SafeAddPageView = ref object of AddPageView
+    initialized: bool
+
+  SafeSettingsPageView = ref object of SettingsPageView
+    initialized: bool
+
+method doResize*(v: SafeAddPageView) =
+  if not v.initialized:
+    procCall doResize(ScrollBox(v))
+    return
+  procCall doResize(AddPageView(v))
+
+proc newSafeAddPageView(parent: Container = nil): SafeAddPageView {.discardable.} =
+  new result
+  result.initAddPageView(parent)
+  result.initialized = true
+  result.placeControl(parent, 0, 0, -1, -1)
+
+method doResize*(v: SafeSettingsPageView) =
+  if not v.initialized:
+    procCall doResize(Panel(v))
+    return
+  procCall doResize(SettingsPageView(v))
+
+proc newSafeSettingsPageView(parent: Container = nil): SafeSettingsPageView {.discardable.} =
+  new result
+  result.initSettingsPageView(parent)
+  result.initialized = true
+  result.placeControl(parent, 0, 0, -1, -1)
+
 # --------------------------------------------------------------- MainWindow
 
 form MainWindow:
@@ -900,7 +1091,9 @@ form MainWindow:
   var settingsPath: string
   var settings: QtIni
   var activePage: NavPage = npLibrary
+  var activeView: ActiveView = avLibrary
   var activeFilter: LibraryFilter = lfAll
+  var openAppId: string
   var allApps: seq[App]
   var allRows: seq[RowItem]
   var pinnedIds: HashSet[string]
@@ -908,11 +1101,25 @@ form MainWindow:
   var runningIds: HashSet[string]
   var statusMap: Table[string, StatusInputs]
   var bannerDismissed: bool = false
+  var selfUpdateVersion: string
+  var selfUpdateUrl: string
+  var selfUpdateDismissed: bool = false
+  var selfUpdateState: SelfUpdate
+  var selfUpdateHint: string = "Not checked yet"
   var checking: bool = false
   var checkCancel: CancelToken = nil
   var checkThread: Thread[RefreshJob]
   var checkThreadStarted: bool = false
+  var lookupThread: Thread[RepoLookupJob]
+  var lookupThreadStarted: bool = false
+  var selfCheckCancel: CancelToken = nil
+  var selfCheckThread: Thread[SelfUpdateJob]
+  var selfCheckThreadStarted: bool = false
   var rowMenu: PopupMenu
+  var trayIcon: TrayIcon
+  var notifier: Notifier
+  var dbusTimer: Timer
+  var quitting: bool = false
 
   SidebarView sidebar:
     align = alLeft
@@ -921,50 +1128,72 @@ form MainWindow:
   Panel mainArea:
     align = alClient
     borderStyle = pbNone
-    padding = spacing(22)
 
-    Panel toolbarPanel:
-      align = alTop
-      height = 40
-      borderStyle = pbNone
-      margins = spacing(0, 0, 0, 14)
-
-      FilterHeader headerBar:
-        left = 0
-        top = 0
-        width = 240
-        height = 40
-
-      Edit searchEdit:
-        placeholder = "Search apps…"
-        width = 200
-        height = 34
-
-      Button sortBtn:
-        caption = "Sort A–Z"
-        width = 86
-        height = 34
-
-      RefreshButton refreshBtn:
-        caption = ""
-        hint = "Check for updates"
-        width = 36
-        height = 34
-
-    UpdatesBanner updatesBanner:
-      align = alTop
-      height = 48
-      margins = spacing(0, 0, 0, 12)
-      visible = false
-
-    NoticeBanner noticeBanner:
-      align = alTop
-      height = 36
-      margins = spacing(0, 0, 0, 12)
-      visible = false
-
-    LibraryList libraryList:
+    Panel libraryPanel:
       align = alClient
+      borderStyle = pbNone
+      padding = spacing(22)
+
+      Panel toolbarPanel:
+        align = alTop
+        height = 40
+        borderStyle = pbNone
+        margins = spacing(0, 0, 0, 14)
+
+        FilterHeader headerBar:
+          left = 0
+          top = 0
+          width = 240
+          height = 40
+
+        Edit searchEdit:
+          placeholder = "Search apps…"
+          width = 200
+          height = 34
+
+        Button sortBtn:
+          caption = "Sort A–Z"
+          width = 86
+          height = 34
+
+        RefreshButton refreshBtn:
+          caption = ""
+          hint = "Check for updates"
+          width = 36
+          height = 34
+
+      SelfUpdateBanner selfUpdateBanner:
+        align = alTop
+        height = 48
+        margins = spacing(0, 0, 0, 12)
+        visible = false
+
+      UpdatesBanner updatesBanner:
+        align = alTop
+        height = 48
+        margins = spacing(0, 0, 0, 12)
+        visible = false
+
+      NoticeBanner noticeBanner:
+        align = alTop
+        height = 36
+        margins = spacing(0, 0, 0, 12)
+        visible = false
+
+      LibraryList libraryList:
+        align = alClient
+
+    AppPageView appPage:
+      align = alClient
+      visible = false
+
+    SafeAddPageView addPage:
+      align = alClient
+      visible = false
+
+    SafeSettingsPageView settingsPage:
+      align = alClient
+      visible = false
 
   proc layoutToolbar(self: MainWindow) =
     let tw = self.toolbarPanel.width
@@ -990,19 +1219,33 @@ form MainWindow:
   proc hideNotice(self: MainWindow) =
     self.noticeBanner.visible = false
 
-  proc applyAppTheme(self: MainWindow, at: AppTheme) =
+  proc setActiveView(self: MainWindow, view: ActiveView) =
+    self.activeView = view
+    self.libraryPanel.visible = view == avLibrary
+    self.appPage.visible = view == avApp
+    self.addPage.visible = view == avAdd
+    self.settingsPage.visible = view == avSettings
+    self.mainArea.relayoutAll()
+    self.mainArea.invalidate()
+
+  proc applyAppTheme*(self: MainWindow, at: AppTheme) =
     self.appTheme = at
     let nt = toNimvclTheme(at)
     Application.theme = nt
     self.theme = nt
     self.color = at.bg
     self.mainArea.color = at.bg
+    self.libraryPanel.color = at.bg
     self.toolbarPanel.color = at.bg
     self.sidebar.appTheme = at
     self.headerBar.appTheme = at
+    self.selfUpdateBanner.appTheme = at
     self.updatesBanner.appTheme = at
     self.noticeBanner.appTheme = at
     self.libraryList.appTheme = at
+    self.appPage.applyTheme(at)
+    self.addPage.applyTheme(at)
+    self.settingsPage.applyTheme(at)
     self.invalidate()
 
   proc saveSettingsSafe(self: MainWindow) =
@@ -1011,6 +1254,81 @@ form MainWindow:
         self.settings.save(self.settingsPath)
       except CatchableError:
         discard
+
+  proc syncSelfUpdateBanner(self: MainWindow) =
+    let showSelf = self.selfUpdateVersion.len > 0 and not self.selfUpdateDismissed
+    self.selfUpdateBanner.version = self.selfUpdateVersion
+    self.selfUpdateBanner.visible = showSelf
+    self.selfUpdateBanner.invalidate()
+
+  proc refreshSettingsPage(self: MainWindow) =
+    let (themeName, accentName) = appearanceChoice(self.settings)
+    let defaultFolder = if self.lib != nil: self.lib.appsDir else: ""
+    let folder = installFolder(self.settings, defaultFolder)
+    let spaces = computeSpaceEntries(self.lib)
+    self.settingsPage.loadSettings(
+      themeName = themeName,
+      accentName = accentName,
+      closeToTray = closeToTray(self.settings),
+      notifyUpdates = notifyUpdates(self.settings),
+      checkIntervalHours = checkIntervalHours(self.settings),
+      installFolder = folder,
+      spaceEntries = spaces,
+      aboutHint = self.selfUpdateHint,
+    )
+
+  proc findRowById(self: MainWindow, appId: string): Option[RowItem] =
+    for row in self.allRows:
+      if row.app.id == appId:
+        return some(row)
+    none(RowItem)
+
+  proc syncOpenAppPage(self: MainWindow) =
+    if self.activeView != avApp or self.openAppId.len == 0:
+      return
+    let rowOpt = self.findRowById(self.openAppId)
+    if rowOpt.isNone:
+      self.openAppId = ""
+      self.setActiveView(avLibrary)
+      return
+    let row = rowOpt.get
+    let app = row.app
+    let inp = self.statusMap.getOrDefault(app.id)
+    var markdown = ""
+    if inp.release.isSome and inp.release.get.notes.len > 0:
+      markdown = inp.release.get.notes
+    elif inp.info.isSome:
+      let ch = inp.info.get.choice(app.includePrereleases)
+      if ch.isSome and ch.get.release.isSome:
+        markdown = ch.get.release.get.notes
+    let (notesDoc, notesTrunc) = releaseNotesDoc(markdown, expanded = false)
+    var launchOpts = LaunchOptions()
+    if self.lib != nil:
+      try:
+        launchOpts = self.lib.launchOptions(app.id)
+      except CatchableError:
+        discard
+    let prev = previousCopy(row.installed)
+    let prevVer = if prev.isSome: prev.get.version else: ""
+    var latestVer = ""
+    if inp.release.isSome:
+      latestVer = inp.release.get.version
+    elif inp.info.isSome:
+      let ch = inp.info.get.choice(app.includePrereleases)
+      if ch.isSome:
+        latestVer = ch.get.version
+    let iconPath = if self.lib != nil: self.lib.iconPath(app) else: ""
+    let backLabel = if self.activePage == npUpdates: "Updates" else: "Library"
+    self.appPage.showApp(
+      row,
+      notesDoc,
+      notesTrunc,
+      launchOpts,
+      iconPath,
+      backLabel = backLabel,
+      prevVersion = prevVer,
+      latestVersion = latestVer,
+    )
 
   proc rebuildRows(self: MainWindow) =
     let ordered = orderApps(self.allApps, self.pinnedIds, self.customOrderIds)
@@ -1043,6 +1361,8 @@ form MainWindow:
     self.headerBar.filter = self.activeFilter
     self.headerBar.invalidate()
 
+    self.syncSelfUpdateBanner()
+
     let showBanner = updCount > 0 and (onUpdates or not self.bannerDismissed)
     self.updatesBanner.updateCount = updCount
     self.updatesBanner.showDismiss = not onUpdates
@@ -1063,6 +1383,7 @@ form MainWindow:
       else:
         "No installed apps yet."
     self.libraryList.setRows(visibleRows, reorderOk, emptyMsg)
+    self.syncOpenAppPage()
 
   proc loadFromLibrary(self: MainWindow) =
     if self.lib == nil: return
@@ -1083,14 +1404,19 @@ form MainWindow:
       var inp = self.statusMap.getOrDefault(app.id)
       inp.installed = if app.id in scanned: some(scanned[app.id]) else: none(Installed)
       inp.missing = if app.id in missingRecs: some(missingRecs[app.id]) else: none(Installed)
-      if not app.manual and inp.info.isNone:
-        let cached = client.cachedInfo(app, self.lib.cacheDir)
-        if cached.isSome:
-          inp.info = cached
-          let ch = cached.get.choice(app.includePrereleases)
+      if not app.manual:
+        if inp.info.isNone:
+          let cached = client.cachedInfo(app, self.lib.cacheDir)
+          if cached.isSome:
+            inp.info = cached
+        if inp.info.isSome:
+          let ch = inp.info.get.choice(app.includePrereleases)
           if ch.isSome:
             inp.release = ch.get.release
             inp.error = ch.get.error
+          else:
+            inp.release = none(Release)
+            inp.error = ""
       self.statusMap[app.id] = inp
     self.rebuildRows()
 
@@ -1099,6 +1425,34 @@ form MainWindow:
     self.sidebar.githubText = githubText
     self.sidebar.githubAlert = alert
     self.sidebar.invalidate()
+
+  proc openAppPage*(self: MainWindow, app: App) =
+    ## Opens the App details page for `app` while keeping Library or Updates active in the sidebar.
+    self.openAppId = app.id
+    if self.activePage notin {npLibrary, npUpdates}:
+      self.activePage = npLibrary
+      self.sidebar.activePage = npLibrary
+      self.sidebar.invalidate()
+    self.setActiveView(avApp)
+    self.syncOpenAppPage()
+
+  proc promptReplaceFile(self: MainWindow, app: App) =
+    if self.lib == nil: return
+    let dlg = newOpenDialog(self)
+    dlg.title = "Replace AppImage for " & app.name
+    dlg.filters = @[("AppImage files", "AppImage;appimage"), ("All files", "*")]
+    let win = self
+    let targetApp = app
+    dlg.execute(proc(ok: bool, files: seq[string]) =
+      if not ok or files.len == 0: return
+      let src = files[0]
+      let ver = place.versionFromName(extractFilename(src))
+      try:
+        manual.replaceFile(win.lib, targetApp, src, ver)
+        win.loadFromLibrary()
+        win.showNotice("Replaced " & targetApp.name & ".")
+      except CatchableError as e:
+        win.showNotice(e.msg))
 
   proc handlePrimaryAction(self: MainWindow, row: RowItem) =
     case row.status.mode
@@ -1120,7 +1474,7 @@ form MainWindow:
     of "build":
       self.showNotice("Choosing a build for " & row.app.name & " is coming in the next phase.")
     of "replace":
-      self.showNotice("Replacing " & row.app.name & " is coming in the next phase.")
+      self.promptReplaceFile(row.app)
     of "cancel":
       self.showNotice("Cancelled " & row.app.name & ".")
     else:
@@ -1168,6 +1522,8 @@ form MainWindow:
 
     let win = self
     let r = row
+    self.rowMenu.addItem("Open details", proc(_: MenuItem) =
+      win.openAppPage(r.app))
     if r.installed.isSome:
       self.rowMenu.addItem("Launch", proc(_: MenuItem) =
         win.handlePrimaryAction(r))
@@ -1200,7 +1556,9 @@ form MainWindow:
       self.rowMenu.addItem("Uninstall", proc(_: MenuItem) =
         if win.lib != nil:
           try:
-            let note = win.lib.remove(r.app)
+            let note =
+              if r.app.manual: manual.removeFileApp(win.lib, r.app)
+              else: win.lib.remove(r.app)
             win.loadFromLibrary()
             win.showNotice("Uninstalled " & r.app.name & "." &
                            (if note.len > 0: " " & note else: ""))
@@ -1230,15 +1588,25 @@ form MainWindow:
         if win.activeFilter == lfUpdates:
           win.activeFilter = lfAll
         win.hideNotice()
+        win.setActiveView(avLibrary)
         win.rebuildRows()
       of npUpdates:
         win.activePage = npUpdates
         win.hideNotice()
+        win.setActiveView(avLibrary)
         win.rebuildRows()
       of npAddApp:
-        win.showNotice("Add app page is coming in the next phase.")
+        win.activePage = npAddApp
+        win.sidebar.activePage = npAddApp
+        win.sidebar.invalidate()
+        addpage.reset(win.addPage)
+        win.setActiveView(avAdd)
       of npSettings:
-        win.showNotice("Settings page is coming in the next phase.")
+        win.activePage = npSettings
+        win.sidebar.activePage = npSettings
+        win.sidebar.invalidate()
+        win.refreshSettingsPage()
+        win.setActiveView(avSettings)
 
     self.headerBar.onFilterChange = proc(f: LibraryFilter) =
       win.activeFilter = f
@@ -1254,6 +1622,17 @@ form MainWindow:
       win.rebuildRows()
       win.showNotice("Sorted library A–Z.")
 
+    self.selfUpdateBanner.onOpenReleases = proc(_: Control) =
+      let target =
+        if win.selfUpdateUrl.len > 0: win.selfUpdateUrl
+        else: "https://github.com/" & SelfUpdateRepo & "/releases"
+      if isSafeWebUrl(target):
+        discard openURL(target.cstring)
+
+    self.selfUpdateBanner.onDismiss = proc(_: Control) =
+      win.selfUpdateDismissed = true
+      win.syncSelfUpdateBanner()
+
     self.updatesBanner.onUpdateAll = proc(_: Control) =
       win.showNotice("Update all is coming in the next phase.")
 
@@ -1268,7 +1647,7 @@ form MainWindow:
       win.handlePrimaryAction(row)
 
     self.libraryList.onRowActivate = proc(row: RowItem) =
-      win.showNotice(row.app.name & " details page is coming in the next phase.")
+      win.openAppPage(row.app)
 
     self.libraryList.onOverflowClick = proc(row: RowItem, fx, fy: float32) =
       win.openRowOverflowMenu(row, fx, fy)
@@ -1276,9 +1655,11 @@ form MainWindow:
     self.onShow = proc(_: Control) =
       if win.win != nil:
         win.win.setMinSize(860, 560)
+        if win.sidebar.brandIcon != nil:
+          win.win.setIcon(win.sidebar.brandIcon)
       win.layoutToolbar()
 
-# ------------------------------------------------ background release checks
+# ------------------------------------------------ background workers & wiring
 
 var gActiveWindow: MainWindow
 
@@ -1299,6 +1680,17 @@ proc onCheckResult(msg: CheckResultMsg) {.nimcall.} =
       else: win.sidebar.githubText
     win.setSidebarStatus(checkedTxt, ghTxt, alert = msg.offline)
     win.rebuildRows()
+    if win.notifier != nil and notifyUpdates(win.settings):
+      let updCount = updatesCount(win.allRows)
+      if updCount > 0:
+        let summary =
+          if updCount == 1: "1 AppImage update available"
+          else: $updCount & " AppImage updates available"
+        discard win.notifier.notify(
+          summary,
+          "Open AppGlider to review and install updates.",
+          @[NotifyAction(id: "updates", label: "View updates")],
+        )
     return
 
   var inp = win.statusMap.getOrDefault(msg.appId)
@@ -1361,6 +1753,107 @@ proc refreshWorker(job: RefreshJob) {.thread.} =
       checkedAt: if lastChecked > 0: lastChecked else: epochTime(),
     ), onCheckResult)
 
+proc onRepoLookupResult(msg: RepoLookupResultMsg) {.nimcall.} =
+  let win = gActiveWindow
+  if win == nil: return
+  win.addPage.showRepoLookup(msg.repo, msg.name, msg.version, msg.description, msg.error)
+
+proc repoLookupWorker(job: RepoLookupJob) {.thread.} =
+  {.cast(gcsafe).}:
+    try:
+      let info = job.lib.discoverReleases(job.app, nil, force = false, cheap = false)
+      let ch =
+        if info.stable.isSome: info.stable
+        elif info.preview.isSome: info.preview
+        else: info.newerStable
+      var ver = ""
+      if ch.isSome:
+        ver = versionText(ch.get.version)
+      runOnUi(RepoLookupResultMsg(
+        repo: job.app.repo,
+        name: job.app.name,
+        version: ver,
+        description: job.app.description,
+      ), onRepoLookupResult)
+    except CatchableError as e:
+      runOnUi(RepoLookupResultMsg(
+        repo: job.app.repo,
+        name: job.app.name,
+        error: e.msg,
+      ), onRepoLookupResult)
+
+proc startRepoLookup(win: MainWindow, address, customName: string) =
+  var app: App
+  try:
+    let nameOpt = if customName.strip().len > 0: some(customName.strip()) else: none(string)
+    app = customApp(address, nameOpt)
+  except ValueError as e:
+    win.addPage.showRepoLookup("", "", "", "", error = e.msg)
+    return
+  if isOwnRepo(app.repo):
+    win.addPage.showRepoLookup("", "", "", "", error = OwnRepoNote)
+    return
+  if win.lib == nil:
+    win.addPage.showRepoLookup(app.repo, app.name, "", app.description)
+    return
+  if win.lookupThreadStarted:
+    joinThread(win.lookupThread)
+    win.lookupThreadStarted = false
+  createThread(win.lookupThread, repoLookupWorker, RepoLookupJob(lib: win.lib, app: app))
+  win.lookupThreadStarted = true
+
+proc onSelfUpdateResult(msg: SelfUpdateResultMsg) {.nimcall.} =
+  let win = gActiveWindow
+  if win == nil: return
+  win.selfUpdateState = SelfUpdate(
+    checkedAt: msg.checkedAt,
+    tag: msg.tag,
+    failed: msg.failed,
+  )
+  win.selfUpdateHint = win.selfUpdateState.hint(selfupdate.runningImage())
+  let newer = win.selfUpdateState.version()
+  if newer.len > 0:
+    win.selfUpdateVersion = newer
+    win.selfUpdateUrl = win.selfUpdateState.url()
+    win.selfUpdateDismissed = false
+  win.syncSelfUpdateBanner()
+  if win.activeView == avSettings:
+    win.refreshSettingsPage()
+
+proc selfUpdateWorker(job: SelfUpdateJob) {.thread.} =
+  {.cast(gcsafe).}:
+    let now = epochTime()
+    try:
+      let tagOpt = selfupdate.check(job.lib.client(), job.cancel)
+      runOnUi(SelfUpdateResultMsg(
+        tag: tagOpt.get(""),
+        failed: false,
+        checkedAt: now,
+      ), onSelfUpdateResult)
+    except Cancelled:
+      discard
+    except CatchableError:
+      runOnUi(SelfUpdateResultMsg(
+        tag: "",
+        failed: true,
+        checkedAt: now,
+      ), onSelfUpdateResult)
+
+proc startSelfUpdateCheck(win: MainWindow) =
+  if win.lib == nil: return
+  if win.selfCheckThreadStarted:
+    joinThread(win.selfCheckThread)
+    win.selfCheckThreadStarted = false
+  if win.selfCheckCancel != nil:
+    free(win.selfCheckCancel)
+  win.selfCheckCancel = newCancelToken()
+  win.selfUpdateHint = "Checking for updates…"
+  if win.activeView == avSettings:
+    win.refreshSettingsPage()
+  createThread(win.selfCheckThread, selfUpdateWorker,
+               SelfUpdateJob(lib: win.lib, cancel: win.selfCheckCancel))
+  win.selfCheckThreadStarted = true
+
 proc startRefresh*(win: MainWindow) =
   ## Spawns a background thread to check for releases and delivers results via `runOnUi`.
   if win.checking or win.lib == nil: return
@@ -1398,12 +1891,350 @@ proc stopBackgroundWork*(win: MainWindow) =
   if win.checkCancel != nil:
     free(win.checkCancel)
     win.checkCancel = nil
+  if win.lookupThreadStarted:
+    joinThread(win.lookupThread)
+    win.lookupThreadStarted = false
+  if win.selfCheckCancel != nil:
+    win.selfCheckCancel.cancel()
+  if win.selfCheckThreadStarted:
+    joinThread(win.selfCheckThread)
+    win.selfCheckThreadStarted = false
+  if win.selfCheckCancel != nil:
+    free(win.selfCheckCancel)
+    win.selfCheckCancel = nil
+  if win.dbusTimer != nil:
+    win.dbusTimer.free()
+    win.dbusTimer = nil
+  if win.notifier != nil:
+    win.notifier.close()
+    win.notifier = nil
+  if win.trayIcon != nil:
+    win.trayIcon.destroy()
+    win.trayIcon = nil
   if gActiveWindow == win:
     gActiveWindow = nil
 
+proc wirePageCallbacks(win: MainWindow) =
+  win.appPage.callbacks = AppPageCallbacks(
+    onBack: proc() =
+      win.openAppId = ""
+      win.setActiveView(avLibrary)
+      win.rebuildRows(),
+    onLaunch: proc(app: App) =
+      let rowOpt = win.findRowById(app.id)
+      if rowOpt.isSome and win.lib != nil and rowOpt.get.installed.isSome:
+        try:
+          discard win.lib.launch(app, rowOpt.get.installed.get)
+          win.runningIds.incl app.id
+          win.rebuildRows()
+          win.showNotice("Launched " & app.name & ".")
+        except CatchableError as e:
+          win.showNotice(e.msg),
+    onPrimaryAction: proc(app: App, mode: string) =
+      let rowOpt = win.findRowById(app.id)
+      if rowOpt.isSome:
+        win.handlePrimaryAction(rowOpt.get),
+    onSetChannel: proc(app: App, includePrereleases: bool) =
+      if win.lib == nil: return
+      try:
+        win.lib.setReleasePreference(app.id, includePrereleases)
+        win.loadFromLibrary()
+      except CatchableError as e:
+        win.showNotice(e.msg),
+    onSetHold: proc(app: App, held: bool) =
+      if win.lib == nil: return
+      try:
+        win.lib.setUpdateHold(app.id, held)
+        win.loadFromLibrary()
+      except CatchableError as e:
+        win.showNotice(e.msg),
+    onSetPin: proc(app: App, pinned: bool) =
+      if pinned:
+        win.pinnedIds.incl app.id
+      else:
+        win.pinnedIds.excl app.id
+      setPinnedApps(win.settings, win.pinnedIds)
+      win.saveSettingsSafe()
+      win.rebuildRows(),
+    onSetLaunchOptions: proc(app: App, argsText, envText: string) =
+      if win.lib == nil: return
+      try:
+        let args = parseArguments(argsText)
+        let env = parseEnvironment(envText)
+        win.lib.setLaunchOptions(
+          app.id,
+          LaunchOptions(arguments: args, environment: env),
+          refreshDatabase = false,
+        )
+        win.showNotice("Saved launch options for " & app.name & ".")
+      except CatchableError as e:
+        win.showNotice(e.msg),
+    onReplaceFile: proc(app: App) =
+      win.promptReplaceFile(app),
+    onRollback: proc(app: App) =
+      if win.lib == nil: return
+      try:
+        win.lib.rollback(app)
+        win.loadFromLibrary()
+        win.showNotice("Rolled back " & app.name & ".")
+      except CatchableError as e:
+        win.showNotice(e.msg),
+    onForceClose: proc(app: App) =
+      if win.lib == nil: return
+      try:
+        discard win.lib.forceClose(app)
+        win.runningIds.excl app.id
+        win.rebuildRows()
+        win.showNotice("Closed " & app.name & ".")
+      except CatchableError as e:
+        win.showNotice(e.msg),
+    onUninstall: proc(app: App) =
+      if win.lib == nil: return
+      try:
+        let note =
+          if app.manual: manual.removeFileApp(win.lib, app)
+          else: win.lib.remove(app)
+        win.runningIds.excl app.id
+        win.loadFromLibrary()
+        if app.manual:
+          win.openAppId = ""
+          win.setActiveView(avLibrary)
+        win.showNotice("Uninstalled " & app.name & "." &
+                       (if note.len > 0: " " & note else: ""))
+      except CatchableError as e:
+        win.showNotice(e.msg),
+    onRemoveFromLibrary: proc(app: App) =
+      if win.lib == nil: return
+      try:
+        win.lib.removeRepository(app.id)
+        win.pinnedIds.excl app.id
+        setPinnedApps(win.settings, win.pinnedIds)
+        win.saveSettingsSafe()
+        win.openAppId = ""
+        win.loadFromLibrary()
+        win.setActiveView(avLibrary)
+        win.showNotice("Removed " & app.name & " from library.")
+      except CatchableError as e:
+        win.showNotice(e.msg),
+    onForgetMissing: proc(app: App) =
+      if win.lib == nil: return
+      try:
+        win.lib.forgetMissing(app.id)
+        if app.manual:
+          try: win.lib.removeRepository(app.id)
+          except CatchableError: discard
+          win.openAppId = ""
+          win.setActiveView(avLibrary)
+        win.loadFromLibrary()
+        win.showNotice("Forgot missing copy of " & app.name & ".")
+      except CatchableError as e:
+        win.showNotice(e.msg),
+    onOpenUrl: proc(url: string) =
+      if isSafeWebUrl(url):
+        discard openURL(url.cstring),
+  )
+
+  win.addPage.callbacks = AddPageCallbacks(
+    onLookupRepo: proc(address, customName: string) =
+      win.startRepoLookup(address, customName),
+    onConfirmAddRepo: proc(repo, name, description: string, preview: bool) =
+      if win.lib == nil: return
+      try:
+        let app = customApp(repo, some(name), includePrereleases = preview,
+                            description = description)
+        win.lib.addRepository(app)
+        win.loadFromLibrary()
+        win.activePage = npLibrary
+        win.setActiveView(avLibrary)
+        win.rebuildRows()
+        win.showNotice("Added " & app.name & " to library.")
+      except CatchableError as e:
+        win.addPage.showRepoLookup("", "", "", "", error = e.msg),
+    onChooseLocalFile: proc() =
+      let dlg = newOpenDialog(win)
+      dlg.title = "Choose AppImage"
+      dlg.filters = @[("AppImage files", "AppImage;appimage"), ("All files", "*")]
+      dlg.execute(proc(ok: bool, files: seq[string]) =
+        if not ok or files.len == 0: return
+        let path = files[0]
+        let fname = extractFilename(path)
+        if not validFileName(fname):
+          win.addPage.showPickedFile("", "", "", "", "",
+            error = "Choose a file whose name ends in .AppImage.")
+          return
+        var sizeText = ""
+        try:
+          sizeText = formatSizeBytes(getFileSize(path))
+        except OSError:
+          discard
+        let name = place.nameFromFile(fname)
+        let ver = place.versionFromName(fname)
+        win.addPage.showPickedFile(
+          path, name, ver, sizeText,
+          "AppGlider will copy this file into your library.",
+        )),
+    onConfirmAddFile: proc(filePath, name, version: string) =
+      if win.lib == nil: return
+      try:
+        let fname = extractFilename(filePath)
+        let app = manualApp(name, fname)
+        let warn = manual.addFile(win.lib, app, filePath, version, none(string))
+        win.loadFromLibrary()
+        win.activePage = npLibrary
+        win.setActiveView(avLibrary)
+        win.rebuildRows()
+        win.showNotice("Added " & app.name & " to library." &
+                       (if warn.len > 0: " " & warn else: ""))
+      except CatchableError as e:
+        win.addPage.showPickedFile("", "", "", "", "", error = e.msg),
+  )
+
+  win.settingsPage.callbacks = SettingsCallbacks(
+    onThemeChanged: proc(themeName, accentName: string) =
+      setAppearance(win.settings, themeName, accentName)
+      win.saveSettingsSafe()
+      let newTheme = buildAppTheme(themeName, accentName)
+      win.applyAppTheme(newTheme),
+    onCloseToTrayChanged: proc(on: bool) =
+      setCloseToTray(win.settings, on)
+      win.saveSettingsSafe()
+      Application.stayAliveWhenHidden = on,
+    onNotifyUpdatesChanged: proc(on: bool) =
+      setNotifyUpdates(win.settings, on)
+      win.saveSettingsSafe(),
+    onCheckIntervalChanged: proc(hours: int) =
+      setCheckIntervalHours(win.settings, hours)
+      win.saveSettingsSafe(),
+    onImportCatalog: proc() =
+      if win.lib == nil: return
+      let dlg = newOpenDialog(win)
+      dlg.title = "Import catalog"
+      dlg.filters = @[("TOML catalogs", "toml"), ("All files", "*")]
+      dlg.execute(proc(ok: bool, files: seq[string]) =
+        if not ok or files.len == 0: return
+        try:
+          let parsed = catalogfile.read(files[0])
+          let plan = win.lib.importCatalog(parsed.entries)
+          win.loadFromLibrary()
+          win.refreshSettingsPage()
+          win.showNotice("Imported " & $plan.new.len & " app(s) from " &
+                         extractFilename(files[0]) & ".")
+        except CatchableError as e:
+          win.showNotice(e.msg)),
+    onExportCatalog: proc() =
+      if win.lib == nil: return
+      let dlg = newSaveDialog(win)
+      dlg.title = "Export catalog"
+      dlg.filters = @[("TOML catalogs", "toml"), ("All files", "*")]
+      dlg.execute(proc(ok: bool, files: seq[string]) =
+        if not ok or files.len == 0: return
+        var dest = files[0]
+        if not dest.toLowerAscii.endsWith(".toml"):
+          dest &= ".toml"
+        try:
+          let entries = win.lib.exportEntries()
+          writeFile(dest, catalogfile.render(entries))
+          win.showNotice("Exported " & $entries.len & " app(s) to " &
+                         extractFilename(dest) & ".")
+        except CatchableError as e:
+          win.showNotice(e.msg)),
+    onChooseInstallFolder: proc() =
+      let dlg = newSelectFolderDialog(win)
+      dlg.title = "Choose install folder"
+      if win.lib != nil:
+        dlg.initialDir = win.lib.appsDir
+      dlg.execute(proc(ok: bool, files: seq[string]) =
+        if not ok or files.len == 0: return
+        setInstallFolder(win.settings, files[0])
+        win.saveSettingsSafe()
+        win.refreshSettingsPage()),
+    onCheckSelfUpdate: proc() =
+      win.startSelfUpdateCheck(),
+  )
+
+proc showPage*(win: MainWindow, page: string, settingsSection = 0) =
+  ## Switches `win` directly to a named page (`library`, `updates`, `app`, `add`, `settings`).
+  case page.strip().toLowerAscii
+  of "library", "":
+    win.activePage = npLibrary
+    win.activeFilter = lfAll
+    win.openAppId = ""
+    win.setActiveView(avLibrary)
+    win.rebuildRows()
+  of "updates":
+    win.activePage = npUpdates
+    win.openAppId = ""
+    win.setActiveView(avLibrary)
+    win.rebuildRows()
+  of "app":
+    if win.allApps.len > 0:
+      win.activePage = npLibrary
+      win.openAppPage(win.allApps[0])
+    else:
+      win.showPage("library")
+  of "add":
+    win.activePage = npAddApp
+    win.sidebar.activePage = npAddApp
+    win.sidebar.invalidate()
+    addpage.reset(win.addPage)
+    win.setActiveView(avAdd)
+  of "settings":
+    win.activePage = npSettings
+    win.sidebar.activePage = npSettings
+    win.sidebar.invalidate()
+    win.refreshSettingsPage()
+    win.settingsPage.setSection(settingsSection)
+    win.setActiveView(avSettings)
+  else:
+    win.showPage("library")
+
+proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
+  ## Sets up the system tray icon, D-Bus desktop notifier + poll timer, and close-to-tray.
+  let tray = newTrayIcon(win, tooltip = "AppGlider", iconPath = iconPath)
+  tray.addItem("Open AppGlider", proc() =
+    win.bringToFront())
+  tray.addItem("Check for updates", proc() =
+    win.startRefresh())
+  tray.addItem("Update all", proc() =
+    win.bringToFront()
+    win.showPage("updates")
+    if win.updatesBanner.onUpdateAll != nil:
+      win.updatesBanner.onUpdateAll(win.updatesBanner))
+  tray.addSeparator()
+  tray.addItem("Quit", proc() =
+    win.quitting = true
+    win.stopBackgroundWork()
+    Application.terminate())
+  tray.show()
+  win.trayIcon = tray
+
+  let notifier = newNotifier("AppGlider", iconPath)
+  notifier.onAction = proc(notificationId: uint32, actionKey: string) =
+    win.bringToFront()
+    if actionKey == "updates":
+      win.showPage("updates")
+  win.notifier = notifier
+
+  let timer = newTimer(win, interval = 250)
+  timer.onTimer = proc(_: Timer) =
+    if win.notifier != nil:
+      win.notifier.poll()
+  timer.enabled = true
+  win.dbusTimer = timer
+
+  Application.stayAliveWhenHidden = closeToTray(win.settings)
+  win.onClose = proc(sender: Form, action: var CloseAction) =
+    if closeToTray(win.settings) and not win.quitting:
+      # Work around nimvcl Form.close() terminating the main form on caHide
+      # even when Application.stayAliveWhenHidden is true.
+      win.hide()
+      action = caNone
+    else:
+      win.stopBackgroundWork()
+
 proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
                           settingsPath: string, appTheme: AppTheme) =
-  ## Wires `lib`, `settings`, theme, icon lookup, and refresh handler onto `win`.
+  ## Wires `lib`, `settings`, theme, icon lookup, page callbacks, and refresh handler onto `win`.
   gActiveWindow = win
   win.lib = lib
   win.settings = settings
@@ -1417,11 +2248,10 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
       win.sidebar.brandIcon = loadImage(lib.defaultIcon)
     except CatchableError:
       discard
-  win.onShow = proc(_: Control) =
-    if win.win != nil and win.sidebar.brandIcon != nil:
-      win.win.setIcon(win.sidebar.brandIcon)
+  win.wirePageCallbacks()
   win.applyAppTheme(appTheme)
   win.loadFromLibrary()
+  win.refreshSettingsPage()
   win.refreshBtn.onClick = proc(_: Control) =
     win.startRefresh()
   win.onClose = proc(sender: Form, action: var CloseAction) =

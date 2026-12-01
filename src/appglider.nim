@@ -1,9 +1,11 @@
 ## AppGlider GUI entry point.
 ## Supports `--demo`, `--smoke`, `--screenshot <path.png>`, `--theme dark|light`,
-## and `--accent blue|green|amber|teal`.
+## `--accent blue|green|amber|teal`, `--page library|updates|app|add|settings`,
+## `--settings-section <0..4>`, `--tray`, and `--after-update`.
 
 import std/[options, os, sets, strutils, tables, tempfiles, times]
 import nimvcl
+import appglider/instance
 import appglider/core/[catalog, preferences, qtini]
 import appglider/github/[assets, http, releaseinfo]
 import appglider/install/[hooks, library, records, selfupdate]
@@ -13,9 +15,19 @@ type
   CliOptions = object
     smoke: bool
     demo: bool
+    tray: bool
+    afterUpdate: bool
     screenshotPath: string
     themeOverride: string
     accentOverride: string
+    page: string
+    settingsSection: int
+
+proc parseSection(s: string): int =
+  try:
+    clamp(parseInt(s.strip()), 0, 4)
+  except ValueError:
+    0
 
 proc parseCli(args: openArray[string]): CliOptions =
   var i = 0
@@ -26,6 +38,10 @@ proc parseCli(args: openArray[string]): CliOptions =
       result.smoke = true
     of "--demo":
       result.demo = true
+    of "--tray":
+      result.tray = true
+    of "--after-update":
+      result.afterUpdate = true
     of "--screenshot":
       if i + 1 < args.len:
         inc i
@@ -38,6 +54,14 @@ proc parseCli(args: openArray[string]): CliOptions =
       if i + 1 < args.len:
         inc i
         result.accentOverride = args[i]
+    of "--page":
+      if i + 1 < args.len:
+        inc i
+        result.page = args[i]
+    of "--settings-section":
+      if i + 1 < args.len:
+        inc i
+        result.settingsSection = parseSection(args[i])
     else:
       if arg.startsWith("--screenshot="):
         result.screenshotPath = arg["--screenshot=".len .. ^1]
@@ -45,15 +69,22 @@ proc parseCli(args: openArray[string]): CliOptions =
         result.themeOverride = arg["--theme=".len .. ^1]
       elif arg.startsWith("--accent="):
         result.accentOverride = arg["--accent=".len .. ^1]
+      elif arg.startsWith("--page="):
+        result.page = arg["--page=".len .. ^1]
+      elif arg.startsWith("--settings-section="):
+        result.settingsSection = parseSection(arg["--settings-section=".len .. ^1])
     inc i
 
-proc makeDummyAppImage(appsDir: string, app: App, version, filename: string): string =
+proc makeDummyAppImage(appsDir: string, app: App, version, filename: string,
+                       sizeBytes = 64 * 1024): string =
   let root = appsDir / app.id
   let vdir = root / version
   createDir(vdir)
   writeFile(root / ".appglider", marker(app))
   result = vdir / filename
-  writeFile(result, "#!/bin/sh\n")
+  let header = "#!/bin/sh\n"
+  let padLen = max(0, sizeBytes - header.len)
+  writeFile(result, header & repeat('#', padLen))
 
 proc populateDemo(demoRoot: string): tuple[
     lib: Library,
@@ -99,14 +130,14 @@ proc populateDemo(demoRoot: string): tuple[
   lib.saveUpdateHold(blender.id, true)
   lib.saveReleasePreference(zed.id, true)
 
-  # Create managed AppImage files on disk
-  let photoPrev = makeDummyAppImage(appsDir, photo, "1.3.0", "PhotoCraft-1.3.0-x86_64.AppImage")
-  let photoPath = makeDummyAppImage(appsDir, photo, "1.3.2", "PhotoCraft-1.3.2-x86_64.AppImage")
-  let vectorPath = makeDummyAppImage(appsDir, vector, "2.1.0", "VectorCraft-2.1.0-x86_64.AppImage")
-  let obsidianPath = makeDummyAppImage(appsDir, obsidian, "1.7.7", "Obsidian-1.7.7.AppImage")
-  let blenderPath = makeDummyAppImage(appsDir, blender, "4.2.0", "Blender-4.2.0-x86_64.AppImage")
-  let zedPath = makeDummyAppImage(appsDir, zed, "0.165.0-pre.2", "Zed-0.165.0-pre.2-x86_64.AppImage")
-  let kritaPath = makeDummyAppImage(appsDir, krita, "5.2.6", "Krita-5.2.6-x86_64.AppImage")
+  # Create managed AppImage files on disk with varied sizes for Storage view
+  let photoPrev = makeDummyAppImage(appsDir, photo, "1.2.9", "PhotoCraft-1.2.9-x86_64.AppImage", 180 * 1024)
+  let photoPath = makeDummyAppImage(appsDir, photo, "1.3.2", "PhotoCraft-1.3.2-x86_64.AppImage", 260 * 1024)
+  let vectorPath = makeDummyAppImage(appsDir, vector, "2.1.0", "VectorCraft-2.1.0-x86_64.AppImage", 210 * 1024)
+  let obsidianPath = makeDummyAppImage(appsDir, obsidian, "1.7.7", "Obsidian-1.7.7.AppImage", 190 * 1024)
+  let blenderPath = makeDummyAppImage(appsDir, blender, "4.2.0", "Blender-4.2.0-x86_64.AppImage", 145 * 1024)
+  let zedPath = makeDummyAppImage(appsDir, zed, "0.165.0-pre.2", "Zed-0.165.0-pre.2-x86_64.AppImage", 115 * 1024)
+  let kritaPath = makeDummyAppImage(appsDir, krita, "5.2.6", "Krita-5.2.6-x86_64.AppImage", 85 * 1024)
 
   var recs = initOrderedTable[string, Installed]()
   recs[photo.id] = Installed(
@@ -114,7 +145,7 @@ proc populateDemo(demoRoot: string): tuple[
     version: some("1.3.2"),
     managed: true,
     previous: photoPrev,
-    previousVersion: some("1.3.0"),
+    previousVersion: some("1.2.9"),
   )
   recs[vector.id] = Installed(path: vectorPath, version: some("2.1.0"), managed: true)
   recs[obsidian.id] = Installed(path: obsidianPath, version: some("1.7.7"), managed: true)
@@ -130,7 +161,7 @@ proc populateDemo(demoRoot: string): tuple[
 
   var statusMap = initTable[string, StatusInputs]()
 
-  proc mkRelease(app: App, ver, name: string, pre = false): Release =
+  proc mkRelease(app: App, ver, name: string, pre = false, notes = ""): Release =
     initRelease(
       version = ver,
       name = name,
@@ -139,10 +170,19 @@ proc populateDemo(demoRoot: string): tuple[
       sha256 = fakeSha,
       prerelease = pre,
       isLatest = not pre,
+      notes = notes,
     )
 
-  # 1. PhotoCraft: pinned + update available (1.3.2 -> 1.4.0)
-  let photoRel = mkRelease(photo, "1.4.0", "PhotoCraft-1.4.0-x86_64.AppImage")
+  # 1. PhotoCraft: pinned + update available (1.3.2 -> 1.4.0) with rich Markdown notes
+  const photoNotes =
+    "## Highlights\n" &
+    "- Faster RAW demosaicing\n" &
+    "- **Improved** color grading pipeline with `LUT` support\n" &
+    "- Fixed export crash on HiDPI displays\n" &
+    "- See [full changelog](https://github.com/artcraft/photocraft/releases/tag/v1.4.0)\n" &
+    "- Added Wayland fractional scaling"
+  let photoRel = mkRelease(photo, "1.4.0", "PhotoCraft-1.4.0-x86_64.AppImage",
+                           notes = photoNotes)
   statusMap[photo.id] = StatusInputs(
     installed: some(recs[photo.id]),
     release: some(photoRel),
@@ -235,15 +275,21 @@ proc wireIcons(lib: Library) =
 
 proc main(): int =
   let opts = parseCli(commandLineParams())
+  let normalMode = not opts.smoke and opts.screenshotPath.len == 0 and not opts.demo
   var demoRoot = ""
+  var dataDir = ""
   var lib: Library
   var client: GitHubClient
   var settings: QtIni
   var confPath: string
   var demoStatuses = initTable[string, StatusInputs]()
   var demoRunning = initHashSet[string]()
+  var inst: Option[Instance]
 
   defer:
+    if inst.isSome:
+      var held = inst.get
+      held.release()
     if lib != nil: free(lib)
     if client != nil: free(client)
     if demoRoot.len > 0:
@@ -267,8 +313,18 @@ proc main(): int =
     if xdgConfig.len == 0 or not xdgConfig.isAbsolute:
       xdgConfig = home / ".config"
 
-    let dataDir = xdgData / "appglider"
+    dataDir = xdgData / "appglider"
     confPath = xdgConfig / "AppGlider" / "AppGlider.conf"
+
+    if normalMode:
+      Application.appId = "io.github.vyrnexis.AppGlider"
+      inst =
+        if opts.afterUpdate: instance.acquireAfterUpdate(dataDir)
+        else: instance.acquire(dataDir)
+      if inst.isNone:
+        discard instance.wakeOther(dataDir)
+        return 0
+
     settings = loadQtIni(confPath)
     let appsDir = installFolder(settings, dataDir / "apps")
     let cmds = installCommands(settings)
@@ -293,6 +349,8 @@ proc main(): int =
   mainForm.configureMainWindow(lib, settings, confPath, appTheme)
   if opts.demo:
     mainForm.setSidebarStatus("Checked 21:56", "GitHub 49/60")
+  if opts.page.len > 0:
+    mainForm.showPage(opts.page, opts.settingsSection)
 
   if opts.screenshotPath.len > 0:
     Application.init()
@@ -309,7 +367,26 @@ proc main(): int =
     Application.shutdown()
     return 0
 
+  var wakeTimer: Timer = nil
+  if normalMode:
+    mainForm.setupDesktopIntegration(lib.defaultIcon)
+    if inst.isSome:
+      let heldInst = inst.get
+      wakeTimer = newTimer(mainForm, interval = 200)
+      wakeTimer.onTimer = proc(_: Timer) =
+        if heldInst.acceptWake():
+          mainForm.bringToFront()
+      wakeTimer.enabled = true
+    if opts.tray:
+      Application.stayAliveWhenHidden = true
+      Application.mainForm = mainForm
+      Application.run()
+      if wakeTimer != nil: wakeTimer.free()
+      mainForm.stopBackgroundWork()
+      return 0
+
   Application.run(mainForm)
+  if wakeTimer != nil: wakeTimer.free()
   mainForm.stopBackgroundWork()
   0
 
