@@ -2,9 +2,10 @@
 ## Left secondary navigation (General, Updates, Catalogs, Storage, About) paired
 ## with immediate-apply setting panels and a custom-painted Space Used chart.
 
-import std/[algorithm, math, strutils]
+import std/[algorithm, math, options, strutils]
 import nimvcl
 import ../version
+import ../core/preferences
 import ./[theme, tokens]
 
 const
@@ -21,27 +22,68 @@ const
   SegH = 32'f32
   ScrollbarReserve = 16'f32
   MaxPanelWidth = 720'f32
+  RowPadY = 12'f32
+  FieldH = 32'f32
+  SideBtnW = 86'f32
+  Gap = 8'f32
+  HeaderNoteW = 240'f32
 
   SectionNames = ["General", "Updates", "Catalogs", "Storage", "About"]
   ThemeItems = @["System", "Light", "Dark"]
   AccentItems = @["Blue", "Green", "Amber", "Teal"]
-  IntervalItems = @["Off", "1h", "6h", "24h"]
-  IntervalHours = [0, 1, 6, 24]
+  GitHubUrl = "https://github.com/Vyrnexis/AppGlider"
+  IssuesUrl = GitHubUrl & "/issues"
+  AboutText = "A home for your Linux AppImages.\nWritten in Nim with nimvcl."
+  LicenceText = "Free software under GPL-3.0-or-later, with no warranty."
+  SpaceHint = "Each app keeps one earlier version for roll back; updating replaces it."
 
 type
   SpaceEntry* = object
     name*: string
     activeBytes*, prevBytes*: int64
 
+  CommandKind* = enum
+    ckBefore, ckAfter
+
+  CommandResult* = object
+    problem*: string  ## why the command was refused, "" when accepted
+    text*: string     ## the command as saved
+    changed*: bool
+
+  SettingsState* = object
+    themeName*, accentName*: string
+    closeToTray*, autostart*, notifyUpdates*: bool
+    checkIntervalHours*: int
+    beforeCommand*, afterCommand*: string
+    installFolder*: string
+    folderWarning*: string
+    moveFrom*: string  ## folder AppGlider runs from when it can be moved, else ""
+    spaceEntries*: seq[SpaceEntry]
+    freeBytes*: Option[int64]
+    aboutHint*: string
+
   SettingsCallbacks* = object
     onThemeChanged*: proc (themeName, accentName: string)
     onCloseToTrayChanged*: proc (on: bool)
+    onAutostartChanged*: proc (on: bool): string  ## returns "" or the problem
     onNotifyUpdatesChanged*: proc (on: bool)
     onCheckIntervalChanged*: proc (hours: int)
+    onApplyCommand*: proc (kind: CommandKind, text: string): CommandResult
     onImportCatalog*: proc ()
     onExportCatalog*: proc ()
+    onExampleCatalog*: proc ()
     onChooseInstallFolder*: proc ()
+    onApplyInstallFolder*: proc (text: string): string  ## returns "" or the problem
+    onMoveSelf*: proc ()
     onCheckSelfUpdate*: proc ()
+    onOpenUrl*: proc (url: string)
+
+  CommandField = object
+    titleLbl, hintLbl, statusLbl: Label
+    edit: Edit
+    applyBtn: Button
+    loaded: string  ## the saved command last shown
+    isError: bool
 
   SettingsCard = ref object of Panel
     fillCol: Color
@@ -57,6 +99,7 @@ type
   SpaceUsedPanel = ref object of Control
     appTheme: AppTheme
     entries: seq[SpaceEntry]
+    freeBytes: Option[int64]
 
   SettingsPageView* = ref object of Panel
     callbacks*: SettingsCallbacks
@@ -64,7 +107,7 @@ type
     loading: bool
     activeSection: int
 
-    titleLbl: Label
+    titleLbl, savedNoteLbl: Label
     navList: SettingsNavList
     contentScroll: ScrollBox
 
@@ -77,6 +120,8 @@ type
     accentSeg: SegmentedControl
     trayTitleLbl, trayHintLbl: Label
     traySwitch: ToggleSwitch
+    autostartTitleLbl, autostartHintLbl, autostartErrorLbl: Label
+    autostartSwitch: ToggleSwitch
 
     # Section 1: Updates
     updatesCard: SettingsCard
@@ -84,7 +129,10 @@ type
     notifyTitleLbl, notifyHintLbl: Label
     notifySwitch: ToggleSwitch
     intervalTitleLbl, intervalHintLbl: Label
-    intervalSeg: SegmentedControl
+    intervalBox: ComboBox
+    commandsCard: SettingsCard
+    commandsHeading, commandsIntroLbl: Label
+    commands: array[CommandKind, CommandField]
 
     # Section 2: Catalogs
     catalogsCard: SettingsCard
@@ -93,12 +141,22 @@ type
     importBtn: Button
     exportTitleLbl, exportHintLbl: Label
     exportBtn: Button
+    exampleTitleLbl, exampleHintLbl: Label
+    exampleBtn: Button
+    catalogNoteLbl: Label
+    catalogNoteIsError: bool
 
     # Section 3: Storage
     storageFolderCard: SettingsCard
     storageHeading: Label
     folderTitleLbl, folderHintLbl: Label
-    chooseFolderBtn: Button
+    folderEdit: Edit
+    chooseFolderBtn, applyFolderBtn: Button
+    folderNoteLbl, folderErrorLbl, folderWarningLbl: Label
+    loadedFolder: string
+    moveTitleLbl, moveHintLbl: Label
+    moveBtn: Button
+    canMove: bool
     spacePanel: SpaceUsedPanel
 
     # Section 4: About
@@ -106,6 +164,8 @@ type
     aboutHeading: Label
     aboutVersionLbl, aboutHintLbl: Label
     checkSelfBtn: Button
+    aboutTextLbl, licenceLbl: Label
+    githubBtn, issuesBtn: Button
 
 # ------------------------------------------------------------------ helpers
 
@@ -276,6 +336,7 @@ const
   SpaceSummaryBarH = 12'f32
   SpaceLegendH = 20'f32
   SpaceRowH = 40'f32
+  SpaceFooterH = 38'f32
 
 proc computeSpaceHeight(p: SpaceUsedPanel): float32 =
   var h = CardPad + SpaceHeaderH + 12'f32 + SpaceSummaryBarH + 10'f32 +
@@ -284,7 +345,7 @@ proc computeSpaceHeight(p: SpaceUsedPanel): float32 =
     h += 28'f32
   else:
     h += float32(p.entries.len) * SpaceRowH
-  h + CardPad
+  h + SpaceFooterH + CardPad
 
 method paint*(p: SpaceUsedPanel, c: Canvas) =
   let at = p.appTheme
@@ -309,10 +370,13 @@ method paint*(p: SpaceUsedPanel, c: Canvas) =
   # Header: SPACE USED + total size
   let headFont = font(DefaultFamily, 13'f32, {fsBold})
   let totalFont = font(DefaultFamily, 14'f32, {fsBold})
-  c.textRect("SPACE USED", headFont, rectF(CardPad, y, innerW * 0.55'f32, SpaceHeaderH),
+  c.textRect("SPACE USED", headFont, rectF(CardPad, y, innerW * 0.35'f32, SpaceHeaderH),
              at.muted, taLeft, vaCenter)
-  c.textRect(formatBytes(grandTotal), totalFont,
-             rectF(CardPad + innerW * 0.55'f32, y, innerW * 0.45'f32, SpaceHeaderH),
+  var totalText = formatBytes(grandTotal)
+  if p.freeBytes.isSome:
+    totalText.add " · " & formatBytes(p.freeBytes.get) & " free"
+  c.textRect(totalText, totalFont,
+             rectF(CardPad + innerW * 0.35'f32, y, innerW * 0.65'f32, SpaceHeaderH),
              at.text, taRight, vaCenter)
   y += SpaceHeaderH + 12'f32
 
@@ -350,7 +414,7 @@ method paint*(p: SpaceUsedPanel, c: Canvas) =
   # Per-app bars (largest first)
   if p.entries.len == 0:
     let emptyFont = font(DefaultFamily, 13'f32)
-    c.textRect("No installed apps yet.", emptyFont,
+    c.textRect("No apps installed yet.", emptyFont,
                rectF(CardPad, y, innerW, 24'f32), at.faint, taLeft, vaCenter)
   else:
     let nameFont = font(DefaultFamily, 13'f32)
@@ -373,6 +437,11 @@ method paint*(p: SpaceUsedPanel, c: Canvas) =
                           a, pr, maxAppTotal, at)
       y += SpaceRowH
 
+  c.textRect(SpaceHint, font(DefaultFamily, 12'f32),
+             rectF(CardPad, r.h - CardPad - SpaceFooterH + 6'f32, innerW,
+                   SpaceFooterH - 6'f32),
+             at.faint, taLeft, vaTop, wrap = true)
+
   procCall paint(Control(p), c)
 
 proc newSpaceUsedPanel(parent: Container): SpaceUsedPanel =
@@ -383,34 +452,60 @@ proc newSpaceUsedPanel(parent: Container): SpaceUsedPanel =
 
 # ------------------------------------------------------------------- layout
 
+proc placeText(l: Label, x, y, w: float32): float32 =
+  ## Places a wrapping label and returns its height. Before the window can
+  ## measure text, a generous estimate is used.
+  let size = if l.font.size > 0: l.font.size else: 13'f32
+  var lines = 0
+  for part in l.caption.split('\n'):
+    lines += max(1, int(ceil(float32(part.len) * size * 0.52'f32 / w)))
+  l.setBounds(x, y, w, ceil(float32(lines) * size * 1.4'f32))
+  result = ceil(l.preferredSize.h)
+  l.setBounds(x, y, w, result)
+
 proc layoutSettingRow(titleLbl, hintLbl: Label, ctrl: Control,
                       ctrlW, ctrlH, innerW, y: float32): float32 =
-  ## Positions a setting row (bold label + one-line hint on left, control on
-  ## right, stacking gracefully when narrow) and returns the next Y coordinate.
-  const rowPadY = 12'f32
+  ## Positions a setting row (bold label + wrapping hint on the left, control on
+  ## the right, stacking when narrow) and returns the next Y coordinate.
   let stack = innerW < ctrlW + 170'f32
+  let textW = if stack: innerW else: max(innerW - ctrlW - 14'f32, 100'f32)
+  titleLbl.setBounds(CardPad, y + RowPadY, textW, 18'f32)
+  let hintH = placeText(hintLbl, CardPad, y + RowPadY + 20'f32, textW)
+  let textH = 20'f32 + hintH
   if stack:
-    titleLbl.setBounds(CardPad, y + rowPadY, innerW, 18'f32)
-    hintLbl.setBounds(CardPad, y + rowPadY + 20'f32, innerW, 16'f32)
-    ctrl.setBounds(CardPad, y + rowPadY + 42'f32, min(ctrlW, innerW), ctrlH)
-    result = y + rowPadY + 42'f32 + ctrlH + rowPadY
+    let cy = y + RowPadY + textH + 8'f32
+    ctrl.setBounds(CardPad, cy, min(ctrlW, innerW), ctrlH)
+    result = cy + ctrlH + RowPadY
   else:
-    let textW = max(innerW - ctrlW - 14'f32, 100'f32)
-    let rowH = max(40'f32, ctrlH)
-    titleLbl.setBounds(CardPad, y + rowPadY, textW, 18'f32)
-    hintLbl.setBounds(CardPad, y + rowPadY + 20'f32, textW, 16'f32)
-    let cx = CardPad + innerW - ctrlW
-    let cy = y + rowPadY + (rowH - ctrlH) / 2'f32
-    ctrl.setBounds(cx, cy, ctrlW, ctrlH)
-    result = y + rowPadY + rowH + rowPadY
+    let rowH = max(max(textH, 40'f32), ctrlH)
+    ctrl.setBounds(CardPad + innerW - ctrlW, y + RowPadY + (rowH - ctrlH) / 2'f32,
+                   ctrlW, ctrlH)
+    result = y + RowPadY + rowH + RowPadY
+
+proc layoutNote(l: Label, innerW, y: float32): float32 =
+  ## An optional full-width message; takes no room while empty.
+  l.visible = l.caption.len > 0
+  if not l.visible: return y
+  y + placeText(l, CardPad, y, innerW) + 8'f32
+
+proc divide(card: SettingsCard, y: var float32) =
+  card.dividerYs.add y
+  y += 1'f32
+
+proc startCard(card: SettingsCard, heading: Label, innerW: float32): float32 =
+  card.dividerYs.setLen(0)
+  heading.setBounds(CardPad, CardPad, innerW, 18'f32)
+  CardPad + 24'f32
 
 proc relayoutContent(v: SettingsPageView) =
-  if v.titleLbl == nil: return
+  if v.titleLbl == nil or v.aboutCard == nil or v.issuesBtn == nil: return
   let totalW = max(v.width, 400'f32)
   let totalH = max(v.height, 260'f32)
 
-  # Page title
-  v.titleLbl.setBounds(PagePad, PagePad, totalW - PagePad * 2, 28'f32)
+  # Page title and the note beside it
+  let noteW = min(HeaderNoteW, max(totalW - PagePad * 2 - 120'f32, 0'f32))
+  v.titleLbl.setBounds(PagePad, PagePad, totalW - PagePad * 2 - noteW, 28'f32)
+  v.savedNoteLbl.setBounds(totalW - PagePad - noteW, PagePad, noteW, 28'f32)
 
   let bodyTop = PagePad + 28'f32 + PanelGap
   let bodyH = max(totalH - bodyTop - PagePad, 120'f32)
@@ -430,6 +525,7 @@ proc relayoutContent(v: SettingsPageView) =
   # Visibility per active section
   v.generalCard.visible = v.activeSection == 0
   v.updatesCard.visible = v.activeSection == 1
+  v.commandsCard.visible = v.activeSection == 1
   v.catalogsCard.visible = v.activeSection == 2
   v.storageFolderCard.visible = v.activeSection == 3
   v.spacePanel.visible = v.activeSection == 3
@@ -440,72 +536,91 @@ proc relayoutContent(v: SettingsPageView) =
   case v.activeSection
   of 0:
     # General
-    v.generalCard.dividerYs.setLen(0)
-    var y = CardPad
-    v.generalHeading.setBounds(CardPad, y, innerW, 18'f32)
-    y += 18'f32 + 6'f32
-
+    var y = startCard(v.generalCard, v.generalHeading, innerW)
     y = layoutSettingRow(v.themeTitleLbl, v.themeHintLbl, v.themeSeg,
                          198'f32, SegH, innerW, y)
-    v.generalCard.dividerYs.add y
-    y += 1'f32
-
+    divide(v.generalCard, y)
     y = layoutSettingRow(v.accentTitleLbl, v.accentHintLbl, v.accentSeg,
                          224'f32, SegH, innerW, y)
-    v.generalCard.dividerYs.add y
-    y += 1'f32
-
+    divide(v.generalCard, y)
     y = layoutSettingRow(v.trayTitleLbl, v.trayHintLbl, v.traySwitch,
                          SwitchTrackW, SwitchTrackH + 4'f32, innerW, y)
+    divide(v.generalCard, y)
+    y = layoutSettingRow(v.autostartTitleLbl, v.autostartHintLbl, v.autostartSwitch,
+                         SwitchTrackW, SwitchTrackH + 4'f32, innerW, y)
+    y = layoutNote(v.autostartErrorLbl, innerW, y)
     y += 6'f32
     v.generalCard.setBounds(0, 0, cardW, y)
     contentH = y + PanelGap
 
   of 1:
-    # Updates
-    v.updatesCard.dividerYs.setLen(0)
-    var y = CardPad
-    v.updatesHeading.setBounds(CardPad, y, innerW, 18'f32)
-    y += 18'f32 + 6'f32
-
+    # Updates, then the install commands
+    var y = startCard(v.updatesCard, v.updatesHeading, innerW)
     y = layoutSettingRow(v.notifyTitleLbl, v.notifyHintLbl, v.notifySwitch,
                          SwitchTrackW, SwitchTrackH + 4'f32, innerW, y)
-    v.updatesCard.dividerYs.add y
-    y += 1'f32
-
-    y = layoutSettingRow(v.intervalTitleLbl, v.intervalHintLbl, v.intervalSeg,
-                         196'f32, SegH, innerW, y)
+    divide(v.updatesCard, y)
+    y = layoutSettingRow(v.intervalTitleLbl, v.intervalHintLbl, v.intervalBox,
+                         190'f32, FieldH, innerW, y)
     y += 6'f32
     v.updatesCard.setBounds(0, 0, cardW, y)
-    contentH = y + PanelGap
+
+    let commandsY = y + PanelGap
+    var cy = startCard(v.commandsCard, v.commandsHeading, innerW)
+    cy += placeText(v.commandsIntroLbl, CardPad, cy, innerW)
+    for kind in CommandKind:
+      let f = v.commands[kind]
+      if kind != CommandKind.low: divide(v.commandsCard, cy)
+      cy += RowPadY
+      f.titleLbl.setBounds(CardPad, cy, innerW, 18'f32)
+      cy += 20'f32
+      cy += placeText(f.hintLbl, CardPad, cy, innerW) + 8'f32
+      f.edit.setBounds(CardPad, cy, max(innerW - SideBtnW - Gap, 80'f32), FieldH)
+      f.applyBtn.setBounds(CardPad + innerW - SideBtnW, cy, SideBtnW, FieldH)
+      cy += FieldH + 8'f32
+      cy = layoutNote(f.statusLbl, innerW, cy)
+      cy += 4'f32
+    cy += 6'f32
+    v.commandsCard.setBounds(0, commandsY, cardW, cy)
+    contentH = commandsY + cy + PanelGap
 
   of 2:
     # Catalogs
-    v.catalogsCard.dividerYs.setLen(0)
-    var y = CardPad
-    v.catalogsHeading.setBounds(CardPad, y, innerW, 18'f32)
-    y += 18'f32 + 6'f32
-
+    var y = startCard(v.catalogsCard, v.catalogsHeading, innerW)
+    y = layoutSettingRow(v.exampleTitleLbl, v.exampleHintLbl, v.exampleBtn,
+                         150'f32, BtnH, innerW, y)
+    divide(v.catalogsCard, y)
     y = layoutSettingRow(v.importTitleLbl, v.importHintLbl, v.importBtn,
-                         140'f32, BtnH, innerW, y)
-    v.catalogsCard.dividerYs.add y
-    y += 1'f32
-
+                         150'f32, BtnH, innerW, y)
+    divide(v.catalogsCard, y)
     y = layoutSettingRow(v.exportTitleLbl, v.exportHintLbl, v.exportBtn,
-                         140'f32, BtnH, innerW, y)
+                         150'f32, BtnH, innerW, y)
+    y = layoutNote(v.catalogNoteLbl, innerW, y)
     y += 6'f32
     v.catalogsCard.setBounds(0, 0, cardW, y)
     contentH = y + PanelGap
 
   of 3:
-    # Storage: Install folder card + Space used custom-painted panel
-    v.storageFolderCard.dividerYs.setLen(0)
-    var y = CardPad
-    v.storageHeading.setBounds(CardPad, y, innerW, 18'f32)
-    y += 18'f32 + 6'f32
-
-    y = layoutSettingRow(v.folderTitleLbl, v.folderHintLbl, v.chooseFolderBtn,
-                         138'f32, BtnH, innerW, y)
+    # Storage: install folder card + Space used custom-painted panel
+    var y = startCard(v.storageFolderCard, v.storageHeading, innerW)
+    y += RowPadY
+    v.folderTitleLbl.setBounds(CardPad, y, innerW, 18'f32)
+    y += 20'f32
+    y += placeText(v.folderHintLbl, CardPad, y, innerW) + 8'f32
+    let editW = max(innerW - (SideBtnW + Gap) * 2, 80'f32)
+    v.folderEdit.setBounds(CardPad, y, editW, FieldH)
+    v.chooseFolderBtn.setBounds(CardPad + editW + Gap, y, SideBtnW, FieldH)
+    v.applyFolderBtn.setBounds(CardPad + editW + Gap * 2 + SideBtnW, y, SideBtnW, FieldH)
+    y += FieldH + 8'f32
+    y = layoutNote(v.folderErrorLbl, innerW, y)
+    y = layoutNote(v.folderNoteLbl, innerW, y)
+    y = layoutNote(v.folderWarningLbl, innerW, y)
+    v.moveTitleLbl.visible = v.canMove
+    v.moveHintLbl.visible = v.canMove
+    v.moveBtn.visible = v.canMove
+    if v.canMove:
+      divide(v.storageFolderCard, y)
+      y = layoutSettingRow(v.moveTitleLbl, v.moveHintLbl, v.moveBtn,
+                           110'f32, BtnH, innerW, y)
     y += 6'f32
     v.storageFolderCard.setBounds(0, 0, cardW, y)
 
@@ -516,14 +631,17 @@ proc relayoutContent(v: SettingsPageView) =
 
   else:
     # About
-    v.aboutCard.dividerYs.setLen(0)
-    var y = CardPad
-    v.aboutHeading.setBounds(CardPad, y, innerW, 18'f32)
-    y += 18'f32 + 6'f32
-
+    var y = startCard(v.aboutCard, v.aboutHeading, innerW)
     y = layoutSettingRow(v.aboutVersionLbl, v.aboutHintLbl, v.checkSelfBtn,
                          116'f32, BtnH, innerW, y)
-    y += 6'f32
+    divide(v.aboutCard, y)
+    y += RowPadY
+    y += placeText(v.aboutTextLbl, CardPad, y, innerW) + 10'f32
+    y += placeText(v.licenceLbl, CardPad, y, innerW) + 14'f32
+    let linkW = min(160'f32, (innerW - Gap) / 2'f32)
+    v.githubBtn.setBounds(CardPad, y, linkW, BtnH)
+    v.issuesBtn.setBounds(CardPad + linkW + Gap, y, linkW, BtnH)
+    y += BtnH + CardPad
     v.aboutCard.setBounds(0, 0, cardW, y)
     contentH = y + PanelGap
 
@@ -553,6 +671,21 @@ proc styleNormalButton(b: Button, at: AppTheme) =
   b.font = font(DefaultFamily, 13'f32)
   b.fontColor = at.text
 
+proc styleText(l: Label, color: Color, size = 12'f32) =
+  l.font = font(DefaultFamily, size)
+  l.fontColor = color
+
+proc styleNotes(v: SettingsPageView) =
+  let at = v.appTheme
+  styleText(v.autostartErrorLbl, at.danger)
+  styleText(v.catalogNoteLbl, if v.catalogNoteIsError: at.danger else: at.muted)
+  styleText(v.folderErrorLbl, at.danger)
+  styleText(v.folderNoteLbl, at.muted)
+  styleText(v.folderWarningLbl, at.warn)
+  for kind in CommandKind:
+    styleText(v.commands[kind].statusLbl,
+              if v.commands[kind].isError: at.danger else: at.muted)
+
 proc applyTheme*(v: SettingsPageView, at: AppTheme) =
   ## Applies `AppTheme` colours and typography to all Settings controls.
   v.appTheme = at
@@ -561,6 +694,8 @@ proc applyTheme*(v: SettingsPageView, at: AppTheme) =
 
   v.titleLbl.font = font(DefaultFamily, 20'f32, {fsBold})
   v.titleLbl.fontColor = at.text
+
+  styleText(v.savedNoteLbl, at.muted)
 
   v.navList.appTheme = at
   v.spacePanel.appTheme = at
@@ -572,12 +707,20 @@ proc applyTheme*(v: SettingsPageView, at: AppTheme) =
   styleRowLabels(v.trayTitleLbl, v.trayHintLbl, at)
   v.themeSeg.font = font(DefaultFamily, 13'f32)
   v.accentSeg.font = font(DefaultFamily, 13'f32)
+  styleRowLabels(v.autostartTitleLbl, v.autostartHintLbl, at)
 
   # Updates
   styleCard(v.updatesCard, v.updatesHeading, at)
   styleRowLabels(v.notifyTitleLbl, v.notifyHintLbl, at)
   styleRowLabels(v.intervalTitleLbl, v.intervalHintLbl, at)
-  v.intervalSeg.font = font(DefaultFamily, 13'f32)
+  v.intervalBox.font = font(DefaultFamily, 13'f32)
+  styleCard(v.commandsCard, v.commandsHeading, at)
+  styleText(v.commandsIntroLbl, at.muted, 13'f32)
+  for kind in CommandKind:
+    let f = v.commands[kind]
+    styleRowLabels(f.titleLbl, f.hintLbl, at)
+    f.edit.font = font(DefaultFamily, 13'f32)
+    styleNormalButton(f.applyBtn, at)
 
   # Catalogs
   styleCard(v.catalogsCard, v.catalogsHeading, at)
@@ -585,16 +728,28 @@ proc applyTheme*(v: SettingsPageView, at: AppTheme) =
   styleRowLabels(v.exportTitleLbl, v.exportHintLbl, at)
   styleNormalButton(v.importBtn, at)
   styleNormalButton(v.exportBtn, at)
+  styleRowLabels(v.exampleTitleLbl, v.exampleHintLbl, at)
+  styleNormalButton(v.exampleBtn, at)
 
   # Storage
   styleCard(v.storageFolderCard, v.storageHeading, at)
   styleRowLabels(v.folderTitleLbl, v.folderHintLbl, at)
   styleNormalButton(v.chooseFolderBtn, at)
+  styleNormalButton(v.applyFolderBtn, at)
+  styleRowLabels(v.moveTitleLbl, v.moveHintLbl, at)
+  styleNormalButton(v.moveBtn, at)
+  v.folderEdit.font = font(DefaultFamily, 13'f32)
 
   # About
   styleCard(v.aboutCard, v.aboutHeading, at)
   styleRowLabels(v.aboutVersionLbl, v.aboutHintLbl, at)
   styleNormalButton(v.checkSelfBtn, at)
+  styleText(v.aboutTextLbl, at.text, 13'f32)
+  styleText(v.licenceLbl, at.faint)
+  styleNormalButton(v.githubBtn, at)
+  styleNormalButton(v.issuesBtn, at)
+  v.styleNotes()
+  v.relayoutContent()
 
   v.invalidate()
 
@@ -627,46 +782,70 @@ proc accentIndexFor(name: string): int =
   0
 
 proc intervalIndexFor(hours: int): int =
-  if hours <= 0: 0
-  elif hours <= 3: 1
-  elif hours <= 12: 2
-  else: 3
+  for wanted in [hours, DefaultCheckHours]:
+    for i, choice in CheckIntervals:
+      if choice.hours == wanted: return i
+  0
 
-proc loadSettings*(v: SettingsPageView, themeName, accentName: string,
-                   closeToTray, notifyUpdates: bool, checkIntervalHours: int,
-                   installFolder: string, spaceEntries: seq[SpaceEntry],
-                   aboutHint: string) =
-  ## Populates all Settings controls without firing change callbacks.
+proc refreshNotes(v: SettingsPageView) =
+  v.styleNotes()
+  v.relayoutContent()
+  v.invalidate()
+
+proc showCatalogNote*(v: SettingsPageView, message: string, isError = false) =
+  ## Reports the result of an import or export inside the Catalogs panel.
+  v.catalogNoteLbl.caption = message
+  v.catalogNoteIsError = isError
+  v.refreshNotes()
+
+proc folderText*(v: SettingsPageView): string = v.folderEdit.text
+
+proc loadSettings*(v: SettingsPageView, s: SettingsState) =
+  ## Populates all Settings controls without firing change callbacks. Text the
+  ## user typed but has not saved is kept while the saved value stays the same.
   v.loading = true
   defer: v.loading = false
 
-  v.themeSeg.itemIndex = themeIndexFor(themeName)
-  v.accentSeg.itemIndex = accentIndexFor(accentName)
-  v.traySwitch.checked = closeToTray
+  v.themeSeg.itemIndex = themeIndexFor(s.themeName)
+  v.accentSeg.itemIndex = accentIndexFor(s.accentName)
+  v.traySwitch.checked = s.closeToTray
+  v.autostartSwitch.checked = s.autostart
 
-  v.notifySwitch.checked = notifyUpdates
-  v.intervalSeg.itemIndex = intervalIndexFor(checkIntervalHours)
+  v.notifySwitch.checked = s.notifyUpdates
+  v.intervalBox.itemIndex = intervalIndexFor(s.checkIntervalHours)
 
-  v.folderHintLbl.caption =
-    if installFolder.strip().len > 0: installFolder.strip()
-    else: "Default Applications folder"
+  for kind in CommandKind:
+    let saved = if kind == ckBefore: s.beforeCommand else: s.afterCommand
+    if saved != v.commands[kind].loaded:
+      v.commands[kind].loaded = saved
+      v.commands[kind].edit.text = saved
 
-  var sortedEntries = spaceEntries
+  if s.installFolder != v.loadedFolder:
+    v.loadedFolder = s.installFolder
+    v.folderEdit.text = s.installFolder
+    v.folderErrorLbl.caption = ""
+  v.folderWarningLbl.caption = s.folderWarning
+  v.canMove = s.moveFrom.len > 0
+  v.moveHintLbl.caption =
+    if v.canMove: "AppGlider runs from " & s.moveFrom & ". It restarts from here."
+    else: ""
+
+  var sortedEntries = s.spaceEntries
   sortedEntries.sort(proc (a, b: SpaceEntry): int =
     let ta = max(a.activeBytes, 0'i64) + max(a.prevBytes, 0'i64)
     let tb = max(b.activeBytes, 0'i64) + max(b.prevBytes, 0'i64)
     if ta != tb: cmp(tb, ta)
     else: cmpIgnoreCase(a.name, b.name))
   v.spacePanel.entries = sortedEntries
+  v.spacePanel.freeBytes = s.freeBytes
 
   v.aboutVersionLbl.caption = "AppGlider " & appVersion
   v.aboutHintLbl.caption =
-    if aboutHint.strip().len > 0: aboutHint.strip()
+    if s.aboutHint.strip().len > 0: s.aboutHint.strip()
     else: "Not checked yet"
 
-  v.relayoutContent()
+  v.refreshNotes()
   v.spacePanel.invalidate()
-  v.invalidate()
 
 # ------------------------------------------------------------- construction
 
@@ -676,12 +855,75 @@ proc emitThemeChanged(v: SettingsPageView) =
   let aIdx = clamp(v.accentSeg.itemIndex, 0, AccentItems.high)
   v.callbacks.onThemeChanged(ThemeItems[tIdx], AccentItems[aIdx])
 
+proc applyCommand(v: SettingsPageView, kind: CommandKind) =
+  if v.loading or v.callbacks.onApplyCommand == nil: return
+  let outcome = v.callbacks.onApplyCommand(kind, v.commands[kind].edit.text)
+  if outcome.problem.len > 0:
+    v.commands[kind].isError = true
+    v.commands[kind].statusLbl.caption = outcome.problem
+  else:
+    v.commands[kind].loaded = outcome.text
+    v.loading = true
+    v.commands[kind].edit.text = outcome.text
+    v.loading = false
+    if outcome.changed:
+      v.commands[kind].statusLbl.caption = "Saved"
+    elif v.commands[kind].isError:
+      v.commands[kind].statusLbl.caption = ""
+    v.commands[kind].isError = false
+  v.refreshNotes()
+
+proc applyFolder(v: SettingsPageView): bool =
+  ## Saves the typed install folder; false when it was refused.
+  if v.loading or v.callbacks.onApplyInstallFolder == nil: return false
+  let previous = v.loadedFolder
+  let problem = v.callbacks.onApplyInstallFolder(v.folderEdit.text)
+  v.folderErrorLbl.caption = problem
+  if problem.len > 0:
+    v.folderNoteLbl.caption = ""
+  else:
+    v.folderEdit.text = v.loadedFolder
+    if v.loadedFolder != previous:
+      v.folderNoteLbl.caption = "Applies to apps you install next."
+  v.refreshNotes()
+  problem.len == 0
+
+proc setFolderText*(v: SettingsPageView, folder: string) =
+  ## Enters a folder picked with Browse and applies it.
+  v.folderEdit.text = folder
+  discard v.applyFolder()
+
+proc newCommandField(v: SettingsPageView, kind: CommandKind,
+                     title, hint, placeholder: string) =
+  v.commands[kind] = CommandField(
+    titleLbl: newLabel(v.commandsCard, title, 0, 0, 180, 18),
+    hintLbl: newLabel(v.commandsCard, hint, 0, 0, 240, 16),
+    edit: newEdit(v.commandsCard, "", 0, 0, 200, FieldH),
+    applyBtn: newButton(v.commandsCard, "Apply", 0, 0, SideBtnW, FieldH),
+    statusLbl: newLabel(v.commandsCard, "", 0, 0, 240, 16),
+  )
+  v.commands[kind].hintLbl.wordWrap = true
+  v.commands[kind].statusLbl.wordWrap = true
+  v.commands[kind].edit.placeholder = placeholder
+  let view = v
+  v.commands[kind].edit.onExit = proc (_: Control) =
+    view.applyCommand(kind)
+  v.commands[kind].edit.onKeyDown = proc (_: Control, key: var Key, shift: ShiftState) =
+    if key == keyEnter:
+      key = Key(0)
+      view.applyCommand(kind)
+  v.commands[kind].applyBtn.onClick = proc (_: Control) =
+    view.applyCommand(kind)
+
 proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
   v.initPanel(owner)
   v.borderStyle = pbNone
 
   v.titleLbl = newLabel(v, "Settings", 0, 0, 200, 28)
   v.titleLbl.layout = vaCenter
+  v.savedNoteLbl = newLabel(v, "✓ Changes save automatically", 0, 0, HeaderNoteW, 28)
+  v.savedNoteLbl.layout = vaCenter
+  v.savedNoteLbl.alignment = taRight
 
   v.navList = newSettingsNavList(v)
 
@@ -705,6 +947,11 @@ proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
   v.trayHintLbl = newLabel(v.generalCard, "Keep AppGlider running in the system tray when closed.", 0, 0, 260, 16)
   v.traySwitch = newToggleSwitch(v.generalCard, "", true, 0, 0, SwitchTrackW, SwitchTrackH + 4)
 
+  v.autostartTitleLbl = newLabel(v.generalCard, "Start with my desktop", 0, 0, 180, 18)
+  v.autostartHintLbl = newLabel(v.generalCard, "Opens in the tray when you log in", 0, 0, 260, 16)
+  v.autostartSwitch = newToggleSwitch(v.generalCard, "", false, 0, 0, SwitchTrackW, SwitchTrackH + 4)
+  v.autostartErrorLbl = newLabel(v.generalCard, "", 0, 0, 240, 16)
+
   # Section 1: Updates
   v.updatesCard = newSettingsCard(v.contentScroll)
   v.updatesHeading = newLabel(v.updatesCard, "UPDATES", 0, 0, 180, 18)
@@ -714,25 +961,53 @@ proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
 
   v.intervalTitleLbl = newLabel(v.updatesCard, "Check interval", 0, 0, 180, 18)
   v.intervalHintLbl = newLabel(v.updatesCard, "How often to check GitHub for new releases.", 0, 0, 240, 16)
-  v.intervalSeg = newSegmentedControl(v.updatesCard, IntervalItems, 2, 0, 0, 196, SegH)
+  v.intervalBox = newComboBox(v.updatesCard, csDropDownList, 0, 0, 190, FieldH)
+  var labels: seq[string]
+  for choice in CheckIntervals: labels.add choice.label
+  v.intervalBox.items = labels
+
+  v.commandsCard = newSettingsCard(v.contentScroll)
+  v.commandsHeading = newLabel(v.commandsCard, "INSTALL COMMANDS", 0, 0, 180, 18)
+  v.commandsIntroLbl = newLabel(v.commandsCard,
+    "Advanced: run your own programs on each install.", 0, 0, 240, 16)
+  v.newCommandField(ckBefore, "Before install",
+    "Runs before each install; {file} is the download. A failure stops the install.",
+    "clamscan --no-summary {file}")
+  v.newCommandField(ckAfter, "After install",
+    "Runs after each install. A failure only shows a warning.",
+    "sh -c 'notify-send \"Installed $APPGLIDER_APP\"'")
 
   # Section 2: Catalogs
   v.catalogsCard = newSettingsCard(v.contentScroll)
   v.catalogsHeading = newLabel(v.catalogsCard, "CATALOGS", 0, 0, 180, 18)
   v.importTitleLbl = newLabel(v.catalogsCard, "Import catalog", 0, 0, 180, 18)
   v.importHintLbl = newLabel(v.catalogsCard, "Add apps from a .toml catalog file.", 0, 0, 240, 16)
-  v.importBtn = newButton(v.catalogsCard, "Import .toml…", 0, 0, 140, BtnH)
+  v.importBtn = newButton(v.catalogsCard, "Import catalog…", 0, 0, 150, BtnH)
 
   v.exportTitleLbl = newLabel(v.catalogsCard, "Export catalog", 0, 0, 180, 18)
   v.exportHintLbl = newLabel(v.catalogsCard, "Save your library as a .toml catalog file.", 0, 0, 240, 16)
-  v.exportBtn = newButton(v.catalogsCard, "Export .toml…", 0, 0, 140, BtnH)
+  v.exportBtn = newButton(v.catalogsCard, "Export catalog…", 0, 0, 150, BtnH)
+
+  v.exampleTitleLbl = newLabel(v.catalogsCard, "Add example catalog", 0, 0, 180, 18)
+  v.exampleHintLbl = newLabel(v.catalogsCard, "The ArtCraft apps and SolidCraft.", 0, 0, 240, 16)
+  v.exampleBtn = newButton(v.catalogsCard, "Add example", 0, 0, 150, BtnH)
+  v.catalogNoteLbl = newLabel(v.catalogsCard, "", 0, 0, 240, 16)
 
   # Section 3: Storage
   v.storageFolderCard = newSettingsCard(v.contentScroll)
   v.storageHeading = newLabel(v.storageFolderCard, "STORAGE", 0, 0, 180, 18)
   v.folderTitleLbl = newLabel(v.storageFolderCard, "Install folder", 0, 0, 180, 18)
-  v.folderHintLbl = newLabel(v.storageFolderCard, "", 0, 0, 240, 16)
-  v.chooseFolderBtn = newButton(v.storageFolderCard, "Choose folder…", 0, 0, 138, BtnH)
+  v.folderHintLbl = newLabel(v.storageFolderCard,
+    "Existing applications stay in their current folders.", 0, 0, 240, 16)
+  v.folderEdit = newEdit(v.storageFolderCard, "", 0, 0, 200, FieldH)
+  v.chooseFolderBtn = newButton(v.storageFolderCard, "Browse…", 0, 0, SideBtnW, FieldH)
+  v.applyFolderBtn = newButton(v.storageFolderCard, "Apply", 0, 0, SideBtnW, FieldH)
+  v.folderErrorLbl = newLabel(v.storageFolderCard, "", 0, 0, 240, 16)
+  v.folderNoteLbl = newLabel(v.storageFolderCard, "", 0, 0, 240, 16)
+  v.folderWarningLbl = newLabel(v.storageFolderCard, "", 0, 0, 240, 16)
+  v.moveTitleLbl = newLabel(v.storageFolderCard, "Move AppGlider here", 0, 0, 180, 18)
+  v.moveHintLbl = newLabel(v.storageFolderCard, "", 0, 0, 240, 16)
+  v.moveBtn = newButton(v.storageFolderCard, "Move here", 0, 0, 110, BtnH)
   v.spacePanel = newSpaceUsedPanel(v.contentScroll)
 
   # Section 4: About
@@ -741,6 +1016,17 @@ proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
   v.aboutVersionLbl = newLabel(v.aboutCard, "AppGlider " & appVersion, 0, 0, 200, 18)
   v.aboutHintLbl = newLabel(v.aboutCard, "Not checked yet", 0, 0, 240, 16)
   v.checkSelfBtn = newButton(v.aboutCard, "Check now", 0, 0, 116, BtnH)
+  v.aboutTextLbl = newLabel(v.aboutCard, AboutText, 0, 0, 240, 32)
+  v.licenceLbl = newLabel(v.aboutCard, LicenceText, 0, 0, 240, 16)
+  v.githubBtn = newButton(v.aboutCard, "View on GitHub", 0, 0, 160, BtnH)
+  v.issuesBtn = newButton(v.aboutCard, "Report an issue", 0, 0, 160, BtnH)
+
+  for l in [v.themeHintLbl, v.accentHintLbl, v.trayHintLbl, v.autostartHintLbl,
+            v.autostartErrorLbl, v.notifyHintLbl, v.intervalHintLbl, v.commandsIntroLbl,
+            v.exampleHintLbl, v.importHintLbl, v.exportHintLbl, v.catalogNoteLbl,
+            v.folderHintLbl, v.folderErrorLbl, v.folderNoteLbl, v.folderWarningLbl,
+            v.moveHintLbl, v.aboutHintLbl, v.aboutTextLbl, v.licenceLbl]:
+    l.wordWrap = true
 
   # Wire immediate-apply callbacks
   let view = v
@@ -761,10 +1047,21 @@ proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
     if not view.loading and view.callbacks.onNotifyUpdatesChanged != nil:
       view.callbacks.onNotifyUpdatesChanged(view.notifySwitch.checked)
 
-  v.intervalSeg.onChange = proc (_: Control) =
+  v.intervalBox.onChange = proc(_: Control) =
     if not view.loading and view.callbacks.onCheckIntervalChanged != nil:
-      let idx = clamp(view.intervalSeg.itemIndex, 0, IntervalHours.high)
-      view.callbacks.onCheckIntervalChanged(IntervalHours[idx])
+      let idx = clamp(view.intervalBox.itemIndex, 0, CheckIntervals.high)
+      view.callbacks.onCheckIntervalChanged(CheckIntervals[idx].hours)
+
+  v.autostartSwitch.onChange = proc(_: Control) =
+    if view.loading or view.callbacks.onAutostartChanged == nil: return
+    let on = view.autostartSwitch.checked
+    let problem = view.callbacks.onAutostartChanged(on)
+    if problem.len > 0:
+      view.loading = true
+      view.autostartSwitch.checked = not on
+      view.loading = false
+    view.autostartErrorLbl.caption = problem
+    view.refreshNotes()
 
   v.importBtn.onClick = proc (_: Control) =
     if view.callbacks.onImportCatalog != nil:
@@ -773,6 +1070,40 @@ proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
   v.exportBtn.onClick = proc (_: Control) =
     if view.callbacks.onExportCatalog != nil:
       view.callbacks.onExportCatalog()
+
+  v.exampleBtn.onClick = proc(_: Control) =
+    if view.callbacks.onExampleCatalog != nil:
+      view.callbacks.onExampleCatalog()
+
+  v.folderEdit.onExit = proc(_: Control) =
+    discard view.applyFolder()
+
+  v.folderEdit.onKeyDown = proc(_: Control, key: var Key, shift: ShiftState) =
+    if key == keyEnter:
+      key = Key(0)
+      discard view.applyFolder()
+
+  v.folderEdit.onChange = proc(_: Control) =
+    # The confirmation was about the previous entry.
+    if not view.loading and view.folderEdit.text != view.loadedFolder and
+        view.folderNoteLbl.caption.len > 0:
+      view.folderNoteLbl.caption = ""
+      view.refreshNotes()
+
+  v.applyFolderBtn.onClick = proc(_: Control) =
+    discard view.applyFolder()
+
+  v.moveBtn.onClick = proc(_: Control) =
+    if view.applyFolder() and view.canMove and view.callbacks.onMoveSelf != nil:
+      view.callbacks.onMoveSelf()
+
+  v.githubBtn.onClick = proc(_: Control) =
+    if view.callbacks.onOpenUrl != nil:
+      view.callbacks.onOpenUrl(GitHubUrl)
+
+  v.issuesBtn.onClick = proc(_: Control) =
+    if view.callbacks.onOpenUrl != nil:
+      view.callbacks.onOpenUrl(IssuesUrl)
 
   v.chooseFolderBtn.onClick = proc (_: Control) =
     if view.callbacks.onChooseInstallFolder != nil:

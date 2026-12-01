@@ -3,12 +3,14 @@
 ## UpdatesBanner and LibraryList, embedded Phase 3 views, desktop integration
 ## (TrayIcon + D-Bus Notifier), and background work delivered via `runOnUi`.
 
-import std/[algorithm, math, monotimes, options, os, sets, strutils, tables, times]
+import std/[algorithm, math, monotimes, options, os, sets, strtabs, strutils, tables, times]
 from sdl3 import openURL
+from std/posix import nil
 import nimvcl
-import ../core/[cancel, catalog, catalogfile, preferences, qtini]
+import ../core/[cancel, catalog, catalogfile, preferences, qtini, storage]
 import ../github/[assets, download, http, releaseinfo, status]
-import ../install/[launchoptions, library, manual, place, records, selfupdate, updateall]
+import ../install/[appimage, hooks, launchoptions, library, manual, place, processes,
+                   records, selfupdate, shortcuts, updateall]
 import ./[addpage, appstatus, notes, settingspage, theme, tokens]
 import ./apppage except CardRadius, ButtonRadius
 
@@ -444,6 +446,54 @@ proc computeSpaceEntries*(lib: Library): seq[SpaceEntry] =
     let tb = b.activeBytes + b.prevBytes
     if ta != tb: cmp(tb, ta)
     else: cmpIgnoreCase(a.name, b.name))
+
+# ------------------------------------------------------- settings helpers
+
+proc checkedFolder(text: string): tuple[folder, problem: string] =
+  ## A folder entry expanded, or the reason it cannot be used.
+  for c in text:
+    if c < ' ' or c == '\x7f':
+      return ("", "The path contains control characters.")
+  var folder = expandTilde(text.strip())
+  if folder.len == 0 or not folder.isAbsolute:
+    return ("", "Enter an absolute path or use Browse.")
+  folder = normalizedPath(folder)
+  if fileExists(folder):
+    return ("", "The selected path is a file.")
+  var parent = folder
+  while not dirExists(parent) and not fileExists(parent) and
+      parentDir(parent).len > 0 and parentDir(parent) != parent:
+    parent = parentDir(parent)
+  if posix.access(parent.cstring, posix.W_OK or posix.X_OK) != 0:
+    return ("", "AppGlider can't write to " & folder & ".")
+  (folder, "")
+
+proc sharedFolderWarning(folder: string): string =
+  ## Says when AppImageLauncher also looks after the chosen folder.
+  let theirs = appimagelauncherFolder()
+  if theirs.isNone or folder.len == 0: return ""
+  try:
+    let mine = resolved(expandTilde(folder))
+    let other = resolved(theirs.get)
+    if mine != other and not mine.startsWith(other & DirSep): return ""
+  except OSError:
+    return ""
+  "AppImageLauncher manages " & theirs.get & " and may add its own menu entries " &
+    "for apps installed there. A folder outside it is safer."
+
+proc movableImageFolder(folder: string): string =
+  ## Where the running AppImage sits when that is not the install folder, else "".
+  let image = selfupdate.runningImage()
+  if image.isNone or folder.len == 0: return ""
+  let parent = parentDir(image.get)
+  try:
+    if resolved(parent) == resolved(expandTilde(folder)): return ""
+  except OSError:
+    discard
+  parent
+
+proc launcherCommand(): seq[string] =
+  @[selfupdate.runningImage().get(getAppFilename())]
 
 # ---------------------------------------------------------- SelfUpdateBanner
 
@@ -1341,17 +1391,30 @@ form MainWindow:
     let (themeName, accentName) = appearanceChoice(self.settings)
     let defaultFolder = if self.lib != nil: self.lib.appsDir else: ""
     let folder = installFolder(self.settings, defaultFolder)
-    let spaces = computeSpaceEntries(self.lib)
-    self.settingsPage.loadSettings(
-      themeName = themeName,
-      accentName = accentName,
-      closeToTray = closeToTray(self.settings),
-      notifyUpdates = notifyUpdates(self.settings),
-      checkIntervalHours = checkIntervalHours(self.settings),
-      installFolder = folder,
-      spaceEntries = spaces,
-      aboutHint = self.selfUpdateHint,
-    )
+    var autostart = false
+    if self.lib != nil:
+      try:
+        autostart = self.lib.shortcuts.autostartEnabled
+      except CatchableError:
+        discard
+    let commands = preferences.installCommands(self.settings)
+    self.settingsPage.loadSettings(SettingsState(
+      themeName: themeName,
+      accentName: accentName,
+      closeToTray: closeToTray(self.settings),
+      autostart: autostart,
+      notifyUpdates: notifyUpdates(self.settings),
+      checkIntervalHours: checkIntervalHours(self.settings),
+      beforeCommand: commands.before,
+      afterCommand: commands.after,
+      installFolder: folder,
+      folderWarning: sharedFolderWarning(folder),
+      moveFrom: movableImageFolder(folder),
+      spaceEntries: computeSpaceEntries(self.lib),
+      freeBytes: if folder.len > 0: driveFreeSpace(expandTilde(folder))
+                 else: none(int64),
+      aboutHint: self.selfUpdateHint,
+    ))
 
   proc findRowById(self: MainWindow, appId: string): Option[RowItem] =
     for row in self.allRows:
@@ -2505,6 +2568,113 @@ proc stopBackgroundWork*(win: MainWindow) =
   if gActiveWindow == win:
     gActiveWindow = nil
 
+proc workBusy(win: MainWindow): bool =
+  win.workingAppId.len > 0 or win.updatingAll
+
+proc importEntries(win: MainWindow, parsed: ParsedCatalog, source: string) =
+  let added = win.lib.importCatalog(parsed.entries).new.len
+  win.loadFromLibrary()
+  win.refreshSettingsPage()
+  win.settingsPage.showCatalogNote(
+    if added == 0:
+      "Nothing new in " & source & ": its apps are already in your library."
+    else:
+      "Added " & $added & (if added == 1: " app" else: " apps") & " from " &
+        source & ". Open an app to choose its icon.")
+
+proc applyInstallCommand(win: MainWindow, kind: CommandKind,
+                         text: string): CommandResult =
+  var commands = preferences.installCommands(win.settings)
+  let previous = if kind == ckBefore: commands.before else: commands.after
+  result.text = text.strip()
+  let problem = commandProblem(result.text)
+  if problem.len > 0:
+    let reason =
+      if problem.startsWith("Check the quotes"): "check the quotes."
+      else: problem
+    result.problem = "Not saved: " & reason & " The previous command is still used."
+    return
+  if result.text == previous: return
+  if kind == ckBefore: commands.before = result.text
+  else: commands.after = result.text
+  setInstallCommands(win.settings, commands)
+  win.saveSettingsSafe()
+  if win.lib != nil:
+    win.lib.setInstallCommands(
+      hooks.InstallCommands(before: commands.before, after: commands.after))
+  result.changed = true
+
+proc applyInstallFolder(win: MainWindow, text: string): string =
+  ## Uses the entered folder if it is valid and exists; returns the problem if not.
+  let current = installFolder(win.settings,
+                              if win.lib != nil: win.lib.appsDir else: "")
+  if text == current: return ""
+  let (folder, problem) = checkedFolder(text)
+  if problem.len > 0: return problem
+  if folder != current:
+    if not dirExists(folder):
+      return "Not applied: that folder does not exist. Create it first, or use Browse."
+    if win.workBusy:
+      return "Wait for the current install or update to finish, then try again."
+    if win.checking:
+      return "Wait for the update check to finish, then try again."
+    setInstallFolder(win.settings, folder)
+    win.saveSettingsSafe()
+    if win.lib != nil:
+      win.lib.appsDir = folder
+      win.loadFromLibrary()
+  win.refreshSettingsPage()
+
+proc moveSelf(win: MainWindow) =
+  ## Copies the running AppImage into the install folder, then starts the copy,
+  ## which removes the old file.
+  let running = selfupdate.runningImage()
+  if running.isNone or win.lib == nil: return
+  if win.workBusy or win.checking:
+    showMessage("Wait for the current task to finish, then try again.")
+    return
+  let image = running.get
+  let folder = expandTilde(installFolder(win.settings, win.lib.appsDir))
+  let target = folder / extractFilename(image)
+  var question = "AppGlider copies itself to " & folder &
+    " and restarts from the new copy. The old file, " & image & ", is then removed."
+  if fileExists(target):
+    question.add " The copy of " & extractFilename(image) &
+      " already in that folder is replaced."
+  if messageDlg(question, mtConfirmation, {mbYes, mbNo}, mbNo,
+                "Move AppGlider here?") != mrYes:
+    return
+  try:
+    if fileExists(target) and not selfupdate.sameFile(target, image) and
+        replaceable(target) and processes.running(target):
+      raise newException(ValueError,
+        "The copy of AppGlider in " & folder & " is running. Close it first.")
+    let placed = placeAppImage(image, folder, replace = true)
+    selfupdate.recordMove(win.settings, image, placed, win.settingsPath)
+    var problems: seq[string]
+    let shortcuts = win.lib.shortcuts
+    try:
+      discard shortcuts.createLauncherShortcut([placed])
+    except CatchableError as e:
+      problems.add "The menu shortcut was not updated: " & e.msg
+    try:
+      if shortcuts.autostartEnabled:
+        discard shortcuts.enableAutostart([placed])
+    except CatchableError as e:
+      problems.add "The login entry was not updated: " & e.msg
+    if problems.len > 0:
+      showMessage(problems.join(" "))
+    var environment: seq[(string, string)]
+    for key, value in cleanEnvironment().pairs:
+      environment.add (key, value)
+    discard spawnProcess(@[placed, AfterUpdateFlag], environment, folder, "/dev/null")
+  except CatchableError as e:
+    showMessage("Couldn't move AppGlider: " & e.msg)
+    return
+  win.quitting = true
+  win.stopBackgroundWork()
+  Application.terminate()
+
 proc wirePageCallbacks(win: MainWindow) =
   win.appPage.callbacks = AppPageCallbacks(
     onBack: proc() =
@@ -2683,13 +2853,25 @@ proc wirePageCallbacks(win: MainWindow) =
     onCloseToTrayChanged: proc(on: bool) =
       setCloseToTray(win.settings, on)
       win.saveSettingsSafe()
-      Application.stayAliveWhenHidden = on,
+      Application.stayAliveWhenHidden =
+        on and win.trayIcon != nil and win.trayIcon.available,
+    onAutostartChanged: proc(on: bool): string =
+      if win.lib == nil: return "Library is not available."
+      try:
+        if on:
+          discard win.lib.shortcuts.enableAutostart(launcherCommand())
+        else:
+          win.lib.shortcuts.disableAutostart()
+      except CatchableError as e:
+        return e.msg,
     onNotifyUpdatesChanged: proc(on: bool) =
       setNotifyUpdates(win.settings, on)
       win.saveSettingsSafe(),
     onCheckIntervalChanged: proc(hours: int) =
       setCheckIntervalHours(win.settings, hours)
       win.saveSettingsSafe(),
+    onApplyCommand: proc(kind: CommandKind, text: string): CommandResult =
+      win.applyInstallCommand(kind, text),
     onImportCatalog: proc() =
       if win.lib == nil: return
       let dlg = newOpenDialog(win)
@@ -2697,15 +2879,20 @@ proc wirePageCallbacks(win: MainWindow) =
       dlg.filters = @[("TOML catalogs", "toml"), ("All files", "*")]
       dlg.execute(proc(ok: bool, files: seq[string]) =
         if not ok or files.len == 0: return
+        let name = extractFilename(files[0])
         try:
-          let parsed = catalogfile.read(files[0])
-          let plan = win.lib.importCatalog(parsed.entries)
-          win.loadFromLibrary()
-          win.refreshSettingsPage()
-          win.showNotice("Imported " & $plan.new.len & " app(s) from " &
-                         extractFilename(files[0]) & ".")
+          win.importEntries(catalogfile.read(files[0]), name)
         except CatchableError as e:
-          win.showNotice(e.msg)),
+          win.settingsPage.showCatalogNote(
+            "Cannot import " & name & ": " & e.msg, isError = true)),
+    onExampleCatalog: proc() =
+      if win.lib == nil: return
+      let name = extractFilename(ExampleCatalog)
+      try:
+        win.importEntries(catalogfile.parse(ExampleCatalogText), name)
+      except CatchableError as e:
+        win.settingsPage.showCatalogNote(
+          "Cannot import " & name & ": " & e.msg, isError = true),
     onExportCatalog: proc() =
       if win.lib == nil: return
       let dlg = newSaveDialog(win)
@@ -2718,21 +2905,28 @@ proc wirePageCallbacks(win: MainWindow) =
           dest &= ".toml"
         try:
           let entries = win.lib.exportEntries()
-          writeFile(dest, catalogfile.render(entries))
-          win.showNotice("Exported " & $entries.len & " app(s) to " &
-                         extractFilename(dest) & ".")
+          atomicBytes(dest, catalogfile.render(entries, "My AppGlider catalog"))
+          win.settingsPage.showCatalogNote(
+            "Exported " & $entries.len & (if entries.len == 1: " app" else: " apps") &
+            " to " & extractFilename(dest) & ".")
         except CatchableError as e:
-          win.showNotice(e.msg)),
+          win.settingsPage.showCatalogNote(
+            "Cannot export the catalog: " & e.msg, isError = true)),
     onChooseInstallFolder: proc() =
       let dlg = newSelectFolderDialog(win)
-      dlg.title = "Choose install folder"
+      dlg.title = "Choose AppImage folder"
       if win.lib != nil:
         dlg.initialDir = win.lib.appsDir
       dlg.execute(proc(ok: bool, files: seq[string]) =
         if not ok or files.len == 0: return
-        setInstallFolder(win.settings, files[0])
-        win.saveSettingsSafe()
-        win.refreshSettingsPage()),
+        win.settingsPage.setFolderText(files[0])),
+    onApplyInstallFolder: proc(text: string): string =
+      win.applyInstallFolder(text),
+    onMoveSelf: proc() =
+      win.moveSelf(),
+    onOpenUrl: proc(url: string) =
+      if isSafeWebUrl(url):
+        discard openURL(url.cstring),
     onCheckSelfUpdate: proc() =
       win.startSelfUpdateCheck(),
   )
