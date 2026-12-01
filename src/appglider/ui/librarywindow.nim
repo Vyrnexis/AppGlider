@@ -678,6 +678,7 @@ method paint*(n: NoticeBanner, c: Canvas) =
 type
   RowActionEvent* = proc(row: RowItem)
   RowOverflowEvent* = proc(row: RowItem, formX, formY: float32)
+  RowReorderEvent* = proc(fromAppId, toAppId: string)
 
   RowHitKind = enum
     rhNone
@@ -697,11 +698,15 @@ type
     hoverRow: int
     hoverPart: RowHitKind
     selectedRow: int
+    dragActive: bool
+    dragFromIdx: int
+    dragOverIdx: int
     iconCache: Table[string, Image]
     iconTried: HashSet[string]
     onPrimaryAction*: RowActionEvent
     onRowActivate*: RowActionEvent
     onOverflowClick*: RowOverflowEvent
+    onReorder*: RowReorderEvent
 
 proc syncScrollbar(l: LibraryList) =
   if l.vScroll == nil: return
@@ -723,6 +728,8 @@ proc initLibraryList*(l: LibraryList, owner: Component = nil) =
   l.tabStop = true
   l.hoverRow = -1
   l.selectedRow = -1
+  l.dragFromIdx = -1
+  l.dragOverIdx = -1
   l.emptyMessage = "Your library is empty."
   l.iconCache = initTable[string, Image]()
   l.iconTried = initHashSet[string]()
@@ -827,6 +834,33 @@ method doResize*(l: LibraryList) =
   l.syncScrollbar()
 
 method doMouseMove*(l: LibraryList, shift: ShiftState, x, y: float32) =
+  if l.dragActive and l.dragFromIdx in 0 ..< l.rows.len:
+    # Auto-scroll gently near top/bottom while dragging
+    if l.vScroll != nil and l.vScroll.canScroll:
+      if y < 24'f32:
+        l.vScroll.scrollBy(scWheel, -RowHeight * 0.4'f32)
+      elif y > l.height - 24'f32:
+        l.vScroll.scrollBy(scWheel, RowHeight * 0.4'f32)
+    var target = clamp(int(floor((y - 1 + l.scrollY) / RowHeight)), 0, l.rows.high)
+    # Keep pinned and unpinned sections separate
+    let srcPinned = l.rows[l.dragFromIdx].pinned
+    var sectionMin = 0
+    var sectionMax = l.rows.high
+    if srcPinned:
+      sectionMax = l.dragFromIdx
+      while sectionMax + 1 < l.rows.len and l.rows[sectionMax + 1].pinned:
+        inc sectionMax
+    else:
+      sectionMin = l.dragFromIdx
+      while sectionMin > 0 and not l.rows[sectionMin - 1].pinned:
+        dec sectionMin
+    target = clamp(target, sectionMin, sectionMax)
+    if target != l.dragOverIdx:
+      l.dragOverIdx = target
+      l.invalidate()
+    l.cursor = crHand
+    procCall doMouseMove(Container(l), shift, x, y)
+    return
   let (idx, part) = l.hitTestRow(x, y)
   if idx != l.hoverRow or part != l.hoverPart:
     l.hoverRow = idx
@@ -839,7 +873,7 @@ method doMouseMove*(l: LibraryList, shift: ShiftState, x, y: float32) =
   procCall doMouseMove(Container(l), shift, x, y)
 
 method doMouseLeave*(l: LibraryList) =
-  if l.hoverRow != -1 or l.hoverPart != rhNone:
+  if not l.dragActive and (l.hoverRow != -1 or l.hoverPart != rhNone):
     l.hoverRow = -1
     l.hoverPart = rhNone
     l.cursor = crDefault
@@ -856,13 +890,31 @@ method doMouseWheel*(l: LibraryList, shift: ShiftState, dx, dy: float32, handled
 method doMouseDown*(l: LibraryList, button: MouseButton, shift: ShiftState, x, y: float32) =
   if button == mbLeft:
     setFocus(l)
-    let (idx, _) = l.hitTestRow(x, y)
+    let (idx, part) = l.hitTestRow(x, y)
     if idx != l.selectedRow:
       l.selectedRow = idx
+      l.invalidate()
+    if l.reorderable and part == rhHandle and idx in 0 ..< l.rows.len:
+      l.dragActive = true
+      l.dragFromIdx = idx
+      l.dragOverIdx = idx
+      l.cursor = crHand
       l.invalidate()
   procCall doMouseDown(Container(l), button, shift, x, y)
 
 method doMouseUp*(l: LibraryList, button: MouseButton, shift: ShiftState, x, y: float32) =
+  if button == mbLeft and l.dragActive:
+    let fromIdx = l.dragFromIdx
+    let toIdx = l.dragOverIdx
+    l.dragActive = false
+    l.dragFromIdx = -1
+    l.dragOverIdx = -1
+    l.invalidate()
+    if fromIdx != toIdx and fromIdx in 0 ..< l.rows.len and toIdx in 0 ..< l.rows.len and
+        l.onReorder != nil:
+      l.onReorder(l.rows[fromIdx].app.id, l.rows[toIdx].app.id)
+    procCall doMouseUp(Container(l), button, shift, x, y)
+    return
   if button == mbLeft:
     let (idx, part) = l.hitTestRow(x, y)
     if idx in 0 ..< l.rows.len:
@@ -1040,8 +1092,17 @@ method paint*(l: LibraryList, c: Canvas) =
     c.textRect(subText, subFont, rectF(textX, rowR.y + 32, textW, 18),
                at.faint, taLeft, vaCenter)
 
+  if l.dragActive and l.dragFromIdx in 0 ..< l.rows.len and l.dragOverIdx in 0 ..< l.rows.len:
+    let (srcR, _, _, _) = l.rowGeometry(l.dragFromIdx)
+    c.fillRect(srcR, tint(at.raised, 0.45))
+    if l.dragOverIdx != l.dragFromIdx:
+      let (dstR, _, _, _) = l.rowGeometry(l.dragOverIdx)
+      let lineY = if l.dragOverIdx > l.dragFromIdx: dstR.bottom - 1 else: dstR.y + 1
+      c.fillRect(rectF(dstR.x + 8, lineY - 1, max(dstR.w - 16, 0'f32), 2), at.accentFill)
+      c.fillEllipse(rectF(dstR.x + 5, lineY - 3, 6, 6), at.accentFill)
+
   c.popClip()
-  if l.focused:
+  if l.focusVisible:
     drawFocusRing(c, r, l.theme)
 
 # ------------------------------------------------------------- RefreshButton
@@ -1513,6 +1574,23 @@ form MainWindow:
     # Keep pinned and unpinned sections separate
     if (ids[pos] in self.pinnedIds) != (ids[target] in self.pinnedIds): return
     swap(ids[pos], ids[target])
+    self.customOrderIds = ids
+    setCustomOrder(self.settings, self.customOrderIds)
+    self.saveSettingsSafe()
+    self.rebuildRows()
+
+  proc reorderApp(self: MainWindow, fromId, toId: string) =
+    if fromId == toId: return
+    let ordered = orderApps(self.allApps, self.pinnedIds, self.customOrderIds)
+    var ids: seq[string]
+    for a in ordered: ids.add a.id
+    let fromPos = ids.find(fromId)
+    let toPos = ids.find(toId)
+    if fromPos < 0 or toPos < 0 or fromPos == toPos: return
+    if (ids[fromPos] in self.pinnedIds) != (ids[toPos] in self.pinnedIds): return
+    let moved = ids[fromPos]
+    ids.delete(fromPos)
+    ids.insert(moved, toPos)
     self.customOrderIds = ids
     setCustomOrder(self.settings, self.customOrderIds)
     self.saveSettingsSafe()
@@ -2762,5 +2840,7 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
     win.handlePrimaryAction(row)
   win.libraryList.onOverflowClick = proc(row: RowItem, fx, fy: float32) =
     win.openRowOverflowMenu(row, fx, fy)
+  win.libraryList.onReorder = proc(fromId, toId: string) =
+    win.reorderApp(fromId, toId)
   win.onClose = proc(sender: Form, action: var CloseAction) =
     win.stopBackgroundWork()
