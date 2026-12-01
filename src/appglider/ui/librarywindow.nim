@@ -1515,7 +1515,8 @@ form MainWindow:
         if r.installed.isSome:
           installedRows.add r
           let hasUpd = r.status.mode == "update"
-          key.add r.app.id & "|" & r.app.name & "|" & (if hasUpd: "1" else: "0")
+          let ico = if self.lib != nil: self.lib.iconPath(r.app) else: ""
+          key.add r.app.id & "|" & r.app.name & "|" & (if hasUpd: "1" else: "0") & "|" & ico
       if key != self.trayAppsKey:
         self.trayAppsKey = key
         self.trayIcon.clearChildren(self.trayAppsMenu)
@@ -1526,8 +1527,9 @@ form MainWindow:
           let label =
             if r.status.mode == "update": r.app.name & " · update available"
             else: r.app.name
+          let ico = if self.lib != nil: self.lib.iconPath(r.app) else: ""
           discard self.trayIcon.addItem(self.trayAppsMenu, label, proc() =
-            win.launchApp(itemRow))
+            win.launchApp(itemRow), iconPath = ico)
 
   proc rebuildRows(self: MainWindow) =
     let ordered = orderApps(self.allApps, self.pinnedIds, self.customOrderIds)
