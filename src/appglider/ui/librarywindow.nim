@@ -7,6 +7,7 @@ import std/[algorithm, math, monotimes, options, os, sets, strtabs, strutils, ta
 from sdl3 import openURL
 from std/posix import nil
 import nimvcl
+import ../version
 import ../core/[cancel, catalog, catalogfile, preferences, qtini, storage]
 import ../github/[assets, download, http, releaseinfo, status]
 import ../install/[appimage, hooks, launchoptions, library, manual, place, processes,
@@ -54,10 +55,21 @@ type
     lib: Library
     apps: seq[App]
     cancel: CancelToken
+    force: bool
 
   RepoLookupJob = object
     lib: Library
     app: App
+
+  CatalogFetchJob = object
+    lib: Library
+    url: string
+    source: string
+
+  CatalogFetchResultMsg = object
+    source: string
+    parsed: ParsedCatalog
+    error: string
 
   RepoLookupResultMsg = object
     repo: string
@@ -170,6 +182,7 @@ type
   SidebarView* = ref object of Control
     appTheme*: AppTheme
     brandIcon*: Image
+    versionText*: string
     activePage*: NavPage
     totalCount*: int
     updatesBadge*: int
@@ -177,11 +190,14 @@ type
     githubText*: string
     githubAlert*: bool
     hotItem: int  # -1 none, 0 Library, 1 Updates, 2 Add app, 3 Settings
+    hotGithub: bool
     onNavigate*: SidebarNavEvent
+    onGithubStatusClick*: NotifyEvent
 
 proc initSidebarView*(s: SidebarView, owner: Component = nil) =
   s.initControl(owner)
   s.hotItem = -1
+  s.versionText = versionText(appVersion)
   s.checkedText = "Not checked yet"
   s.githubText = "GitHub status"
   s.setBounds(0, 0, SidebarWidth, 400)
@@ -211,17 +227,24 @@ proc hitNavItem(s: SidebarView, x, y: float32): int =
       return i
   -1
 
+proc githubStatusRect(s: SidebarView): RectF =
+  let divY = max(258'f32, s.height - 60'f32)
+  rectF(12, divY + 26, max(s.width - 24, 40'f32), 22)
+
 method doMouseMove*(s: SidebarView, shift: ShiftState, x, y: float32) =
   let hit = s.hitNavItem(x, y)
-  if hit != s.hotItem:
+  let ghHot = s.githubStatusRect().contains(pointF(x, y))
+  if hit != s.hotItem or ghHot != s.hotGithub:
     s.hotItem = hit
-    s.cursor = if hit >= 0: crHand else: crDefault
+    s.hotGithub = ghHot
+    s.cursor = if hit >= 0 or ghHot: crHand else: crDefault
     s.invalidate()
   procCall doMouseMove(Control(s), shift, x, y)
 
 method doMouseLeave*(s: SidebarView) =
-  if s.hotItem != -1:
+  if s.hotItem != -1 or s.hotGithub:
     s.hotItem = -1
+    s.hotGithub = false
     s.cursor = crDefault
     s.invalidate()
   procCall doMouseLeave(Control(s))
@@ -237,6 +260,8 @@ method doMouseUp*(s: SidebarView, button: MouseButton, shift: ShiftState, x, y: 
         of 2: npAddApp
         else: npSettings
       s.onNavigate(page)
+    elif s.githubStatusRect().contains(pointF(x, y)) and s.onGithubStatusClick != nil:
+      s.onGithubStatusClick(s)
   procCall doMouseUp(Control(s), button, shift, x, y)
 
 method paint*(s: SidebarView, c: Canvas) =
@@ -246,19 +271,22 @@ method paint*(s: SidebarView, c: Canvas) =
   # Right 1 px divider
   c.fillRect(rectF(r.w - 1, 0, 1, r.h), at.line)
 
-  # Top brand header: AppGlider icon + "AppGlider" bold 16 px
+  # Top brand header: AppGlider icon + "AppGlider" bold 16 px + version
   if s.brandIcon != nil:
-    c.drawImage(s.brandIcon, rectF(18, 19, 26, 26))
+    c.drawImage(s.brandIcon, rectF(18, 17, 26, 26))
   else:
     let gx = 20'f32
-    let gy = 25'f32
+    let gy = 23'f32
     c.fillPolygon([
       pointF(gx, gy + 15),
       pointF(gx + 15, gy + 15),
       pointF(gx + 15, gy),
     ], at.accentFill)
   let brandFont = font(DefaultFamily, 16'f32, {fsBold})
-  c.textRect("AppGlider", brandFont, rectF(50, 18, r.w - 62, 28), at.text, taLeft, vaCenter)
+  c.textRect("AppGlider", brandFont, rectF(50, 13, r.w - 62, 22), at.text, taLeft, vaCenter)
+  if s.versionText.len > 0:
+    let verFont = font(DefaultFamily, 11'f32)
+    c.textRect(s.versionText, verFont, rectF(50, 34, r.w - 62, 16), at.faint, taLeft, vaCenter)
 
   # Nav items
   let navFont = font(DefaultFamily, 14'f32)
@@ -308,7 +336,10 @@ method paint*(s: SidebarView, c: Canvas) =
   let statusFont = font(DefaultFamily, 12'f32)
   c.textRect(s.checkedText, statusFont, rectF(18, divY + 10, r.w - 32, 18),
              at.faint, taLeft, vaCenter)
-  let ghCol = if s.githubAlert: at.danger else: at.faint
+  let ghCol =
+    if s.githubAlert: at.danger
+    elif s.hotGithub: at.muted
+    else: at.faint
   c.textRect(s.githubText, statusFont, rectF(18, divY + 29, r.w - 32, 18),
              ghCol, taLeft, vaCenter)
 
@@ -1235,6 +1266,8 @@ form MainWindow:
   var checkThreadStarted: bool = false
   var lookupThread: Thread[RepoLookupJob]
   var lookupThreadStarted: bool = false
+  var catalogThread: Thread[CatalogFetchJob]
+  var catalogThreadStarted: bool = false
   var selfCheckCancel: CancelToken = nil
   var selfCheckThread: Thread[SelfUpdateJob]
   var selfCheckThreadStarted: bool = false
@@ -1256,6 +1289,7 @@ form MainWindow:
   var notifier: Notifier
   var dbusTimer: Timer
   var checkTimer: Timer
+  var startupTimer: Timer
   var lastCheckTime: float = 0.0
   var quitting: bool = false
 
@@ -1414,6 +1448,7 @@ form MainWindow:
       themeName: themeName,
       accentName: accentName,
       closeToTray: closeToTray(self.settings),
+      trayAvailable: self.trayIcon == nil or self.trayIcon.available,
       autostart: autostart,
       notifyUpdates: notifyUpdates(self.settings),
       checkIntervalHours: checkIntervalHours(self.settings),
@@ -1679,7 +1714,6 @@ form MainWindow:
         discard self.lib.launch(row.app, row.installed.get)
         self.runningIds.incl row.app.id
         self.rebuildRows()
-        self.showNotice("Launched " & row.app.name & ".")
       except CatchableError as e:
         self.showNotice(e.msg)
     else:
@@ -1868,7 +1902,7 @@ proc refreshWorker(job: RefreshJob) {.thread.} =
       if app.manual:
         continue
       try:
-        let info = job.lib.discoverReleases(app, job.cancel, force = true, cheap = false)
+        let info = job.lib.discoverReleases(app, job.cancel, force = job.force, cheap = true)
         let ch = info.choice(app.includePrereleases)
         let rel = if ch.isSome: ch.get.release else: none(Release)
         let err = if ch.isSome: ch.get.error else: ""
@@ -2565,9 +2599,26 @@ proc openRowOverflowMenu(win: MainWindow, row: RowItem, formX, formY: float32) =
 
   discard win.rowMenu.popup(win, max(8'f32, formX - 160), formY)
 
-proc startRefresh*(win: MainWindow) =
-  ## Spawns a background thread to check for releases and delivers results via `runOnUi`.
+proc startRefresh*(win: MainWindow, force = true) =
+  ## Spawns a background thread to check installed apps for releases (with cheap ETag/page
+  ## lookups) and delivers results via `runOnUi`.
   if win.checking or win.lib == nil: return
+  if force:
+    win.startSelfUpdateCheck()
+  let installedRecs =
+    try: win.lib.records()
+    except CatchableError: initOrderedTable[string, Installed]()
+  var toCheck: seq[App]
+  for app in win.allApps:
+    if not app.manual and app.id in installedRecs:
+      toCheck.add app
+  if toCheck.len == 0:
+    win.lastCheckTime = epochTime()
+    if force:
+      let checkedTxt = "Checked " & fromUnixFloat(win.lastCheckTime).local.format("HH:mm")
+      win.setSidebarStatus(checkedTxt, win.sidebar.githubText)
+    return
+
   if win.checkThreadStarted:
     joinThread(win.checkThread)
     win.checkThreadStarted = false
@@ -2579,17 +2630,14 @@ proc startRefresh*(win: MainWindow) =
   win.sidebar.checkedText = "Checking…"
   win.sidebar.invalidate()
 
-  var toCheck: seq[App]
-  for app in win.allApps:
-    if not app.manual:
-      toCheck.add app
-      var inp = win.statusMap.getOrDefault(app.id)
-      inp.refreshing = true
-      inp.refreshError = ""
-      win.statusMap[app.id] = inp
+  for app in toCheck:
+    var inp = win.statusMap.getOrDefault(app.id)
+    inp.refreshing = true
+    inp.refreshError = ""
+    win.statusMap[app.id] = inp
   win.rebuildRows()
 
-  let job = RefreshJob(lib: win.lib, apps: toCheck, cancel: win.checkCancel)
+  let job = RefreshJob(lib: win.lib, apps: toCheck, cancel: win.checkCancel, force: force)
   createThread(win.checkThread, refreshWorker, job)
   win.checkThreadStarted = true
 
@@ -2615,6 +2663,9 @@ proc stopBackgroundWork*(win: MainWindow) =
   if win.lookupThreadStarted:
     joinThread(win.lookupThread)
     win.lookupThreadStarted = false
+  if win.catalogThreadStarted:
+    joinThread(win.catalogThread)
+    win.catalogThreadStarted = false
   if win.selfCheckCancel != nil:
     win.selfCheckCancel.cancel()
   if win.selfCheckThreadStarted:
@@ -2629,6 +2680,9 @@ proc stopBackgroundWork*(win: MainWindow) =
   if win.checkTimer != nil:
     win.checkTimer.free()
     win.checkTimer = nil
+  if win.startupTimer != nil:
+    win.startupTimer.free()
+    win.startupTimer = nil
   if win.notifier != nil:
     win.notifier.close()
     win.notifier = nil
@@ -2651,6 +2705,103 @@ proc importEntries(win: MainWindow, parsed: ParsedCatalog, source: string) =
     else:
       "Added " & $added & (if added == 1: " app" else: " apps") & " from " &
         source & ". Open an app to choose its icon.")
+
+proc confirmCatalogImport(win: MainWindow, parsed: ParsedCatalog, source: string) =
+  ## Shows a preview summary of a parsed catalog before adding its new entries.
+  var existing = initHashSet[string]()
+  for app in win.allApps:
+    if not app.manual and app.repo.len > 0:
+      existing.incl app.repo.toLowerAscii()
+  var newEntries: seq[CatalogEntry]
+  var already = 0
+  for entry in parsed.entries:
+    if entry.repo.toLowerAscii() in existing:
+      inc already
+    else:
+      newEntries.add entry
+
+  let title = if parsed.name.len > 0: parsed.name else: source
+  if newEntries.len == 0:
+    win.settingsPage.showCatalogNote(
+      "Nothing new in " & title & ": all " & $already &
+      (if already == 1: " app is" else: " apps are") & " already in your library.")
+    return
+
+  var lines: seq[string]
+  lines.add title
+  var summary = "Add " & $newEntries.len & (if newEntries.len == 1: " new app" else: " new apps")
+  if already > 0:
+    summary.add " (" & $already & " already in your library)"
+  summary.add ":"
+  lines.add ""
+  lines.add summary
+  let shown = min(newEntries.len, 12)
+  for i in 0 ..< shown:
+    let e = newEntries[i]
+    lines.add "  • " & e.name & " (" & e.repo & ")"
+  if newEntries.len > shown:
+    lines.add "  … and " & $(newEntries.len - shown) & " more"
+  if parsed.skipped.len > 0:
+    lines.add ""
+    lines.add "Skipped " & $parsed.skipped.len &
+      (if parsed.skipped.len == 1: " invalid entry." else: " invalid entries.")
+
+  if messageDlg(lines.join("\n"), mtConfirmation, {mbYes, mbNo},
+                title = "Import catalog") == mrYes:
+    win.importEntries(parsed, title)
+
+proc onCatalogFetchResult(msg: CatalogFetchResultMsg) {.nimcall.} =
+  let win = gActiveWindow
+  if win == nil: return
+  if msg.error.len > 0:
+    win.settingsPage.showCatalogNote(
+      "Cannot fetch " & msg.source & ": " & msg.error, isError = true)
+  else:
+    win.confirmCatalogImport(msg.parsed, msg.source)
+
+proc catalogFetchWorker(job: CatalogFetchJob) {.thread.} =
+  {.cast(gcsafe).}:
+    try:
+      if job.lib == nil or job.lib.client == nil:
+        runOnUi(CatalogFetchResultMsg(
+          source: job.source,
+          error: "Network client is not available in demo mode.",
+        ), onCatalogFetchResult)
+        return
+      let raw = job.lib.client.catalogBytes(job.url)
+      let parsed = catalogfile.parse(raw)
+      runOnUi(CatalogFetchResultMsg(
+        source: job.source,
+        parsed: parsed,
+      ), onCatalogFetchResult)
+    except CatchableError as e:
+      runOnUi(CatalogFetchResultMsg(
+        source: job.source,
+        error: e.msg,
+      ), onCatalogFetchResult)
+
+proc startImportFromAddress(win: MainWindow) =
+  if win.lib == nil: return
+  var text = ""
+  if not inputQuery("Import catalog from GitHub",
+                    "Paste a GitHub link to a .toml catalog file:", text):
+    return
+  let trimmed = text.strip()
+  if trimmed.len == 0: return
+  var rawUrl = ""
+  try:
+    rawUrl = catalogAddress(trimmed)
+  except CatchableError as e:
+    win.settingsPage.showCatalogNote(e.msg, isError = true)
+    return
+  let source = extractFilename(rawUrl)
+  win.settingsPage.showCatalogNote("Fetching " & source & "…")
+  if win.catalogThreadStarted:
+    joinThread(win.catalogThread)
+    win.catalogThreadStarted = false
+  createThread(win.catalogThread, catalogFetchWorker,
+               CatalogFetchJob(lib: win.lib, url: rawUrl, source: source))
+  win.catalogThreadStarted = true
 
 proc applyInstallCommand(win: MainWindow, kind: CommandKind,
                          text: string): CommandResult =
@@ -2953,15 +3104,17 @@ proc wirePageCallbacks(win: MainWindow) =
         if not ok or files.len == 0: return
         let name = extractFilename(files[0])
         try:
-          win.importEntries(catalogfile.read(files[0]), name)
+          win.confirmCatalogImport(catalogfile.read(files[0]), name)
         except CatchableError as e:
           win.settingsPage.showCatalogNote(
             "Cannot import " & name & ": " & e.msg, isError = true)),
+    onImportFromAddress: proc() =
+      win.startImportFromAddress(),
     onExampleCatalog: proc() =
       if win.lib == nil: return
       let name = extractFilename(ExampleCatalog)
       try:
-        win.importEntries(catalogfile.parse(ExampleCatalogText), name)
+        win.confirmCatalogImport(catalogfile.parse(ExampleCatalogText), name)
       except CatchableError as e:
         win.settingsPage.showCatalogNote(
           "Cannot import " & name & ": " & e.msg, isError = true),
@@ -3095,11 +3248,23 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
       win.lastCheckTime = epochTime()
       return
     if epochTime() - win.lastCheckTime >= intervalSec:
-      win.startRefresh()
+      win.startRefresh(force = false)
   autoCheck.enabled = checkIntervalHours(win.settings) > 0
   win.checkTimer = autoCheck
 
+  # Run a non-forced startup check shortly after the window opens (reusing fresh cache).
+  let startupCheck = newTimer(win, interval = 300)
+  startupCheck.onTimer = proc(t: Timer) =
+    t.enabled = false
+    if win.lib == nil: return
+    win.startSelfUpdateCheck()
+    if checkIntervalHours(win.settings) > 0:
+      win.startRefresh(force = false)
+  startupCheck.enabled = true
+  win.startupTimer = startupCheck
+
   Application.stayAliveWhenHidden = closeToTray(win.settings) and tray.available
+  win.refreshSettingsPage()
   win.onClose = proc(sender: Form, action: var CloseAction) =
     if closeToTray(win.settings) and tray.available and not win.quitting:
       action = caHide
@@ -3127,7 +3292,14 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
   win.loadFromLibrary()
   win.refreshSettingsPage()
   win.refreshBtn.onClick = proc(_: Control) =
-    win.startRefresh()
+    win.startRefresh(force = true)
+  win.sidebar.onGithubStatusClick = proc(_: Control) =
+    if win.lib != nil and win.lib.client != nil:
+      let st = win.lib.client.requestStatus()
+      discard messageDlg(st.details, mtInformation, {mbOK}, title = st.label)
+    else:
+      discard messageDlg("No GitHub requests have been made yet this session.",
+                         mtInformation, {mbOK}, title = "GitHub status")
   win.updatesBanner.onUpdateAll = proc(_: Control) =
     win.startUpdateAll()
   win.libraryList.onPrimaryAction = proc(row: RowItem) =

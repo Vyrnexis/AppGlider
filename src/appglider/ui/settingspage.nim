@@ -33,6 +33,7 @@ const
   AccentItems = @["Blue", "Green", "Amber", "Teal"]
   GitHubUrl = "https://github.com/Vyrnexis/AppGlider"
   IssuesUrl = GitHubUrl & "/issues"
+  WebsiteUrl = "https://appglider.org/"
   AboutText = "A home for your Linux AppImages.\nWritten in Nim with nimvcl."
   LicenceText = "Free software under GPL-3.0-or-later, with no warranty."
   SpaceHint = "Each app keeps one earlier version for roll back; updating replaces it."
@@ -52,7 +53,7 @@ type
 
   SettingsState* = object
     themeName*, accentName*: string
-    closeToTray*, autostart*, notifyUpdates*: bool
+    closeToTray*, trayAvailable*, autostart*, notifyUpdates*: bool
     checkIntervalHours*: int
     beforeCommand*, afterCommand*: string
     installFolder*: string
@@ -70,6 +71,7 @@ type
     onCheckIntervalChanged*: proc (hours: int)
     onApplyCommand*: proc (kind: CommandKind, text: string): CommandResult
     onImportCatalog*: proc ()
+    onImportFromAddress*: proc ()
     onExportCatalog*: proc ()
     onExampleCatalog*: proc ()
     onChooseInstallFolder*: proc ()
@@ -139,6 +141,8 @@ type
     catalogsHeading: Label
     importTitleLbl, importHintLbl: Label
     importBtn: Button
+    addressTitleLbl, addressHintLbl: Label
+    addressBtn: Button
     exportTitleLbl, exportHintLbl: Label
     exportBtn: Button
     exampleTitleLbl, exampleHintLbl: Label
@@ -165,7 +169,7 @@ type
     aboutVersionLbl, aboutHintLbl: Label
     checkSelfBtn: Button
     aboutTextLbl, licenceLbl: Label
-    githubBtn, issuesBtn: Button
+    githubBtn, issuesBtn, websiteBtn: Button
 
 # ------------------------------------------------------------------ helpers
 
@@ -587,13 +591,16 @@ proc relayoutContent(v: SettingsPageView) =
     # Catalogs
     var y = startCard(v.catalogsCard, v.catalogsHeading, innerW)
     y = layoutSettingRow(v.exampleTitleLbl, v.exampleHintLbl, v.exampleBtn,
-                         150'f32, BtnH, innerW, y)
+                         160'f32, BtnH, innerW, y)
     divide(v.catalogsCard, y)
     y = layoutSettingRow(v.importTitleLbl, v.importHintLbl, v.importBtn,
-                         150'f32, BtnH, innerW, y)
+                         160'f32, BtnH, innerW, y)
+    divide(v.catalogsCard, y)
+    y = layoutSettingRow(v.addressTitleLbl, v.addressHintLbl, v.addressBtn,
+                         160'f32, BtnH, innerW, y)
     divide(v.catalogsCard, y)
     y = layoutSettingRow(v.exportTitleLbl, v.exportHintLbl, v.exportBtn,
-                         150'f32, BtnH, innerW, y)
+                         160'f32, BtnH, innerW, y)
     y = layoutNote(v.catalogNoteLbl, innerW, y)
     y += 6'f32
     v.catalogsCard.setBounds(0, 0, cardW, y)
@@ -638,9 +645,10 @@ proc relayoutContent(v: SettingsPageView) =
     y += RowPadY
     y += placeText(v.aboutTextLbl, CardPad, y, innerW) + 10'f32
     y += placeText(v.licenceLbl, CardPad, y, innerW) + 14'f32
-    let linkW = min(160'f32, (innerW - Gap) / 2'f32)
-    v.githubBtn.setBounds(CardPad, y, linkW, BtnH)
-    v.issuesBtn.setBounds(CardPad + linkW + Gap, y, linkW, BtnH)
+    let linkW = min(145'f32, (innerW - Gap * 2) / 3'f32)
+    v.websiteBtn.setBounds(CardPad, y, linkW, BtnH)
+    v.githubBtn.setBounds(CardPad + linkW + Gap, y, linkW, BtnH)
+    v.issuesBtn.setBounds(CardPad + (linkW + Gap) * 2, y, linkW, BtnH)
     y += BtnH + CardPad
     v.aboutCard.setBounds(0, 0, cardW, y)
     contentH = y + PanelGap
@@ -725,8 +733,10 @@ proc applyTheme*(v: SettingsPageView, at: AppTheme) =
   # Catalogs
   styleCard(v.catalogsCard, v.catalogsHeading, at)
   styleRowLabels(v.importTitleLbl, v.importHintLbl, at)
+  styleRowLabels(v.addressTitleLbl, v.addressHintLbl, at)
   styleRowLabels(v.exportTitleLbl, v.exportHintLbl, at)
   styleNormalButton(v.importBtn, at)
+  styleNormalButton(v.addressBtn, at)
   styleNormalButton(v.exportBtn, at)
   styleRowLabels(v.exampleTitleLbl, v.exampleHintLbl, at)
   styleNormalButton(v.exampleBtn, at)
@@ -746,6 +756,7 @@ proc applyTheme*(v: SettingsPageView, at: AppTheme) =
   styleNormalButton(v.checkSelfBtn, at)
   styleText(v.aboutTextLbl, at.text, 13'f32)
   styleText(v.licenceLbl, at.faint)
+  styleNormalButton(v.websiteBtn, at)
   styleNormalButton(v.githubBtn, at)
   styleNormalButton(v.issuesBtn, at)
   v.styleNotes()
@@ -809,6 +820,10 @@ proc loadSettings*(v: SettingsPageView, s: SettingsState) =
   v.themeSeg.itemIndex = themeIndexFor(s.themeName)
   v.accentSeg.itemIndex = accentIndexFor(s.accentName)
   v.traySwitch.checked = s.closeToTray
+  v.traySwitch.enabled = s.trayAvailable
+  v.trayHintLbl.caption =
+    if s.trayAvailable: "Keep AppGlider running in the system tray when closed."
+    else: "No system tray is available on this desktop."
   v.autostartSwitch.checked = s.autostart
 
   v.notifySwitch.checked = s.notifyUpdates
@@ -981,16 +996,20 @@ proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
   v.catalogsCard = newSettingsCard(v.contentScroll)
   v.catalogsHeading = newLabel(v.catalogsCard, "CATALOGS", 0, 0, 180, 18)
   v.importTitleLbl = newLabel(v.catalogsCard, "Import catalog", 0, 0, 180, 18)
-  v.importHintLbl = newLabel(v.catalogsCard, "Add apps from a .toml catalog file.", 0, 0, 240, 16)
-  v.importBtn = newButton(v.catalogsCard, "Import catalog…", 0, 0, 150, BtnH)
+  v.importHintLbl = newLabel(v.catalogsCard, "Add apps from a local .toml catalog file.", 0, 0, 240, 16)
+  v.importBtn = newButton(v.catalogsCard, "Import file…", 0, 0, 160, BtnH)
+
+  v.addressTitleLbl = newLabel(v.catalogsCard, "Import from address", 0, 0, 180, 18)
+  v.addressHintLbl = newLabel(v.catalogsCard, "Fetch a .toml catalog from a GitHub link.", 0, 0, 240, 16)
+  v.addressBtn = newButton(v.catalogsCard, "Import from link…", 0, 0, 160, BtnH)
 
   v.exportTitleLbl = newLabel(v.catalogsCard, "Export catalog", 0, 0, 180, 18)
   v.exportHintLbl = newLabel(v.catalogsCard, "Save your library as a .toml catalog file.", 0, 0, 240, 16)
-  v.exportBtn = newButton(v.catalogsCard, "Export catalog…", 0, 0, 150, BtnH)
+  v.exportBtn = newButton(v.catalogsCard, "Export catalog…", 0, 0, 160, BtnH)
 
   v.exampleTitleLbl = newLabel(v.catalogsCard, "Add example catalog", 0, 0, 180, 18)
   v.exampleHintLbl = newLabel(v.catalogsCard, "The ArtCraft apps and SolidCraft.", 0, 0, 240, 16)
-  v.exampleBtn = newButton(v.catalogsCard, "Add example", 0, 0, 150, BtnH)
+  v.exampleBtn = newButton(v.catalogsCard, "Add example", 0, 0, 160, BtnH)
   v.catalogNoteLbl = newLabel(v.catalogsCard, "", 0, 0, 240, 16)
 
   # Section 3: Storage
@@ -1018,12 +1037,13 @@ proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
   v.checkSelfBtn = newButton(v.aboutCard, "Check now", 0, 0, 116, BtnH)
   v.aboutTextLbl = newLabel(v.aboutCard, AboutText, 0, 0, 240, 32)
   v.licenceLbl = newLabel(v.aboutCard, LicenceText, 0, 0, 240, 16)
-  v.githubBtn = newButton(v.aboutCard, "View on GitHub", 0, 0, 160, BtnH)
-  v.issuesBtn = newButton(v.aboutCard, "Report an issue", 0, 0, 160, BtnH)
+  v.websiteBtn = newButton(v.aboutCard, "Website", 0, 0, 145, BtnH)
+  v.githubBtn = newButton(v.aboutCard, "View on GitHub", 0, 0, 145, BtnH)
+  v.issuesBtn = newButton(v.aboutCard, "Report an issue", 0, 0, 145, BtnH)
 
   for l in [v.themeHintLbl, v.accentHintLbl, v.trayHintLbl, v.autostartHintLbl,
             v.autostartErrorLbl, v.notifyHintLbl, v.intervalHintLbl, v.commandsIntroLbl,
-            v.exampleHintLbl, v.importHintLbl, v.exportHintLbl, v.catalogNoteLbl,
+            v.exampleHintLbl, v.importHintLbl, v.addressHintLbl, v.exportHintLbl, v.catalogNoteLbl,
             v.folderHintLbl, v.folderErrorLbl, v.folderNoteLbl, v.folderWarningLbl,
             v.moveHintLbl, v.aboutHintLbl, v.aboutTextLbl, v.licenceLbl]:
     l.wordWrap = true
@@ -1067,6 +1087,10 @@ proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
     if view.callbacks.onImportCatalog != nil:
       view.callbacks.onImportCatalog()
 
+  v.addressBtn.onClick = proc (_: Control) =
+    if view.callbacks.onImportFromAddress != nil:
+      view.callbacks.onImportFromAddress()
+
   v.exportBtn.onClick = proc (_: Control) =
     if view.callbacks.onExportCatalog != nil:
       view.callbacks.onExportCatalog()
@@ -1096,6 +1120,10 @@ proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
   v.moveBtn.onClick = proc(_: Control) =
     if view.applyFolder() and view.canMove and view.callbacks.onMoveSelf != nil:
       view.callbacks.onMoveSelf()
+
+  v.websiteBtn.onClick = proc(_: Control) =
+    if view.callbacks.onOpenUrl != nil:
+      view.callbacks.onOpenUrl(WebsiteUrl)
 
   v.githubBtn.onClick = proc(_: Control) =
     if view.callbacks.onOpenUrl != nil:
