@@ -3,9 +3,9 @@
 ## `--accent blue|green|amber|teal`, `--page library|updates|app|add|settings`,
 ## `--settings-section <0..4>`, `--tray`, and `--after-update`.
 
-import std/[options, os, sets, strutils, tables, tempfiles, times]
+import std/[json, options, os, sets, strutils, tables, tempfiles, times]
 import nimvcl
-import appglider/instance
+import appglider/[instance, version]
 import appglider/core/[catalog, preferences, qtini]
 import appglider/github/[assets, http, releaseinfo]
 import appglider/install/[hooks, library, records, selfupdate]
@@ -248,12 +248,14 @@ proc populateDemo(demoRoot: string): tuple[
   (lib, settings, confPath, statusMap, runningIds)
 
 proc findIconsDir(): string =
-  let candidates = [
-    getAppDir() / "src" / "appglider" / "assets" / "icons",
-    parentDir(getAppDir()) / "src" / "appglider" / "assets" / "icons",
-    parentDir(currentSourcePath()) / "appglider" / "assets" / "icons",
-    getEnv("APPDIR") / "usr" / "share" / "appglider" / "assets" / "icons",
-  ]
+  let appDir = getEnv("APPDIR")
+  var candidates: seq[string]
+  if appDir.len > 0:
+    candidates.add appDir / "usr" / "share" / "appglider" / "assets" / "icons"
+  candidates.add parentDir(getAppDir()) / "share" / "appglider" / "assets" / "icons"
+  candidates.add getAppDir() / "src" / "appglider" / "assets" / "icons"
+  candidates.add parentDir(getAppDir()) / "src" / "appglider" / "assets" / "icons"
+  candidates.add parentDir(currentSourcePath()) / "appglider" / "assets" / "icons"
   for dir in candidates:
     if dir.len > 0 and fileExists(dir / "appglider.png"):
       return dir
@@ -363,6 +365,20 @@ proc main(): int =
     Application.init()
     mainForm.show()
     Application.processMessages()
+    let iconsDir = findIconsDir()
+    let updIcon = if iconsDir.len > 0: iconsDir / "appglider-update.png" else: ""
+    let report = %*{
+      "app": "AppGlider",
+      "version": appVersion,
+      "appdir": getEnv("APPDIR"),
+      "appimage": selfupdate.runningImage().get(""),
+      "icon": lib.defaultIcon,
+      "update_icon": (if updIcon.len > 0 and fileExists(updIcon): updIcon else: ""),
+      "data": lib.dataDir,
+      "installed": lib.records().len,
+      "catalog": lib.apps().len,
+    }
+    echo $report
     mainForm.stopBackgroundWork()
     Application.shutdown()
     return 0

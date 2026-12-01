@@ -1,0 +1,175 @@
+"""Build the x86_64 AppGlider AppImage bundling SDL3 and assets."""
+
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from pathlib import Path
+from xml.etree import ElementTree
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGING = ROOT / "packaging"
+BUILD = ROOT / "build" / "appimage"
+CACHE = ROOT / "build" / "downloads"
+METAINFO = "io.github.vyrnexis.AppGlider.appdata.xml"
+RUNTIME_VARIABLES = ("APPDIR", "APPIMAGE", "ARGV0", "OWD")
+
+BUNDLED_LIBS = (
+    "libSDL3.so.0",
+    "libSDL3_ttf.so.0",
+    "libSDL3_image.so.0",
+)
+
+LIB_SEARCH_DIRS = (
+    Path("/usr/lib/x86_64-linux-gnu"),
+    Path("/usr/lib64"),
+    Path("/usr/lib"),
+    Path("/usr/local/lib"),
+)
+
+
+def run(*args: str, cwd: Path = ROOT) -> None:
+    subprocess.run(args, cwd=cwd, check=True)
+
+
+def read_version() -> str:
+    nimble = (ROOT / "appglider.nimble").read_text()
+    match = re.search(r'^version\s*=\s*"([^"]+)"', nimble, re.MULTILINE)
+    if not match:
+        raise SystemExit("Could not read version from appglider.nimble.")
+    version = match.group(1)
+    ver_nim = (ROOT / "src/appglider/version.nim").read_text()
+    if f'"{version}"' not in ver_nim:
+        raise SystemExit(f"src/appglider/version.nim does not match nimble version {version}.")
+    return version
+
+
+def download(item: dict[str, str]) -> Path:
+    path = CACHE / item["name"]
+    if not path.exists():
+        temporary = path.with_suffix(path.suffix + ".part")
+        request = urllib.request.Request(
+            item["url"],
+            headers={"Accept": "application/octet-stream", "User-Agent": "AppGlider-build"},
+        )
+        with urllib.request.urlopen(request, timeout=120) as source:
+            with temporary.open("wb") as target:
+                shutil.copyfileobj(source, target)
+        temporary.replace(path)
+    with path.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    if digest != item["sha256"]:
+        raise ValueError(f"Checksum mismatch: {path}. Remove it and review downloads.json.")
+    return path
+
+
+def find_shared_lib(soname: str) -> Path:
+    for directory in LIB_SEARCH_DIRS:
+        candidate = directory / soname
+        if candidate.exists():
+            return candidate.resolve()
+    raise SystemExit(f"Could not find required shared library: {soname}")
+
+
+def strip_if_available(path: Path) -> None:
+    strip_bin = shutil.which("strip")
+    if strip_bin:
+        subprocess.run([strip_bin, "--strip-unneeded", str(path)], check=False)
+
+
+def main() -> None:
+    if sys.platform != "linux" or platform.machine() != "x86_64":
+        raise SystemExit("Build on Linux x86_64 with Python 3.11 or newer.")
+
+    for key in RUNTIME_VARIABLES:
+        os.environ.pop(key, None)
+
+    BUILD.mkdir(parents=True, exist_ok=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
+
+    version = read_version()
+    metainfo = PACKAGING / METAINFO
+    newest = ElementTree.parse(metainfo).find("releases/release")
+    if newest is None or newest.get("version") != version:
+        raise SystemExit(f"Add a {version} release at the top of {metainfo.name}.")
+
+    downloads = json.loads((PACKAGING / "downloads.json").read_text())
+    binaries = {key: download(value) for key, value in downloads.items()}
+    for binary in binaries.values():
+        binary.chmod(0o755)
+
+    with tempfile.TemporaryDirectory(prefix="stage-", dir=BUILD) as staging:
+        stage = Path(staging)
+        appdir = stage / "AppGlider.AppDir"
+        bindir = appdir / "usr/bin"
+        libdir = appdir / "usr/lib"
+        metadir = appdir / "usr/share/metainfo"
+        assets_dst = appdir / "usr/share/appglider/assets"
+        for d in (bindir, libdir, metadir):
+            d.mkdir(parents=True, exist_ok=True)
+
+        # Build the release GUI binary directly into AppDir.
+        gui_bin = bindir / "appglider"
+        run("nim", "c", "-d:release", f"-o:{gui_bin}", "src/appglider.nim", cwd=ROOT)
+        strip_if_available(gui_bin)
+
+        # Stage AppRun, desktop entry, icon, AppStream metadata, and runtime assets.
+        shutil.copy2(PACKAGING / "AppRun", appdir / "AppRun")
+        (appdir / "AppRun").chmod(0o755)
+        shutil.copy2(PACKAGING / "appglider.desktop", appdir / "appglider.desktop")
+        shutil.copy2(metainfo, metadir / METAINFO)
+
+        icon_src = ROOT / "src/appglider/assets/icons/appglider-taskbar.png"
+        shutil.copy2(icon_src, appdir / "appglider.png")
+        shutil.copy2(icon_src, appdir / ".DirIcon")
+
+        shutil.copytree(ROOT / "src/appglider/assets", assets_dst)
+
+        # Bundle SDL3 runtime libraries (host provides glibc, OpenSSL 3, D-Bus, Freetype, HarfBuzz).
+        for soname in BUNDLED_LIBS:
+            src_lib = find_shared_lib(soname)
+            dst_lib = libdir / soname
+            shutil.copy2(src_lib, dst_lib)
+            dst_lib.chmod(0o755)
+            strip_if_available(dst_lib)
+            print(f"Bundled {soname} ({dst_lib.stat().st_size / 1024:.0f} KB)")
+
+        output = ROOT / "dist"
+        output.mkdir(exist_ok=True)
+        image = output / f"AppGlider-{version}-x86_64.AppImage"
+        staged_image = stage / image.name
+
+        os.environ["ARCH"] = "x86_64"
+        os.environ["VERSION"] = version
+
+        cmd = [
+            str(binaries["tool"]),
+            "--appimage-extract-and-run",
+            "--runtime-file",
+            str(binaries["runtime"]),
+            "--comp",
+            "zstd",
+            "--no-appstream",
+        ]
+        update_info = os.environ.get("APPGLIDER_UPDATE_INFORMATION", "").strip()
+        if update_info:
+            cmd.extend(["--updateinformation", update_info])
+        cmd.extend([str(appdir), str(staged_image)])
+        run(*cmd, cwd=stage)
+
+        staged_image.replace(image)
+        with image.open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        (output / "SHA256SUMS.txt").write_text(f"{digest}  {image.name}\n")
+        size_mb = image.stat().st_size / (1024 * 1024)
+        print(f"Built {image} ({size_mb:.2f} MB)")
+
+
+if __name__ == "__main__":
+    main()

@@ -15,3 +15,12 @@ requires "https://github.com/nim-lang/sdl3 >= 1.1"
 
 task test, "Run the test suite":
   exec "bash scripts/test.sh"
+
+task cli, "Build the release CLI binary":
+  exec "nim c -d:release -o:build/appglider_cli src/appglider_cli.nim"
+
+task gui, "Build the release GUI binary":
+  exec "nim c -d:release -o:build/appglider src/appglider.nim"
+
+task appimage, "Build the x86_64 AppImage":
+  exec "python3 packaging/build_appimage.py"

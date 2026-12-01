@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=AppGlider
+Comment=Install, update and launch Linux AppImages
+Exec=appglider
+Icon=appglider
+Terminal=false
+Categories=Utility;
+StartupWMClass=io.github.vyrnexis.AppGlider
