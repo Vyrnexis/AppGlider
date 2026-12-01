@@ -420,6 +420,12 @@ proc showPickedFile*(v: AddPageView, filePath, name, version, sizeText,
   v.relayoutContent()
   v.invalidate()
 
+proc prefillRepo*(v: AddPageView, repo: string) =
+  ## Populates `repo` in the GitHub field and triggers lookup.
+  v.repoEdit.text = repo.strip()
+  if v.callbacks.onLookupRepo != nil and v.repoEdit.text.len > 0:
+    v.callbacks.onLookupRepo(v.repoEdit.text, v.nameEdit.text.strip())
+
 proc reset*(v: AddPageView) =
   ## Clears form fields and hides lookup/file previews.
   v.repoEdit.text = ""

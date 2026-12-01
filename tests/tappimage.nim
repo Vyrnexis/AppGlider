@@ -290,3 +290,63 @@ suite "freeSpace":
       let reported = driveFreeSpace(nestedMissing)
       check reported.isSome
       check reported.get > 0
+
+suite "update information":
+  test "githubRepoFromUpdateInfo parses gh-releases-zsync and rejects unsafe values":
+    check githubRepoFromUpdateInfo(
+      "gh-releases-zsync|Vyrnexis|AppGlider|latest|AppGlider-*x86_64.AppImage.zsync"
+    ) == some("Vyrnexis/AppGlider")
+    check githubRepoFromUpdateInfo("zsync|https://example.com/app.zsync").isNone
+    check githubRepoFromUpdateInfo("gh-releases-zsync|../bad|repo|latest|*").isNone
+    check githubRepoFromUpdateInfo("gh-releases-zsync|owner|").isNone
+    check githubRepoFromUpdateInfo("").isNone
+
+  test "readUpdateInfo extracts .upd_info from ELF64 and ignores non-ELF files":
+    withTempRoot root:
+      let plain = root / "plain.bin"
+      writeFile(plain, "not an elf file")
+      check readUpdateInfo(plain) == ""
+      check readUpdateInfo(root / "missing.AppImage") == ""
+
+      # Minimal ELF64 with 3 sections: null, .shstrtab, .upd_info
+      let shstrtab = "\0.shstrtab\0.upd_info\0"
+      let payload = "gh-releases-zsync|Storytold|PhotoCraft|latest|PhotoCraft-*.zsync\0\0"
+      let shstrOff = 64
+      let updOff = shstrOff + shstrtab.len
+      let shTableOff = updOff + payload.len
+      var buf = newString(shTableOff + 3 * 64)
+      proc putU16(pos: int, v: uint16) =
+        buf[pos] = char(v and 0xff'u16)
+        buf[pos + 1] = char((v shr 8) and 0xff'u16)
+      proc putU32(pos: int, v: uint32) =
+        for k in 0 .. 3: buf[pos + k] = char((v shr (k * 8)) and 0xff'u32)
+      proc putU64(pos: int, v: uint64) =
+        for k in 0 .. 7: buf[pos + k] = char((v shr (k * 8)) and 0xff'u64)
+
+      buf[0] = '\x7f'; buf[1] = 'E'; buf[2] = 'L'; buf[3] = 'F'
+      buf[4] = '\x02'; buf[5] = '\x01'
+      putU64(40, uint64(shTableOff))
+      putU16(58, 64'u16)
+      putU16(60, 3'u16)
+      putU16(62, 1'u16)
+
+      for i, c in shstrtab: buf[shstrOff + i] = c
+      for i, c in payload: buf[updOff + i] = c
+
+      # Section 1: .shstrtab (name offset 1)
+      let s1 = shTableOff + 64
+      putU32(s1, 1'u32)
+      putU64(s1 + 24, uint64(shstrOff))
+      putU64(s1 + 32, uint64(shstrtab.len))
+
+      # Section 2: .upd_info (name offset 11)
+      let s2 = shTableOff + 128
+      putU32(s2, 11'u32)
+      putU64(s2 + 24, uint64(updOff))
+      putU64(s2 + 32, uint64(payload.len))
+
+      let elfPath = root / "sample.AppImage"
+      writeFile(elfPath, buf)
+      let info = readUpdateInfo(elfPath)
+      check info == "gh-releases-zsync|Storytold|PhotoCraft|latest|PhotoCraft-*.zsync"
+      check githubRepoFromUpdateInfo(info) == some("Storytold/PhotoCraft")

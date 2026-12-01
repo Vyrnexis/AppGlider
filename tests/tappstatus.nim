@@ -420,3 +420,10 @@ suite "library view model helpers":
     check not canReorder(lfInstalled, "a")
     check not canReorder(lfUpdates, "")
     check not canReorder(lfUpdates, "foo")
+
+  test "formatTransferInfo formats speed and ETA":
+    check formatTransferInfo(0.0, 1000) == ""
+    check formatTransferInfo(512.0, 0) == "512 B/s"
+    check formatTransferInfo(256.0 * 1024.0, 512'i64 * 1024'i64) == "256 KB/s · 2s"
+    check formatTransferInfo(10.0 * 1024.0 * 1024.0, 50'i64 * 1024'i64 * 1024'i64) == "10.0 MB/s · 5s"
+    check formatTransferInfo(1024.0 * 1024.0, 75'i64 * 1024'i64 * 1024'i64) == "1.0 MB/s · 1m 15s"

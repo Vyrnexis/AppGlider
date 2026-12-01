@@ -3,7 +3,7 @@
 ## UpdatesBanner and LibraryList, embedded Phase 3 views, desktop integration
 ## (TrayIcon + D-Bus Notifier), and background work delivered via `runOnUi`.
 
-import std/[algorithm, math, monotimes, options, os, sets, strtabs, strutils, tables, times]
+import std/[algorithm, locks, math, monotimes, options, os, sets, strtabs, strutils, tables, times]
 from sdl3 import openURL
 from std/posix import nil
 import nimvcl
@@ -111,6 +111,7 @@ type
     isUpdate: bool
     working: string
     progress: Option[int]
+    transferDetail: string
     installed: Option[Installed]
     release: Option[Release]
     warnings: seq[string]
@@ -1141,7 +1142,8 @@ method paint*(l: LibraryList, c: Canvas) =
     let chipFg = stateColor(at, row.status.state)
     let chipBg = blendedBg(chipColorHex, rowBgHex, 0.14)
     let measuredChipW = ceil(c.measureText(chipTxt, chipFont).w) + 20'f32
-    let chipW = min(max(measuredChipW, 74'f32), 180'f32)
+    let chipMaxW = if row.status.state == "busy": 260'f32 else: 180'f32
+    let chipW = min(max(measuredChipW, 74'f32), chipMaxW)
     let chipH = 24'f32
     let chipR = rectF(primaryR.x - 12 - chipW, rowR.y + floor((RowHeight - chipH) / 2),
                       chipW, chipH)
@@ -1253,6 +1255,7 @@ form MainWindow:
   var runningIds: HashSet[string]
   var statusMap: Table[string, StatusInputs]
   var progressMap: Table[string, Option[int]]
+  var transferMap: Table[string, string]
   var buildChoicesCache: Table[string, seq[tuple[pattern, name: string]]]
   var bannerDismissed: bool = false
   var selfUpdateVersion: string
@@ -1576,7 +1579,7 @@ form MainWindow:
       let inputs = self.statusMap.getOrDefault(app.id)
       let isRun = app.id in self.runningIds or
                   (self.lib != nil and inputs.installed.isSome and self.lib.appRunning(app))
-      let st = appStatus(
+      var st = appStatus(
         app,
         inputs.installed,
         inputs.release,
@@ -1589,6 +1592,10 @@ form MainWindow:
         running = isRun,
         progress = self.progressMap.getOrDefault(app.id),
       )
+      if st.state == "busy":
+        let td = self.transferMap.getOrDefault(app.id)
+        if td.len > 0:
+          st.text &= " · " & td
       let hasPrev = previousCopy(inputs.installed).isSome
       rows.add RowItem(
         app: app,
@@ -1892,43 +1899,100 @@ proc onCheckResult(msg: CheckResultMsg) {.nimcall.} =
   win.statusMap[msg.appId] = inp
   win.rebuildRows()
 
+type
+  ParallelCheckState = object
+    lock: Lock
+    nextIdx: int
+    anyOffline: bool
+    lastChecked: float
+    job: RefreshJob
+
+proc checkOneApp(lib: Library, app: App, cancel: CancelToken, force: bool,
+                 anyOffline: var bool, lastChecked: var float): bool =
+  ## Checks a single app; returns false if cancelled and the loop should stop.
+  if cancel.isCancelled:
+    return false
+  if app.manual:
+    return true
+  try:
+    let info = lib.discoverReleases(app, cancel, force = force, cheap = true)
+    let ch = info.choice(app.includePrereleases)
+    let rel = if ch.isSome: ch.get.release else: none(Release)
+    let err = if ch.isSome: ch.get.error else: ""
+    lastChecked = max(lastChecked, info.checkedAt)
+    runOnUi(CheckResultMsg(
+      appId: app.id,
+      info: some(info),
+      release: rel,
+      error: err,
+    ), onCheckResult)
+  except Cancelled:
+    return false
+  except Unreachable as e:
+    anyOffline = true
+    runOnUi(CheckResultMsg(
+      appId: app.id,
+      error: e.msg,
+      offline: true,
+    ), onCheckResult)
+  except CatchableError as e:
+    runOnUi(CheckResultMsg(
+      appId: app.id,
+      error: e.msg,
+    ), onCheckResult)
+  true
+
+proc parallelCheckWorker(statePtr: ptr ParallelCheckState) {.thread.} =
+  {.cast(gcsafe).}:
+    while true:
+      if statePtr[].job.cancel.isCancelled:
+        break
+      var idx = -1
+      withLock statePtr[].lock:
+        if statePtr[].nextIdx < statePtr[].job.apps.len:
+          idx = statePtr[].nextIdx
+          inc statePtr[].nextIdx
+      if idx < 0:
+        break
+      var offline = false
+      var checked = 0.0
+      let keepGoing = checkOneApp(
+        statePtr[].job.lib,
+        statePtr[].job.apps[idx],
+        statePtr[].job.cancel,
+        statePtr[].job.force,
+        offline,
+        checked,
+      )
+      withLock statePtr[].lock:
+        if offline: statePtr[].anyOffline = true
+        if checked > statePtr[].lastChecked: statePtr[].lastChecked = checked
+      if not keepGoing:
+        break
+
 proc refreshWorker(job: RefreshJob) {.thread.} =
   var anyOffline = false
   var lastChecked = 0.0
   {.cast(gcsafe).}:
-    for app in job.apps:
-      if job.cancel.isCancelled:
-        break
-      if app.manual:
-        continue
-      try:
-        let info = job.lib.discoverReleases(app, job.cancel, force = job.force, cheap = true)
-        let ch = info.choice(app.includePrereleases)
-        let rel = if ch.isSome: ch.get.release else: none(Release)
-        let err = if ch.isSome: ch.get.error else: ""
-        lastChecked = info.checkedAt
-        runOnUi(CheckResultMsg(
-          appId: app.id,
-          info: some(info),
-          release: rel,
-          error: err,
-        ), onCheckResult)
-      except Cancelled:
-        break
-      except Unreachable as e:
-        anyOffline = true
-        runOnUi(CheckResultMsg(
-          appId: app.id,
-          error: e.msg,
-          offline: true,
-        ), onCheckResult)
-      except CatchableError as e:
-        runOnUi(CheckResultMsg(
-          appId: app.id,
-          error: e.msg,
-        ), onCheckResult)
-
     let client = job.lib.client()
+    let useParallel = job.apps.len > 1 and client != nil and client.status.quotaPlentiful()
+    if useParallel:
+      var state = ParallelCheckState(job: job)
+      initLock(state.lock)
+      let workerCount = min(4, job.apps.len)
+      var workers = newSeq[Thread[ptr ParallelCheckState]](workerCount)
+      for i in 0 ..< workerCount:
+        createThread(workers[i], parallelCheckWorker, addr state)
+      for i in 0 ..< workerCount:
+        joinThread(workers[i])
+      deinitLock(state.lock)
+      anyOffline = state.anyOffline
+      lastChecked = state.lastChecked
+    else:
+      for app in job.apps:
+        if not checkOneApp(job.lib, app, job.cancel, job.force, anyOffline, lastChecked):
+          break
+
     let desc = client.status.describe(
       client.retryUntil("api.github.com"),
       client.retryUntil("github.com"),
@@ -2053,10 +2117,15 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
   of wkInstall:
     if not msg.done:
       win.progressMap[msg.appId] = msg.progress
+      if msg.transferDetail.len > 0:
+        win.transferMap[msg.appId] = msg.transferDetail
+      else:
+        win.transferMap.del(msg.appId)
       win.rebuildRows()
       return
     win.workingAppId = ""
     win.progressMap.del(msg.appId)
+    win.transferMap.del(msg.appId)
     if msg.appId in win.statusMap:
       var inp = win.statusMap[msg.appId]
       inp.working = ""
@@ -2128,6 +2197,7 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
     if not msg.done:
       if msg.stepDone:
         win.progressMap.del(msg.appId)
+        win.transferMap.del(msg.appId)
         var inp = win.statusMap.getOrDefault(msg.appId)
         inp.working = ""
         if msg.release.isSome:
@@ -2141,11 +2211,16 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
         inp.working = if msg.working.len > 0: msg.working else: "Updating"
         win.statusMap[msg.appId] = inp
         win.progressMap[msg.appId] = msg.progress
+        if msg.transferDetail.len > 0:
+          win.transferMap[msg.appId] = msg.transferDetail
+        else:
+          win.transferMap.del(msg.appId)
         win.rebuildRows()
       return
     win.updatingAll = false
     win.workingAppId = ""
     win.progressMap.clear()
+    win.transferMap.clear()
     for inp in win.statusMap.mvalues:
       inp.working = ""
     for item in msg.multiBuildChoices:
@@ -2182,7 +2257,8 @@ proc workWorker(job: WorkJob) {.thread.} =
     case job.kind
     of wkInstall:
       var lastPct = -1
-      var lastReport = getMonoTime()
+      var startTime = getMonoTime()
+      var lastReport = startTime
       var reported = false
       let appId = job.app.id
       let progressCb: Progress = proc (message: string, done, total: int64) {.closure, gcsafe.} =
@@ -2190,15 +2266,22 @@ proc workWorker(job: WorkJob) {.thread.} =
           let pct = int(clamp((done * 100) div total, 0'i64, 100'i64))
           let now = getMonoTime()
           let elapsed = float((now - lastReport).inNanoseconds) / 1e9
-          if pct != lastPct and (not reported or pct == 100 or elapsed >= 0.08):
+          if pct != lastPct and (not reported or pct == 100 or elapsed >= 0.12):
             lastPct = pct
             lastReport = now
             reported = true
+            let totalElapsed = float((now - startTime).inNanoseconds) / 1e9
+            let detail =
+              if totalElapsed >= 0.4 and done > 0 and pct < 100:
+                formatTransferInfo(float(done) / totalElapsed, max(0'i64, total - done))
+              else:
+                ""
             runOnUi(WorkResultMsg(
               kind: wkInstall,
               done: false,
               appId: appId,
               progress: some(pct),
+              transferDetail: detail,
             ), onWorkResult)
       try:
         var activeApp = job.app
@@ -2298,21 +2381,30 @@ proc workWorker(job: WorkJob) {.thread.} =
       var activeIdx = 0
       var lastAppId = ""
       var lastPct = -2
-      var lastReport = getMonoTime()
+      var appStartTime = getMonoTime()
+      var lastReport = appStartTime
       let targetApps = job.apps
       let progressCb: Progress = proc (message: string, done, total: int64) {.closure, gcsafe.} =
         if activeIdx >= targetApps.len: return
         let appId = targetApps[activeIdx].id
+        let now = getMonoTime()
+        if appId != lastAppId:
+          appStartTime = now
         let pctOpt =
           if total > 0: some(int(clamp((done * 100) div total, 0'i64, 100'i64)))
           else: none(int)
         let pctKey = if pctOpt.isSome: pctOpt.get else: -1
-        let now = getMonoTime()
         let elapsed = float((now - lastReport).inNanoseconds) / 1e9
-        if appId != lastAppId or (pctKey != lastPct and (pctKey == 100 or pctKey < 0 or elapsed >= 0.08)):
+        if appId != lastAppId or (pctKey != lastPct and (pctKey == 100 or pctKey < 0 or elapsed >= 0.12)):
           lastAppId = appId
           lastPct = pctKey
           lastReport = now
+          let totalElapsed = float((now - appStartTime).inNanoseconds) / 1e9
+          let detail =
+            if totalElapsed >= 0.4 and done > 0 and total > 0 and pctKey < 100:
+              formatTransferInfo(float(done) / totalElapsed, max(0'i64, total - done))
+            else:
+              ""
           runOnUi(WorkResultMsg(
             kind: wkUpdateAll,
             done: false,
@@ -2320,6 +2412,7 @@ proc workWorker(job: WorkJob) {.thread.} =
             appId: appId,
             working: "Updating",
             progress: pctOpt,
+            transferDetail: detail,
           ), onWorkResult)
       let stepCb: Step = proc (appId: string, releases: OrderedTable[string, Release],
                                errors: OrderedTable[string, string]) =
@@ -3010,6 +3103,57 @@ proc wirePageCallbacks(win: MainWindow) =
         discard openURL(url.cstring),
   )
 
+  proc inspectLocalAppImage(win: MainWindow, path: string) =
+    let fname = extractFilename(path)
+    if not validFileName(fname):
+      win.addPage.showPickedFile("", "", "", "", "",
+        error = "Choose a file whose name ends in .AppImage.")
+      return
+    var sizeText = ""
+    try:
+      sizeText = formatSizeBytes(getFileSize(path))
+    except OSError:
+      discard
+    var name = place.nameFromFile(fname)
+    let ver = place.versionFromName(fname)
+    var note = "AppGlider will copy this file into your library."
+    try:
+      let info = place.describeAppImage(path)
+      if info.name.len > 0:
+        name = info.name
+      if info.note.len > 0:
+        note = info.note
+    except CatchableError:
+      discard
+    win.addPage.showPickedFile(path, name, ver, sizeText, note)
+
+  proc handleDroppedFiles(win: MainWindow, files: seq[string]) =
+    for path in files:
+      let fname = extractFilename(path)
+      if not validFileName(fname):
+        continue
+      win.activePage = npAddApp
+      win.addPage.reset()
+      win.setActiveView(avAdd)
+      win.bringToFront()
+      let updInfo = readUpdateInfo(path)
+      let repoOpt = githubRepoFromUpdateInfo(updInfo)
+      if repoOpt.isSome and not isOwnRepo(repoOpt.get):
+        let repo = repoOpt.get
+        let question = "Found GitHub repository " & repo & " inside " & fname & ".\n\n" &
+          "Track automatic updates from GitHub instead of adding as a local file?"
+        if messageDlg(question, mtConfirmation, {mbYes, mbNo},
+                      title = "AppImage dropped") == mrYes:
+          win.addPage.prefillRepo(repo)
+          return
+      win.inspectLocalAppImage(path)
+      return
+    if files.len > 0:
+      win.showNotice("Drop a .AppImage file to add it to AppGlider.")
+
+  win.onDropFiles = proc(_: Form, files: seq[string]) =
+    win.handleDroppedFiles(files)
+
   win.addPage.callbacks = AddPageCallbacks(
     onLookupRepo: proc(address, customName: string) =
       win.startRepoLookup(address, customName),
@@ -3032,23 +3176,7 @@ proc wirePageCallbacks(win: MainWindow) =
       dlg.filters = @[("AppImage files", "AppImage;appimage"), ("All files", "*")]
       dlg.execute(proc(ok: bool, files: seq[string]) =
         if not ok or files.len == 0: return
-        let path = files[0]
-        let fname = extractFilename(path)
-        if not validFileName(fname):
-          win.addPage.showPickedFile("", "", "", "", "",
-            error = "Choose a file whose name ends in .AppImage.")
-          return
-        var sizeText = ""
-        try:
-          sizeText = formatSizeBytes(getFileSize(path))
-        except OSError:
-          discard
-        let name = place.nameFromFile(fname)
-        let ver = place.versionFromName(fname)
-        win.addPage.showPickedFile(
-          path, name, ver, sizeText,
-          "AppGlider will copy this file into your library.",
-        )),
+        win.inspectLocalAppImage(files[0])),
     onConfirmAddFile: proc(filePath, name, version: string) =
       if win.lib == nil: return
       try:

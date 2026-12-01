@@ -5,6 +5,7 @@
 
 import std/[json, options, os, sets, strutils, tables, tempfiles, times]
 import nimvcl
+import appglider_cli
 import appglider/[instance, version]
 import appglider/core/[catalog, preferences, qtini]
 import appglider/github/[assets, http, releaseinfo]
@@ -276,7 +277,10 @@ proc wireIcons(lib: Library) =
     if fileExists(p): p else: ""
 
 proc main(): int =
-  let opts = parseCli(commandLineParams())
+  let rawParams = commandLineParams()
+  if rawParams.len > 0 and rawParams[0] in ["--cli", "cli"]:
+    return runCliMain(if rawParams.len > 1: rawParams[1 .. ^1] else: @[])
+  let opts = parseCli(rawParams)
   let normalMode = not opts.smoke and opts.screenshotPath.len == 0 and not opts.demo
   var demoRoot = ""
   var dataDir = ""

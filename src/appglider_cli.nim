@@ -362,7 +362,7 @@ proc runCli*(args: openArray[string], lib: Library,
     emitErr(e.msg)
     return 1
 
-proc main(): int =
+proc runCliMain*(args: openArray[string]): int =
   let home = getHomeDir()
   var xdgData = getEnv("XDG_DATA_HOME")
   if xdgData.len == 0 or not xdgData.isAbsolute:
@@ -386,7 +386,7 @@ proc main(): int =
   lib.runningImage = proc (): string = selfupdate.runningImage().get("")
   lib.useClient(client)
 
-  runCli(commandLineParams(), lib)
+  runCli(args, lib)
 
 when isMainModule:
-  quit(main())
+  quit(runCliMain(commandLineParams()))

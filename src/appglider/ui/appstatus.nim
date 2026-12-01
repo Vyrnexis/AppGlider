@@ -63,6 +63,28 @@ proc busyText*(working: string, progress: Option[int]): string =
     return working & "…"
   working & "… " & $max(0, min(100, progress.get)) & "%"
 
+proc formatTransferInfo*(bytesPerSec: float, remainingBytes: int64): string =
+  ## Formats live download speed and optional ETA, e.g. "14.2 MB/s · 4s".
+  if bytesPerSec <= 0.0:
+    return ""
+  let speed =
+    if bytesPerSec >= 1024.0 * 1024.0:
+      formatFloat(bytesPerSec / (1024.0 * 1024.0), ffDecimal, 1) & " MB/s"
+    elif bytesPerSec >= 1024.0:
+      $(int(bytesPerSec / 1024.0)) & " KB/s"
+    else:
+      $(int(bytesPerSec)) & " B/s"
+  if remainingBytes <= 0:
+    return speed
+  let secs = int(float(remainingBytes) / bytesPerSec + 0.5)
+  if secs <= 0:
+    return speed
+  let eta =
+    if secs < 60: $secs & "s"
+    elif secs < 3600: $(secs div 60) & "m " & $(secs mod 60) & "s"
+    else: $(secs div 3600) & "h " & $((secs mod 3600) div 60) & "m"
+  speed & " · " & eta
+
 proc manualStatus*(installed: Option[Installed], working: string,
                    missing: Option[Installed], running = false,
                    progress = none(int)): AppStatus =

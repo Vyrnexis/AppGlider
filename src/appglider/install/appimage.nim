@@ -232,6 +232,113 @@ proc checkAppImage*(path: string) =
   if machine != expected:
     raise newException(ValueError, "This AppImage was built for a different CPU architecture.")
 
+proc readU16Le(buf: openArray[uint8], offset: int): uint16 =
+  uint16(buf[offset]) or (uint16(buf[offset + 1]) shl 8)
+
+proc readU32Le(buf: openArray[uint8], offset: int): uint32 =
+  uint32(buf[offset]) or (uint32(buf[offset + 1]) shl 8) or
+    (uint32(buf[offset + 2]) shl 16) or (uint32(buf[offset + 3]) shl 24)
+
+proc readU64Le(buf: openArray[uint8], offset: int): uint64 =
+  uint64(readU32Le(buf, offset)) or (uint64(readU32Le(buf, offset + 4)) shl 32)
+
+proc readExactAt(fd: cint, offset: uint64, count: int): seq[uint8] =
+  if count <= 0 or offset > uint64(high(int64)):
+    return @[]
+  if posix.lseek(fd, Off(offset), SEEK_SET) < 0:
+    return @[]
+  result = newSeq[uint8](count)
+  var got = 0
+  while got < count:
+    let n = posix.read(fd, addr result[got], count - got)
+    if n < 0:
+      if errno == EINTR: continue
+      return @[]
+    if n == 0:
+      return @[]
+    got += n
+
+proc readUpdateInfo*(path: string): string =
+  ## Reads the ELF64 `.upd_info` section from a type 2 AppImage without executing it.
+  ## Returns "" when absent, unreadable, or not a valid ELF64 little-endian file.
+  const
+    ElfHeaderSize = 64
+    MaxSectionHeaders = 256
+    MaxStrTabBytes = 256 * 1024
+    MaxUpdInfoBytes = 4096
+  let fd = posix.open(path.cstring, O_RDONLY or c_O_CLOEXEC)
+  if fd < 0: return ""
+  defer: discard posix.close(fd)
+
+  let ehdr = readExactAt(fd, 0'u64, ElfHeaderSize)
+  if ehdr.len < ElfHeaderSize or
+      ehdr[0] != 0x7f'u8 or ehdr[1] != uint8('E') or ehdr[2] != uint8('L') or ehdr[3] != uint8('F') or
+      ehdr[4] != 0x02'u8 or ehdr[5] != 0x01'u8:
+    return ""
+
+  let shoff = readU64Le(ehdr, 40)
+  let shentsize = int(readU16Le(ehdr, 58))
+  let shnum = int(readU16Le(ehdr, 60))
+  let shstrndx = int(readU16Le(ehdr, 62))
+  if shoff == 0 or shentsize < 64 or shnum <= 0 or shnum > MaxSectionHeaders or
+      shstrndx >= shnum:
+    return ""
+
+  let shTableBytes = readExactAt(fd, shoff, shnum * shentsize)
+  if shTableBytes.len < shnum * shentsize:
+    return ""
+
+  let strSecOff = shstrndx * shentsize
+  let strFileOff = readU64Le(shTableBytes, strSecOff + 24)
+  let strSize = readU64Le(shTableBytes, strSecOff + 32)
+  if strSize == 0 or strSize > uint64(MaxStrTabBytes):
+    return ""
+
+  let strTab = readExactAt(fd, strFileOff, int(strSize))
+  if strTab.len < int(strSize):
+    return ""
+
+  for i in 0 ..< shnum:
+    let off = i * shentsize
+    let nameOff = int(readU32Le(shTableBytes, off))
+    if nameOff >= strTab.len:
+      continue
+    var secName = ""
+    var j = nameOff
+    while j < strTab.len and strTab[j] != 0'u8 and secName.len < 32:
+      secName.add char(strTab[j])
+      inc j
+    if secName == ".upd_info":
+      let updOff = readU64Le(shTableBytes, off + 24)
+      let updSize = min(readU64Le(shTableBytes, off + 32), uint64(MaxUpdInfoBytes))
+      if updSize == 0: return ""
+      let raw = readExactAt(fd, updOff, int(updSize))
+      if raw.len == 0: return ""
+      var text = newStringOfCap(raw.len)
+      for b in raw:
+        if b == 0'u8: break
+        text.add char(b)
+      return text.strip()
+  ""
+
+proc githubRepoFromUpdateInfo*(info: string): Option[string] =
+  ## Extracts `owner/repo` from an AppImage `gh-releases-zsync|owner|repo|...` string.
+  let parts = info.strip().split('|')
+  if parts.len < 3:
+    return none(string)
+  if parts[0].toLowerAscii() != "gh-releases-zsync":
+    return none(string)
+  let owner = parts[1].strip()
+  let repo = parts[2].strip()
+  if owner.len == 0 or repo.len == 0 or owner in [".", ".."] or repo in [".", ".."]:
+    return none(string)
+  const Allowed = Letters + Digits + {'-', '_', '.'}
+  for ch in owner:
+    if ch notin Allowed: return none(string)
+  for ch in repo:
+    if ch notin Allowed: return none(string)
+  some(owner & "/" & repo)
+
 proc posixPathParts(path: string): tuple[isAbs: bool, parts: seq[string]] =
   result.isAbs = path.startsWith("/")
   for part in path.split('/'):
