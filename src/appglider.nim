@@ -8,7 +8,7 @@ import nimvcl
 import appglider/[instance, version]
 import appglider/core/[catalog, preferences, qtini]
 import appglider/github/[assets, http, releaseinfo]
-import appglider/install/[hooks, library, records, selfupdate]
+import appglider/install/[hooks, library, records, selfupdate, shortcuts]
 import appglider/ui/[appstatus, librarywindow, theme]
 
 type
@@ -328,6 +328,11 @@ proc main(): int =
         return 0
 
     settings = loadQtIni(confPath)
+    if normalMode:
+      try:
+        selfupdate.cleanup(settings, settingsFile = confPath)
+      except CatchableError:
+        discard
     let appsDir = installFolder(settings, dataDir / "apps")
     let cmds = installCommands(settings)
 
@@ -338,6 +343,17 @@ proc main(): int =
     lib.useClient(client)
 
   wireIcons(lib)
+  if normalMode and lib != nil:
+    let running = selfupdate.runningImage()
+    let packaged = running.isSome
+    let cmd =
+      if packaged: @[running.get]
+      else: @[getAppFilename()]
+    try:
+      discard lib.shortcuts.refreshLauncherShortcut(cmd, packaged)
+      lib.shortcuts.refreshAutostart(cmd, packaged)
+    except CatchableError:
+      discard
   let (savedTheme, savedAccent) = appearanceChoice(settings)
   let chosenTheme = if opts.themeOverride.len > 0: opts.themeOverride else: savedTheme
   let chosenAccent = if opts.accentOverride.len > 0: opts.accentOverride else: savedAccent
