@@ -1245,6 +1245,8 @@ form MainWindow:
   var trayIcon: TrayIcon
   var notifier: Notifier
   var dbusTimer: Timer
+  var checkTimer: Timer
+  var lastCheckTime: float = 0.0
   var quitting: bool = false
 
   SidebarView sidebar:
@@ -1755,6 +1757,7 @@ proc onCheckResult(msg: CheckResultMsg) {.nimcall.} =
   if msg.done:
     win.checking = false
     win.refreshBtn.enabled = true
+    win.lastCheckTime = if msg.checkedAt > 0: msg.checkedAt else: epochTime()
     let checkedTxt =
       if msg.checkedAt > 0:
         "Checked " & fromUnixFloat(msg.checkedAt).local.format("HH:mm")
@@ -2559,6 +2562,9 @@ proc stopBackgroundWork*(win: MainWindow) =
   if win.dbusTimer != nil:
     win.dbusTimer.free()
     win.dbusTimer = nil
+  if win.checkTimer != nil:
+    win.checkTimer.free()
+    win.checkTimer = nil
   if win.notifier != nil:
     win.notifier.close()
     win.notifier = nil
@@ -2869,7 +2875,9 @@ proc wirePageCallbacks(win: MainWindow) =
       win.saveSettingsSafe(),
     onCheckIntervalChanged: proc(hours: int) =
       setCheckIntervalHours(win.settings, hours)
-      win.saveSettingsSafe(),
+      win.saveSettingsSafe()
+      if win.checkTimer != nil:
+        win.checkTimer.enabled = hours > 0,
     onApplyCommand: proc(kind: CommandKind, text: string): CommandResult =
       win.applyInstallCommand(kind, text),
     onImportCatalog: proc() =
@@ -3005,6 +3013,20 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
       win.notifier.poll()
   timer.enabled = true
   win.dbusTimer = timer
+
+  let autoCheck = newTimer(win, interval = 60_000)
+  autoCheck.onTimer = proc(_: Timer) =
+    let hours = checkIntervalHours(win.settings)
+    if hours <= 0 or win.checking or win.updatingAll or win.workingAppId.len > 0:
+      return
+    let intervalSec = float(hours * 3600)
+    if win.lastCheckTime <= 0.0:
+      win.lastCheckTime = epochTime()
+      return
+    if epochTime() - win.lastCheckTime >= intervalSec:
+      win.startRefresh()
+  autoCheck.enabled = checkIntervalHours(win.settings) > 0
+  win.checkTimer = autoCheck
 
   Application.stayAliveWhenHidden = closeToTray(win.settings) and tray.available
   win.onClose = proc(sender: Form, action: var CloseAction) =
