@@ -356,6 +356,8 @@ proc main(): int =
     try:
       discard lib.shortcuts.refreshLauncherShortcut(cmd, packaged)
       lib.shortcuts.refreshAutostart(cmd, packaged)
+      discard lib.shortcuts.refreshShortcutNames()
+      discard lib.cleanupStale()
     except CatchableError:
       discard
   let (savedTheme, savedAccent) = appearanceChoice(settings)

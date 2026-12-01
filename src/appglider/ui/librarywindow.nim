@@ -1297,6 +1297,7 @@ form MainWindow:
   var bannerDismissed: bool = false
   var selfUpdateVersion: string
   var selfUpdateUrl: string
+  var selfUpdateReadyPath: string
   var selfUpdateDismissed: bool = false
   var selfUpdateState: SelfUpdate
   var selfUpdateHint: string = "Not checked yet"
@@ -1481,7 +1482,8 @@ form MainWindow:
     let showSelf = self.selfUpdateVersion.len > 0 and not self.selfUpdateDismissed
     let img = selfupdate.runningImage()
     self.selfUpdateBanner.version = self.selfUpdateVersion
-    self.selfUpdateBanner.canSelfUpdate = img.isSome and selfupdate.canReplace(img.get)
+    self.selfUpdateBanner.canSelfUpdate =
+      self.selfUpdateReadyPath.len > 0 or (img.isSome and selfupdate.canReplace(img.get))
     self.selfUpdateBanner.visible = showSelf
     self.selfUpdateBanner.invalidate()
 
@@ -1771,7 +1773,13 @@ form MainWindow:
         self.runningIds.incl row.app.id
         self.rebuildRows()
       except CatchableError as e:
-        self.showNotice(e.msg)
+        let hint = fuseExplanation(e.msg)
+        if hint.isSome:
+          self.showNotice(hint.get)
+        else:
+          let tail = logTail(self.lib.dataDir / "logs" / (row.app.id & ".log"))
+          let logHint = fuseExplanation(tail)
+          self.showNotice(if logHint.isSome: logHint.get else: e.msg)
     else:
       self.showNotice("Cannot launch " & row.app.name & ".")
 
@@ -1917,16 +1925,30 @@ proc onCheckResult(msg: CheckResultMsg) {.nimcall.} =
     win.setSidebarStatus(checkedTxt, ghTxt, alert = msg.offline)
     win.rebuildRows()
     if win.notifier != nil and notifyUpdates(win.settings):
-      let updCount = updatesCount(win.allRows)
-      if updCount > 0:
-        let summary =
-          if updCount == 1: "1 AppImage update available"
-          else: $updCount & " AppImage updates available"
-        discard win.notifier.notify(
-          summary,
-          "Open AppGlider to review and install updates.",
-          @[NotifyAction(id: "updates", label: "View updates")],
-        )
+      var waiting = initOrderedTable[string, string]()
+      for r in win.allRows:
+        if r.status.mode == "update":
+          let inp = win.statusMap.getOrDefault(r.app.id)
+          let wv = waitingVersion(r.app, r.installed, inp.release, inp.info)
+          waiting[r.app.id] = wv.get("update")
+      if waiting.len > 0:
+        let prev = notifiedVersions(win.settings)
+        var anyNew = false
+        for id, ver in waiting:
+          if prev.getOrDefault(id) != ver:
+            anyNew = true
+            break
+        if anyNew:
+          setNotifiedVersions(win.settings, waiting)
+          win.saveSettingsSafe()
+          let summary =
+            if waiting.len == 1: "1 AppImage update available"
+            else: $waiting.len & " AppImage updates available"
+          discard win.notifier.notify(
+            summary,
+            "Open AppGlider to review and install updates.",
+            @[NotifyAction(id: "updates", label: "View updates")],
+          )
     return
 
   var inp = win.statusMap.getOrDefault(msg.appId)
@@ -2226,6 +2248,20 @@ proc selfDownloadWorker(job: SelfDownloadJob) {.thread.} =
 
 proc startSelfUpdateDownload*(win: MainWindow) =
   if win.selfUpdating or win.lib == nil: return
+  if win.selfUpdateReadyPath.len > 0 and fileExists(win.selfUpdateReadyPath):
+    var environment: seq[(string, string)]
+    for key, value in cleanEnvironment().pairs:
+      environment.add (key, value)
+    try:
+      discard spawnProcess(@[win.selfUpdateReadyPath, AfterUpdateFlag], environment,
+                           parentDir(win.selfUpdateReadyPath), "/dev/null")
+      win.quitting = true
+      win.stopBackgroundWork()
+      Application.terminate()
+      return
+    except CatchableError as e:
+      win.showNotice("Could not restart into updated AppGlider: " & e.msg)
+      return
   let img = selfupdate.runningImage()
   if img.isNone or not selfupdate.canReplace(img.get) or win.selfUpdateState.tag.len == 0:
     let target =
@@ -3671,9 +3707,18 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
   startupCheck.enabled = true
   win.startupTimer = startupCheck
 
+  let ready = selfupdate.readyUpdate(win.settings, settingsFile = win.settingsPath)
+  if ready.isSome:
+    win.selfUpdateReadyPath = ready.get.path
+    win.selfUpdateVersion = ready.get.version
+    win.syncSelfUpdateBanner()
+
   Application.stayAliveWhenHidden = closeToTray(win.settings) and tray.available
   win.refreshSettingsPage()
   win.onClose = proc(sender: Form, action: var CloseAction) =
+    if win.width >= 860 and win.height >= 560:
+      win.settings.setStr("window/nim-rect", $int(win.width) & "," & $int(win.height))
+      win.saveSettingsSafe()
     if closeToTray(win.settings) and tray.available and not win.quitting:
       action = caHide
     else:
@@ -3688,6 +3733,17 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
   win.settingsPath = settingsPath
   win.pinnedIds = pinnedApps(settings)
   win.customOrderIds = customOrder(settings)
+  let savedRect = settings.getStr("window/nim-rect")
+  if savedRect.len > 0:
+    let parts = savedRect.split(',')
+    if parts.len == 2:
+      try:
+        let rw = clamp(parseInt(parts[0].strip()), 860, 3840)
+        let rh = clamp(parseInt(parts[1].strip()), 560, 2160)
+        win.width = float32(rw)
+        win.height = float32(rh)
+      except ValueError:
+        discard
   win.libraryList.iconPathFn = proc(app: App): string =
     if win.lib != nil: win.lib.iconPath(app) else: ""
   if lib != nil and lib.defaultIcon.len > 0 and fileExists(lib.defaultIcon):
