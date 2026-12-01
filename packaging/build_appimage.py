@@ -163,12 +163,18 @@ def main() -> None:
         shutil.copytree(ROOT / "src/appglider/assets", assets_dst)
 
         # Bundle SDL3 runtime libraries (host provides glibc, OpenSSL 3, D-Bus, Freetype, HarfBuzz).
+        # Also create unversioned .so symlinks because nim-lang/sdl3 dlopens "libSDL3*.so".
         for soname in BUNDLED_LIBS:
             src_lib = find_shared_lib(soname)
             dst_lib = libdir / soname
             shutil.copy2(src_lib, dst_lib)
             dst_lib.chmod(0o755)
             strip_if_available(dst_lib)
+            unversioned = soname.rsplit(".so.", 1)[0] + ".so"
+            link_path = libdir / unversioned
+            if link_path.exists() or link_path.is_symlink():
+                link_path.unlink()
+            link_path.symlink_to(soname)
             print(f"Bundled {soname} ({dst_lib.stat().st_size / 1024:.0f} KB)")
 
         output = ROOT / "dist"
