@@ -82,6 +82,19 @@ type
     lib: Library
     cancel: CancelToken
 
+  SelfDownloadJob = object
+    lib: Library
+    image: string
+    tag: string
+    cancel: CancelToken
+
+  SelfDownloadResultMsg = object
+    done: bool
+    progress: Option[int]
+    downloaded: Option[Downloaded]
+    error: string
+    cancelled: bool
+
   SelfUpdateResultMsg = object
     tag: string
     failed: bool
@@ -533,6 +546,8 @@ type
   SelfUpdateBanner* = ref object of Control
     appTheme*: AppTheme
     version*: string
+    canSelfUpdate*: bool
+    busyText*: string
     hotPart: int  # 0 none, 1 releases button, 2 dismiss
     onOpenReleases*: NotifyEvent
     onDismiss*: NotifyEvent
@@ -600,10 +615,14 @@ method paint*(b: SelfUpdateBanner, c: Canvas) =
   c.textRect(msg, msgFont, rectF(16, 0, max(btnR.x - 24, 40'f32), r.h),
              at.accentText, taLeft, vaCenter)
 
-  let btnFill = if b.hotPart == 1: at.raised else: at.surface2
+  let btnFill = if b.hotPart == 1 and b.busyText.len == 0: at.raised else: at.surface2
   c.fillRoundRect(btnR, ButtonRadius, btnFill)
   c.strokeRoundRect(btnR, ButtonRadius, at.line, 1)
-  c.textRect("Releases on GitHub ↗", font(DefaultFamily, 13'f32, {fsBold}), btnR,
+  let btnLabel =
+    if b.busyText.len > 0: b.busyText
+    elif b.canSelfUpdate: "Update & restart"
+    else: "Releases on GitHub ↗"
+  c.textRect(btnLabel, font(DefaultFamily, 13'f32, {fsBold}), btnR,
              at.text, taCenter, vaCenter)
 
   if b.hotPart == 2:
@@ -1274,6 +1293,10 @@ form MainWindow:
   var selfCheckCancel: CancelToken = nil
   var selfCheckThread: Thread[SelfUpdateJob]
   var selfCheckThreadStarted: bool = false
+  var selfDownloadCancel: CancelToken = nil
+  var selfDownloadThread: Thread[SelfDownloadJob]
+  var selfDownloadThreadStarted: bool = false
+  var selfUpdating: bool = false
   var workingAppId: string
   var updatingAll: bool = false
   var workCancel: CancelToken = nil
@@ -1432,7 +1455,9 @@ form MainWindow:
 
   proc syncSelfUpdateBanner(self: MainWindow) =
     let showSelf = self.selfUpdateVersion.len > 0 and not self.selfUpdateDismissed
+    let img = selfupdate.runningImage()
     self.selfUpdateBanner.version = self.selfUpdateVersion
+    self.selfUpdateBanner.canSelfUpdate = img.isSome and selfupdate.canReplace(img.get)
     self.selfUpdateBanner.visible = showSelf
     self.selfUpdateBanner.invalidate()
 
@@ -1824,13 +1849,6 @@ form MainWindow:
       win.rebuildRows()
       win.showNotice("Sorted library A–Z.")
 
-    self.selfUpdateBanner.onOpenReleases = proc(_: Control) =
-      let target =
-        if win.selfUpdateUrl.len > 0: win.selfUpdateUrl
-        else: "https://github.com/" & SelfUpdateRepo & "/releases"
-      if isSafeWebUrl(target):
-        discard openURL(target.cstring)
-
     self.selfUpdateBanner.onDismiss = proc(_: Control) =
       win.selfUpdateDismissed = true
       win.syncSelfUpdateBanner()
@@ -2104,6 +2122,113 @@ proc startSelfUpdateCheck(win: MainWindow) =
   createThread(win.selfCheckThread, selfUpdateWorker,
                SelfUpdateJob(lib: win.lib, cancel: win.selfCheckCancel))
   win.selfCheckThreadStarted = true
+
+proc startSelfUpdateDownload*(win: MainWindow)
+proc stopBackgroundWork*(win: MainWindow)
+proc workBusy(win: MainWindow): bool
+
+proc onSelfDownloadResult(msg: SelfDownloadResultMsg) {.nimcall.} =
+  let win = gActiveWindow
+  if win == nil: return
+  if not msg.done:
+    win.selfUpdateBanner.busyText =
+      if msg.progress.isSome: "Updating… " & $msg.progress.get & "%"
+      else: "Updating…"
+    win.selfUpdateBanner.invalidate()
+    return
+  win.selfUpdating = false
+  win.selfUpdateBanner.busyText = ""
+  win.selfUpdateBanner.invalidate()
+  if msg.cancelled:
+    win.showNotice("AppGlider update cancelled.")
+    return
+  if msg.error.len > 0:
+    win.showNotice("AppGlider update failed: " & msg.error)
+    return
+  if msg.downloaded.isSome and win.lib != nil:
+    let done = msg.downloaded.get
+    selfupdate.record(win.settings, done, win.settingsPath)
+    let shortcuts = win.lib.shortcuts
+    try:
+      discard shortcuts.createLauncherShortcut([done.new])
+    except CatchableError:
+      discard
+    try:
+      if shortcuts.autostartEnabled:
+        discard shortcuts.enableAutostart([done.new])
+    except CatchableError:
+      discard
+    var environment: seq[(string, string)]
+    for key, value in cleanEnvironment().pairs:
+      environment.add (key, value)
+    try:
+      discard spawnProcess(@[done.new, AfterUpdateFlag], environment,
+                           parentDir(done.new), "/dev/null")
+    except CatchableError as e:
+      win.showNotice("Downloaded AppGlider " & done.version &
+                     ", but could not restart: " & e.msg)
+      return
+    win.quitting = true
+    win.stopBackgroundWork()
+    Application.terminate()
+
+proc selfDownloadWorker(job: SelfDownloadJob) {.thread.} =
+  {.cast(gcsafe).}:
+    var lastPct = -1
+    var lastReport = getMonoTime()
+    let progressCb: Progress = proc (message: string, received, total: int64) {.closure, gcsafe.} =
+      if total > 0:
+        let pct = int(clamp((received * 100) div total, 0'i64, 100'i64))
+        let now = getMonoTime()
+        let elapsed = float((now - lastReport).inNanoseconds) / 1e9
+        if pct != lastPct and (pct == 100 or elapsed >= 0.1):
+          lastPct = pct
+          lastReport = now
+          runOnUi(SelfDownloadResultMsg(
+            done: false,
+            progress: some(pct),
+          ), onSelfDownloadResult)
+    try:
+      let res = selfupdate.downloadUpdate(
+        job.lib.client(), job.image, job.tag, job.lib.cacheDir, job.cancel, progressCb)
+      runOnUi(SelfDownloadResultMsg(
+        done: true,
+        downloaded: some(res),
+      ), onSelfDownloadResult)
+    except Cancelled:
+      runOnUi(SelfDownloadResultMsg(done: true, cancelled: true), onSelfDownloadResult)
+    except CatchableError as e:
+      runOnUi(SelfDownloadResultMsg(done: true, error: e.msg), onSelfDownloadResult)
+
+proc startSelfUpdateDownload*(win: MainWindow) =
+  if win.selfUpdating or win.lib == nil: return
+  let img = selfupdate.runningImage()
+  if img.isNone or not selfupdate.canReplace(img.get) or win.selfUpdateState.tag.len == 0:
+    let target =
+      if win.selfUpdateUrl.len > 0: win.selfUpdateUrl
+      else: "https://github.com/" & SelfUpdateRepo & "/releases"
+    if isSafeWebUrl(target):
+      discard openURL(target.cstring)
+    return
+  if win.workBusy:
+    win.showNotice("Wait for the current install or update to finish first.")
+    return
+  if win.selfDownloadThreadStarted:
+    joinThread(win.selfDownloadThread)
+    win.selfDownloadThreadStarted = false
+  if win.selfDownloadCancel != nil:
+    free(win.selfDownloadCancel)
+  win.selfDownloadCancel = newCancelToken()
+  win.selfUpdating = true
+  win.selfUpdateBanner.busyText = "Updating…"
+  win.selfUpdateBanner.invalidate()
+  createThread(win.selfDownloadThread, selfDownloadWorker, SelfDownloadJob(
+    lib: win.lib,
+    image: img.get,
+    tag: win.selfUpdateState.tag,
+    cancel: win.selfDownloadCancel,
+  ))
+  win.selfDownloadThreadStarted = true
 
 proc startAppInstall*(win: MainWindow, app: App, isUpdate: bool)
 proc openBuildChoicePicker(win: MainWindow, app: App,
@@ -2767,6 +2892,15 @@ proc stopBackgroundWork*(win: MainWindow) =
   if win.selfCheckCancel != nil:
     free(win.selfCheckCancel)
     win.selfCheckCancel = nil
+  if win.selfDownloadCancel != nil:
+    win.selfDownloadCancel.cancel()
+  if win.selfDownloadThreadStarted:
+    joinThread(win.selfDownloadThread)
+    win.selfDownloadThreadStarted = false
+  if win.selfDownloadCancel != nil:
+    free(win.selfDownloadCancel)
+    win.selfDownloadCancel = nil
+  win.selfUpdating = false
   if win.dbusTimer != nil:
     win.dbusTimer.free()
     win.dbusTimer = nil
@@ -3430,6 +3564,8 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
                          mtInformation, {mbOK}, title = "GitHub status")
   win.updatesBanner.onUpdateAll = proc(_: Control) =
     win.startUpdateAll()
+  win.selfUpdateBanner.onOpenReleases = proc(_: Control) =
+    win.startSelfUpdateDownload()
   win.libraryList.onPrimaryAction = proc(row: RowItem) =
     win.handlePrimaryAction(row)
   win.libraryList.onOverflowClick = proc(row: RowItem, fx, fy: float32) =

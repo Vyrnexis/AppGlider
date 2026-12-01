@@ -92,6 +92,22 @@ def main() -> None:
         assert demo["catalog"] == 7, demo
         assert demo["installed"] == 6, demo
 
+    # Verify bundled headless --cli mode without any display server.
+    cli_env = {
+        k: v for k, v in os.environ.items()
+        if k not in {"WAYLAND_DISPLAY", "DISPLAY", "APPDIR", "APPIMAGE", "ARGV0", "OWD", "LD_LIBRARY_PATH"}
+    }
+    cli_res = subprocess.run(
+        [str(image), "--appimage-extract-and-run", "--cli", "--version"],
+        env=cli_env,
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert cli_res.returncode == 0 and f"AppGlider {version}" in cli_res.stdout, (
+        cli_res.returncode, cli_res.stdout, cli_res.stderr
+    )
+
     size_mb = image.stat().st_size / (1024 * 1024)
     print(
         f"Smoke test passed: {image.name} ({size_mb:.2f} MB) | "
