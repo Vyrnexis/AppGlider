@@ -3,12 +3,12 @@
 ## UpdatesBanner and LibraryList, embedded Phase 3 views, desktop integration
 ## (TrayIcon + D-Bus Notifier), and background work delivered via `runOnUi`.
 
-import std/[algorithm, math, options, os, sets, strutils, tables, times]
+import std/[algorithm, math, monotimes, options, os, sets, strutils, tables, times]
 from sdl3 import openURL
 import nimvcl
 import ../core/[cancel, catalog, catalogfile, preferences, qtini]
-import ../github/[assets, http, releaseinfo, status]
-import ../install/[launchoptions, library, manual, place, records, selfupdate]
+import ../github/[assets, download, http, releaseinfo, status]
+import ../install/[launchoptions, library, manual, place, records, selfupdate, updateall]
 import ./[addpage, appstatus, notes, settingspage, theme, tokens]
 import ./apppage except CardRadius, ButtonRadius
 
@@ -72,6 +72,44 @@ type
     tag: string
     failed: bool
     checkedAt: float
+
+  WorkKind = enum
+    wkInstall
+    wkUpdateAll
+    wkProbeBuild
+
+  WorkJob = object
+    kind: WorkKind
+    lib: Library
+    app: App
+    isUpdate: bool
+    cachedRelease: Option[Release]
+    apps: seq[App]
+    versions: Table[string, Option[string]]
+    cancel: CancelToken
+
+  WorkResultMsg = object
+    kind: WorkKind
+    done: bool
+    stepDone: bool
+    appId: string
+    appName: string
+    isUpdate: bool
+    working: string
+    progress: Option[int]
+    installed: Option[Installed]
+    release: Option[Release]
+    warnings: seq[string]
+    error: string
+    cancelled: bool
+    buildChoices: seq[tuple[pattern, name: string]]
+    updatedCount: int
+    skippedRunningCount: int
+    errorCount: int
+    firstError: string
+    firstWarning: string
+    stopped: string
+    multiBuildChoices: seq[tuple[appId: string, choices: seq[tuple[pattern, name: string]]]]
 
 # --------------------------------------------------------- small draw helpers
 
@@ -896,17 +934,17 @@ method paint*(l: LibraryList, c: Canvas) =
     let row = l.rows[idx]
     let (rowR, handleR, primaryR, overflowR) = l.rowGeometry(idx)
     let isHovered = idx == l.hoverRow
-    let isSelected = idx == l.selectedRow and l.focused
+    let isSelected = idx == l.selectedRow and l.focusVisible
 
-    # Row background
+    # Row background: calm hover surface; keyboard focus shows a subtle outline only
+    let rowHoverCol = if at.dark: mix(at.surface, at.raised, 0.65'f32) else: at.surface2
     let rowBgHex =
-      if isHovered: at.tokens.surface2
+      if isHovered: rowHoverCol.toHex
       else: at.tokens.surface
     if isHovered:
-      c.fillRect(rowR, at.surface2)
+      c.fillRect(rowR, rowHoverCol)
     if isSelected:
-      c.fillRect(rowR, tint(at.accentFill, 0.10))
-      c.fillRect(rectF(rowR.x, rowR.y + 6, 3, rowR.h - 12), at.accentFill)
+      c.strokeRoundRect(rowR.inflate(-2), 6, at.accentText, 1.5)
 
     # Bottom 1 px divider
     if idx < l.rows.high or rowR.bottom < r.h - 2:
@@ -1044,39 +1082,6 @@ method paint*(b: RefreshButton, c: Canvas) =
     pointF(ax - 3.5, ay - 0.5),
   ], col)
 
-# ----------------------------------------- Safe wrappers for init-time resize
-
-type
-  SafeAddPageView = ref object of AddPageView
-    initialized: bool
-
-  SafeSettingsPageView = ref object of SettingsPageView
-    initialized: bool
-
-method doResize*(v: SafeAddPageView) =
-  if not v.initialized:
-    procCall doResize(ScrollBox(v))
-    return
-  procCall doResize(AddPageView(v))
-
-proc newSafeAddPageView(parent: Container = nil): SafeAddPageView {.discardable.} =
-  new result
-  result.initAddPageView(parent)
-  result.initialized = true
-  result.placeControl(parent, 0, 0, -1, -1)
-
-method doResize*(v: SafeSettingsPageView) =
-  if not v.initialized:
-    procCall doResize(Panel(v))
-    return
-  procCall doResize(SettingsPageView(v))
-
-proc newSafeSettingsPageView(parent: Container = nil): SafeSettingsPageView {.discardable.} =
-  new result
-  result.initSettingsPageView(parent)
-  result.initialized = true
-  result.placeControl(parent, 0, 0, -1, -1)
-
 # --------------------------------------------------------------- MainWindow
 
 form MainWindow:
@@ -1100,6 +1105,8 @@ form MainWindow:
   var customOrderIds: seq[string]
   var runningIds: HashSet[string]
   var statusMap: Table[string, StatusInputs]
+  var progressMap: Table[string, Option[int]]
+  var buildChoicesCache: Table[string, seq[tuple[pattern, name: string]]]
   var bannerDismissed: bool = false
   var selfUpdateVersion: string
   var selfUpdateUrl: string
@@ -1115,7 +1122,13 @@ form MainWindow:
   var selfCheckCancel: CancelToken = nil
   var selfCheckThread: Thread[SelfUpdateJob]
   var selfCheckThreadStarted: bool = false
+  var workingAppId: string
+  var updatingAll: bool = false
+  var workCancel: CancelToken = nil
+  var workThread: Thread[WorkJob]
+  var workThreadStarted: bool = false
   var rowMenu: PopupMenu
+  var buildChoiceMenu: PopupMenu
   var trayIcon: TrayIcon
   var notifier: Notifier
   var dbusTimer: Timer
@@ -1187,11 +1200,11 @@ form MainWindow:
       align = alClient
       visible = false
 
-    SafeAddPageView addPage:
+    AddPageView addPage:
       align = alClient
       visible = false
 
-    SafeSettingsPageView settingsPage:
+    SettingsPageView settingsPage:
       align = alClient
       visible = false
 
@@ -1337,7 +1350,19 @@ form MainWindow:
       let inputs = self.statusMap.getOrDefault(app.id)
       let isRun = app.id in self.runningIds or
                   (self.lib != nil and inputs.installed.isSome and self.lib.appRunning(app))
-      let st = inputs.status(app, running = isRun)
+      let st = appStatus(
+        app,
+        inputs.installed,
+        inputs.release,
+        inputs.error,
+        inputs.info,
+        inputs.refreshing,
+        inputs.refreshError,
+        inputs.working,
+        inputs.missing,
+        running = isRun,
+        progress = self.progressMap.getOrDefault(app.id),
+      )
       let hasPrev = previousCopy(inputs.installed).isSome
       rows.add RowItem(
         app: app,
@@ -1405,6 +1430,8 @@ form MainWindow:
       inp.installed = if app.id in scanned: some(scanned[app.id]) else: none(Installed)
       inp.missing = if app.id in missingRecs: some(missingRecs[app.id]) else: none(Installed)
       if not app.manual:
+        if inp.info.isSome and inp.info.get.buildVariant != app.buildVariant:
+          inp.info = none(ReleaseInfo)
         if inp.info.isNone:
           let cached = client.cachedInfo(app, self.lib.cacheDir)
           if cached.isSome:
@@ -1454,31 +1481,17 @@ form MainWindow:
       except CatchableError as e:
         win.showNotice(e.msg))
 
-  proc handlePrimaryAction(self: MainWindow, row: RowItem) =
-    case row.status.mode
-    of "launch":
-      if self.lib != nil and row.installed.isSome:
-        try:
-          discard self.lib.launch(row.app, row.installed.get)
-          self.runningIds.incl row.app.id
-          self.rebuildRows()
-          self.showNotice("Launched " & row.app.name & ".")
-        except CatchableError as e:
-          self.showNotice(e.msg)
-      else:
-        self.showNotice("Cannot launch " & row.app.name & ".")
-    of "update":
-      self.showNotice("Updating " & row.app.name & " is coming in the next phase.")
-    of "install", "reinstall":
-      self.showNotice("Installing " & row.app.name & " is coming in the next phase.")
-    of "build":
-      self.showNotice("Choosing a build for " & row.app.name & " is coming in the next phase.")
-    of "replace":
-      self.promptReplaceFile(row.app)
-    of "cancel":
-      self.showNotice("Cancelled " & row.app.name & ".")
+  proc launchApp(self: MainWindow, row: RowItem) =
+    if self.lib != nil and row.installed.isSome:
+      try:
+        discard self.lib.launch(row.app, row.installed.get)
+        self.runningIds.incl row.app.id
+        self.rebuildRows()
+        self.showNotice("Launched " & row.app.name & ".")
+      except CatchableError as e:
+        self.showNotice(e.msg)
     else:
-      discard
+      self.showNotice("Cannot launch " & row.app.name & ".")
 
   proc togglePin(self: MainWindow, appId: string) =
     if appId in self.pinnedIds:
@@ -1514,67 +1527,6 @@ form MainWindow:
       self.showNotice(verb & row.app.name & ".")
     except CatchableError as e:
       self.showNotice(e.msg)
-
-  proc openRowOverflowMenu(self: MainWindow, row: RowItem, formX, formY: float32) =
-    if self.rowMenu == nil:
-      self.rowMenu = newPopupMenu(self)
-    self.rowMenu.items.clear()
-
-    let win = self
-    let r = row
-    self.rowMenu.addItem("Open details", proc(_: MenuItem) =
-      win.openAppPage(r.app))
-    if r.installed.isSome:
-      self.rowMenu.addItem("Launch", proc(_: MenuItem) =
-        win.handlePrimaryAction(r))
-    self.rowMenu.addItem(
-      if r.pinned: "Unpin" else: "Pin to top",
-      proc(_: MenuItem) = win.togglePin(r.app.id))
-
-    let effectiveFilter = if self.activePage == npUpdates: lfUpdates else: self.activeFilter
-    if canReorder(effectiveFilter, self.searchEdit.text):
-      self.rowMenu.addItem("Move up", proc(_: MenuItem) = win.moveApp(r.app.id, -1))
-      self.rowMenu.addItem("Move down", proc(_: MenuItem) = win.moveApp(r.app.id, 1))
-
-    if r.installed.isSome and not r.app.manual:
-      self.rowMenu.addItem(
-        if r.app.holdUpdates: "Resume updates" else: "Hold updates",
-        proc(_: MenuItem) = win.toggleHold(r))
-
-    if r.hasPrevious:
-      self.rowMenu.addItem("Roll back", proc(_: MenuItem) =
-        if win.lib != nil:
-          try:
-            win.lib.rollback(r.app)
-            win.loadFromLibrary()
-            win.showNotice("Rolled back " & r.app.name & ".")
-          except CatchableError as e:
-            win.showNotice(e.msg))
-
-    self.rowMenu.addSeparator()
-    if r.installed.isSome:
-      self.rowMenu.addItem("Uninstall", proc(_: MenuItem) =
-        if win.lib != nil:
-          try:
-            let note =
-              if r.app.manual: manual.removeFileApp(win.lib, r.app)
-              else: win.lib.remove(r.app)
-            win.loadFromLibrary()
-            win.showNotice("Uninstalled " & r.app.name & "." &
-                           (if note.len > 0: " " & note else: ""))
-          except CatchableError as e:
-            win.showNotice(e.msg))
-    else:
-      self.rowMenu.addItem("Remove from library", proc(_: MenuItem) =
-        if win.lib != nil:
-          try:
-            win.lib.removeRepository(r.app.id)
-            win.loadFromLibrary()
-            win.showNotice("Removed " & r.app.name & " from library.")
-          except CatchableError as e:
-            win.showNotice(e.msg))
-
-    discard self.rowMenu.popup(self, max(8'f32, formX - 160), formY)
 
   init:
     let win = self
@@ -1633,9 +1585,6 @@ form MainWindow:
       win.selfUpdateDismissed = true
       win.syncSelfUpdateBanner()
 
-    self.updatesBanner.onUpdateAll = proc(_: Control) =
-      win.showNotice("Update all is coming in the next phase.")
-
     self.updatesBanner.onDismiss = proc(_: Control) =
       win.bannerDismissed = true
       win.rebuildRows()
@@ -1643,14 +1592,8 @@ form MainWindow:
     self.noticeBanner.onDismiss = proc(_: Control) =
       win.hideNotice()
 
-    self.libraryList.onPrimaryAction = proc(row: RowItem) =
-      win.handlePrimaryAction(row)
-
     self.libraryList.onRowActivate = proc(row: RowItem) =
       win.openAppPage(row.app)
-
-    self.libraryList.onOverflowClick = proc(row: RowItem, fx, fy: float32) =
-      win.openRowOverflowMenu(row, fx, fy)
 
     self.onShow = proc(_: Control) =
       if win.win != nil:
@@ -1854,6 +1797,564 @@ proc startSelfUpdateCheck(win: MainWindow) =
                SelfUpdateJob(lib: win.lib, cancel: win.selfCheckCancel))
   win.selfCheckThreadStarted = true
 
+proc startAppInstall*(win: MainWindow, app: App, isUpdate: bool)
+proc openBuildChoicePicker(win: MainWindow, app: App,
+                           choices: seq[tuple[pattern, name: string]],
+                           autoInstall = true, isUpdate = false)
+
+proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
+  let win = gActiveWindow
+  if win == nil: return
+  case msg.kind
+  of wkInstall:
+    if not msg.done:
+      win.progressMap[msg.appId] = msg.progress
+      win.rebuildRows()
+      return
+    win.workingAppId = ""
+    win.progressMap.del(msg.appId)
+    if msg.appId in win.statusMap:
+      var inp = win.statusMap[msg.appId]
+      inp.working = ""
+      if msg.release.isSome:
+        inp.release = msg.release
+      win.statusMap[msg.appId] = inp
+    if msg.buildChoices.len > 0:
+      win.buildChoicesCache[msg.appId] = msg.buildChoices
+      win.rebuildRows()
+      let rowOpt = win.findRowById(msg.appId)
+      if rowOpt.isSome:
+        win.openBuildChoicePicker(rowOpt.get.app, msg.buildChoices,
+                                  autoInstall = true, isUpdate = msg.isUpdate)
+      else:
+        win.showNotice(msg.error)
+      return
+    if msg.cancelled:
+      win.loadFromLibrary()
+      win.showNotice("Cancelled " & msg.appName & ".")
+      return
+    if msg.error.len > 0:
+      win.loadFromLibrary()
+      win.showNotice(msg.error)
+      return
+    win.loadFromLibrary()
+    let verb = if msg.isUpdate: "Updated " else: "Installed "
+    let verTxt = if msg.release.isSome: " to " & versionText(msg.release.get.version) else: ""
+    var note = verb & msg.appName & verTxt & "."
+    if msg.warnings.len > 0:
+      note &= " " & msg.warnings[0]
+    win.showNotice(note)
+
+  of wkProbeBuild:
+    win.workingAppId = ""
+    win.progressMap.del(msg.appId)
+    if msg.appId in win.statusMap:
+      var inp = win.statusMap[msg.appId]
+      inp.working = ""
+      win.statusMap[msg.appId] = inp
+    if msg.buildChoices.len > 0:
+      win.buildChoicesCache[msg.appId] = msg.buildChoices
+      win.rebuildRows()
+      let rowOpt = win.findRowById(msg.appId)
+      if rowOpt.isSome:
+        win.openBuildChoicePicker(rowOpt.get.app, msg.buildChoices,
+                                  autoInstall = true, isUpdate = msg.isUpdate)
+      else:
+        win.showNotice(msg.error)
+      return
+    if msg.cancelled:
+      win.rebuildRows()
+      win.showNotice("Cancelled " & msg.appName & ".")
+      return
+    if msg.error.len > 0:
+      win.rebuildRows()
+      win.showNotice(msg.error)
+      return
+    if msg.release.isSome:
+      var inp = win.statusMap.getOrDefault(msg.appId)
+      inp.release = msg.release
+      inp.error = ""
+      win.statusMap[msg.appId] = inp
+      win.rebuildRows()
+      let rowOpt = win.findRowById(msg.appId)
+      if rowOpt.isSome:
+        win.startAppInstall(rowOpt.get.app, isUpdate = msg.isUpdate)
+
+  of wkUpdateAll:
+    if not msg.done:
+      if msg.stepDone:
+        win.progressMap.del(msg.appId)
+        var inp = win.statusMap.getOrDefault(msg.appId)
+        inp.working = ""
+        if msg.release.isSome:
+          inp.release = msg.release
+        if msg.error.len > 0:
+          inp.error = msg.error
+        win.statusMap[msg.appId] = inp
+        win.rebuildRows()
+      else:
+        var inp = win.statusMap.getOrDefault(msg.appId)
+        inp.working = if msg.working.len > 0: msg.working else: "Updating"
+        win.statusMap[msg.appId] = inp
+        win.progressMap[msg.appId] = msg.progress
+        win.rebuildRows()
+      return
+    win.updatingAll = false
+    win.workingAppId = ""
+    win.progressMap.clear()
+    for inp in win.statusMap.mvalues:
+      inp.working = ""
+    for item in msg.multiBuildChoices:
+      win.buildChoicesCache[item.appId] = item.choices
+    win.loadFromLibrary()
+    var parts: seq[string]
+    if msg.updatedCount > 0:
+      parts.add("Updated " & $msg.updatedCount &
+                (if msg.updatedCount == 1: " app." else: " apps."))
+    if msg.skippedRunningCount > 0:
+      parts.add("Skipped " & $msg.skippedRunningCount &
+                (if msg.skippedRunningCount == 1: " running app." else: " running apps."))
+    if msg.multiBuildChoices.len > 0:
+      parts.add($msg.multiBuildChoices.len &
+                (if msg.multiBuildChoices.len == 1: " app needs a build choice."
+                 else: " apps need a build choice."))
+    if msg.errorCount > 0:
+      if msg.errorCount == 1 and msg.firstError.len > 0:
+        parts.add(msg.firstError)
+      else:
+        parts.add($msg.errorCount & " updates failed.")
+    if msg.stopped.len > 0:
+      parts.add(msg.stopped)
+    if msg.cancelled:
+      parts.add("Update all cancelled.")
+    if msg.firstWarning.len > 0:
+      parts.add(msg.firstWarning)
+    if parts.len == 0:
+      parts.add("All apps are up to date.")
+    win.showNotice(parts.join(" "))
+
+proc workWorker(job: WorkJob) {.thread.} =
+  {.cast(gcsafe).}:
+    case job.kind
+    of wkInstall:
+      var lastPct = -1
+      var lastReport = getMonoTime()
+      var reported = false
+      let appId = job.app.id
+      let progressCb: Progress = proc (message: string, done, total: int64) {.closure, gcsafe.} =
+        if total > 0:
+          let pct = int(clamp((done * 100) div total, 0'i64, 100'i64))
+          let now = getMonoTime()
+          let elapsed = float((now - lastReport).inNanoseconds) / 1e9
+          if pct != lastPct and (not reported or pct == 100 or elapsed >= 0.08):
+            lastPct = pct
+            lastReport = now
+            reported = true
+            runOnUi(WorkResultMsg(
+              kind: wkInstall,
+              done: false,
+              appId: appId,
+              progress: some(pct),
+            ), onWorkResult)
+      try:
+        var activeApp = job.app
+        let rel =
+          if job.cachedRelease.isSome:
+            job.cachedRelease.get
+          else:
+            job.lib.followingMoves(job.app, proc (cur: App): Release =
+              activeApp = cur
+              job.lib.latestRelease(cur, job.cancel))
+        var warnings: seq[string]
+        let inst = job.lib.install(activeApp, rel, job.cancel, progressCb, warnings)
+        discard job.lib.client().rememberRelease(activeApp, rel, job.lib.cacheDir)
+        runOnUi(WorkResultMsg(
+          kind: wkInstall,
+          done: true,
+          appId: job.app.id,
+          appName: activeApp.name,
+          isUpdate: job.isUpdate,
+          installed: some(inst),
+          release: some(rel),
+          warnings: warnings,
+        ), onWorkResult)
+      except Cancelled:
+        runOnUi(WorkResultMsg(
+          kind: wkInstall,
+          done: true,
+          appId: job.app.id,
+          appName: job.app.name,
+          isUpdate: job.isUpdate,
+          cancelled: true,
+        ), onWorkResult)
+      except BuildChoiceRequired as e:
+        runOnUi(WorkResultMsg(
+          kind: wkInstall,
+          done: true,
+          appId: job.app.id,
+          appName: job.app.name,
+          isUpdate: job.isUpdate,
+          buildChoices: e.choices,
+          error: e.msg,
+        ), onWorkResult)
+      except CatchableError as e:
+        runOnUi(WorkResultMsg(
+          kind: wkInstall,
+          done: true,
+          appId: job.app.id,
+          appName: job.app.name,
+          isUpdate: job.isUpdate,
+          error: e.msg,
+        ), onWorkResult)
+
+    of wkProbeBuild:
+      try:
+        var activeApp = job.app
+        let rel = job.lib.followingMoves(job.app, proc (cur: App): Release =
+          activeApp = cur
+          job.lib.latestRelease(cur, job.cancel))
+        runOnUi(WorkResultMsg(
+          kind: wkProbeBuild,
+          done: true,
+          appId: job.app.id,
+          appName: activeApp.name,
+          isUpdate: job.isUpdate,
+          release: some(rel),
+        ), onWorkResult)
+      except Cancelled:
+        runOnUi(WorkResultMsg(
+          kind: wkProbeBuild,
+          done: true,
+          appId: job.app.id,
+          appName: job.app.name,
+          isUpdate: job.isUpdate,
+          cancelled: true,
+        ), onWorkResult)
+      except BuildChoiceRequired as e:
+        runOnUi(WorkResultMsg(
+          kind: wkProbeBuild,
+          done: true,
+          appId: job.app.id,
+          appName: job.app.name,
+          isUpdate: job.isUpdate,
+          buildChoices: e.choices,
+          error: e.msg,
+        ), onWorkResult)
+      except CatchableError as e:
+        runOnUi(WorkResultMsg(
+          kind: wkProbeBuild,
+          done: true,
+          appId: job.app.id,
+          appName: job.app.name,
+          isUpdate: job.isUpdate,
+          error: e.msg,
+        ), onWorkResult)
+
+    of wkUpdateAll:
+      var activeIdx = 0
+      var lastAppId = ""
+      var lastPct = -2
+      var lastReport = getMonoTime()
+      let targetApps = job.apps
+      let progressCb: Progress = proc (message: string, done, total: int64) {.closure, gcsafe.} =
+        if activeIdx >= targetApps.len: return
+        let appId = targetApps[activeIdx].id
+        let pctOpt =
+          if total > 0: some(int(clamp((done * 100) div total, 0'i64, 100'i64)))
+          else: none(int)
+        let pctKey = if pctOpt.isSome: pctOpt.get else: -1
+        let now = getMonoTime()
+        let elapsed = float((now - lastReport).inNanoseconds) / 1e9
+        if appId != lastAppId or (pctKey != lastPct and (pctKey == 100 or pctKey < 0 or elapsed >= 0.08)):
+          lastAppId = appId
+          lastPct = pctKey
+          lastReport = now
+          runOnUi(WorkResultMsg(
+            kind: wkUpdateAll,
+            done: false,
+            stepDone: false,
+            appId: appId,
+            working: "Updating",
+            progress: pctOpt,
+          ), onWorkResult)
+      let stepCb: Step = proc (appId: string, releases: OrderedTable[string, Release],
+                               errors: OrderedTable[string, string]) =
+        inc activeIdx
+        let relOpt = if appId in releases: some(releases[appId]) else: none(Release)
+        let errStr = errors.getOrDefault(appId)
+        runOnUi(WorkResultMsg(
+          kind: wkUpdateAll,
+          done: false,
+          stepDone: true,
+          appId: appId,
+          release: relOpt,
+          error: errStr,
+        ), onWorkResult)
+      let describeCb: Describe = proc (err: ref Exception): string =
+        if err != nil and err.msg.len > 0: err.msg else: "Update failed."
+      let run = updateall.runUpdateAll(
+        job.lib, job.apps, job.versions, job.cancel, progressCb, stepCb, describeCb)
+      var firstErr = ""
+      for _, e in run.errors:
+        firstErr = e
+        break
+      var firstWarn = ""
+      for _, w in run.warnings:
+        firstWarn = w
+        break
+      var multiChoices: seq[tuple[appId: string, choices: seq[tuple[pattern, name: string]]]]
+      for aid, bc in run.buildChoices:
+        if bc != nil and bc.choices.len > 0:
+          multiChoices.add (appId: aid, choices: bc.choices)
+      runOnUi(WorkResultMsg(
+        kind: wkUpdateAll,
+        done: true,
+        updatedCount: run.updated.len,
+        skippedRunningCount: run.skippedRunning.len,
+        errorCount: run.errors.len,
+        firstError: firstErr,
+        firstWarning: firstWarn,
+        stopped: run.stopped,
+        cancelled: run.cancelled,
+        multiBuildChoices: multiChoices,
+      ), onWorkResult)
+
+proc prepareWorkSlot(win: MainWindow): bool =
+  if win.lib == nil:
+    win.showNotice("Library is not available.")
+    return false
+  if win.workingAppId.len > 0 or win.updatingAll:
+    win.showNotice("Another install or update is already in progress.")
+    return false
+  if win.workThreadStarted:
+    joinThread(win.workThread)
+    win.workThreadStarted = false
+  if win.workCancel != nil:
+    free(win.workCancel)
+    win.workCancel = nil
+  win.workCancel = newCancelToken()
+  true
+
+proc startAppInstall*(win: MainWindow, app: App, isUpdate: bool) =
+  ## Downloads and installs/updates `app` on a background thread with live progress.
+  if not win.prepareWorkSlot(): return
+  win.workingAppId = app.id
+  var inp = win.statusMap.getOrDefault(app.id)
+  inp.working = if isUpdate: "Updating" else: "Installing"
+  win.statusMap[app.id] = inp
+  win.progressMap[app.id] = none(int)
+  win.rebuildRows()
+
+  var cachedRel = none(Release)
+  if inp.release.isSome:
+    if isUpdate:
+      if inp.installed.isSome and inp.release.get.newerThan(inp.installed.get.version):
+        cachedRel = inp.release
+    elif inp.info.isSome and inp.info.get.fresh():
+      cachedRel = inp.release
+
+  let job = WorkJob(
+    kind: wkInstall,
+    lib: win.lib,
+    app: app,
+    isUpdate: isUpdate,
+    cachedRelease: cachedRel,
+    cancel: win.workCancel,
+  )
+  createThread(win.workThread, workWorker, job)
+  win.workThreadStarted = true
+
+proc startBuildProbe(win: MainWindow, app: App, isUpdate: bool) =
+  if not win.prepareWorkSlot(): return
+  win.workingAppId = app.id
+  var inp = win.statusMap.getOrDefault(app.id)
+  inp.working = "Checking builds"
+  win.statusMap[app.id] = inp
+  win.progressMap[app.id] = none(int)
+  win.rebuildRows()
+
+  let job = WorkJob(
+    kind: wkProbeBuild,
+    lib: win.lib,
+    app: app,
+    isUpdate: isUpdate,
+    cancel: win.workCancel,
+  )
+  createThread(win.workThread, workWorker, job)
+  win.workThreadStarted = true
+
+proc startUpdateAll*(win: MainWindow) =
+  ## Runs `updateall.runUpdateAll` on a background thread for eligible installed apps.
+  if not win.prepareWorkSlot(): return
+  var targets: seq[App]
+  var versions = initTable[string, Option[string]]()
+  for row in win.allRows:
+    if row.installed.isSome and not row.app.manual and not row.app.holdUpdates and
+        row.status.mode == "update":
+      targets.add row.app
+      versions[row.app.id] = row.installed.get.version
+  if targets.len == 0:
+    for row in win.allRows:
+      if row.installed.isSome and not row.app.manual and not row.app.holdUpdates:
+        targets.add row.app
+        versions[row.app.id] = row.installed.get.version
+  if targets.len == 0:
+    free(win.workCancel)
+    win.workCancel = nil
+    win.showNotice("No installed apps to update.")
+    return
+
+  win.updatingAll = true
+  for app in targets:
+    var inp = win.statusMap.getOrDefault(app.id)
+    inp.working = Waiting
+    win.statusMap[app.id] = inp
+    win.progressMap.del(app.id)
+  win.rebuildRows()
+
+  let job = WorkJob(
+    kind: wkUpdateAll,
+    lib: win.lib,
+    apps: targets,
+    versions: versions,
+    cancel: win.workCancel,
+  )
+  createThread(win.workThread, workWorker, job)
+  win.workThreadStarted = true
+
+proc openBuildChoicePicker(win: MainWindow, app: App,
+                           choices: seq[tuple[pattern, name: string]],
+                           autoInstall = true, isUpdate = false) =
+  if win.lib == nil or choices.len == 0: return
+  if win.buildChoiceMenu == nil:
+    win.buildChoiceMenu = newPopupMenu(win)
+  win.buildChoiceMenu.items.clear()
+
+  let targetWin = win
+  let targetApp = app
+  let shouldInstall = autoInstall
+  let updateFlag = isUpdate
+  for ch in choices:
+    let pattern = ch.pattern
+    let fileName = ch.name
+    let lbl = variantLabel(pattern)
+    let caption = if lbl.len > 0: lbl & " (" & fileName & ")" else: fileName
+    win.buildChoiceMenu.addItem(caption, proc(_: MenuItem) =
+      try:
+        targetWin.lib.setBuildVariant(targetApp.id, pattern)
+        targetWin.buildChoicesCache.del(targetApp.id)
+        if targetApp.id in targetWin.statusMap:
+          var inp = targetWin.statusMap[targetApp.id]
+          inp.info = none(ReleaseInfo)
+          inp.release = none(Release)
+          inp.error = ""
+          targetWin.statusMap[targetApp.id] = inp
+        targetWin.loadFromLibrary()
+        let chosenName = if lbl.len > 0: lbl else: pattern
+        targetWin.showNotice("Selected build \"" & chosenName & "\" for " & targetApp.name & ".")
+        if shouldInstall:
+          let rowOpt = targetWin.findRowById(targetApp.id)
+          if rowOpt.isSome:
+            targetWin.startAppInstall(rowOpt.get.app, isUpdate = updateFlag)
+      except CatchableError as e:
+        targetWin.showNotice(e.msg))
+
+  let px = max(24'f32, min(win.width - 280'f32, win.width * 0.42'f32))
+  let py = max(80'f32, min(win.height - 200'f32, win.height * 0.32'f32))
+  discard win.buildChoiceMenu.popup(win, px, py)
+
+proc handlePrimaryAction(win: MainWindow, row: RowItem) =
+  case row.status.mode
+  of "launch":
+    win.launchApp(row)
+  of "update":
+    win.startAppInstall(row.app, isUpdate = true)
+  of "install", "reinstall":
+    win.startAppInstall(row.app, isUpdate = false)
+  of "build":
+    let cached = win.buildChoicesCache.getOrDefault(row.app.id)
+    if cached.len > 0:
+      win.openBuildChoicePicker(row.app, cached, autoInstall = true,
+                                isUpdate = row.installed.isSome)
+    else:
+      win.startBuildProbe(row.app, isUpdate = row.installed.isSome)
+  of "replace":
+    win.promptReplaceFile(row.app)
+  of "cancel":
+    if win.workCancel != nil:
+      win.workCancel.cancel()
+      win.showNotice("Cancelling " & row.app.name & "…")
+    else:
+      if row.app.id in win.statusMap:
+        var inp = win.statusMap[row.app.id]
+        inp.working = ""
+        win.statusMap[row.app.id] = inp
+      win.progressMap.del(row.app.id)
+      win.rebuildRows()
+  else:
+    discard
+
+proc openRowOverflowMenu(win: MainWindow, row: RowItem, formX, formY: float32) =
+  if win.rowMenu == nil:
+    win.rowMenu = newPopupMenu(win)
+  win.rowMenu.items.clear()
+
+  let targetWin = win
+  let r = row
+  win.rowMenu.addItem("Open details", proc(_: MenuItem) =
+    targetWin.openAppPage(r.app))
+  if r.installed.isSome:
+    win.rowMenu.addItem("Launch", proc(_: MenuItem) =
+      targetWin.launchApp(r))
+  win.rowMenu.addItem(
+    if r.pinned: "Unpin" else: "Pin to top",
+    proc(_: MenuItem) = targetWin.togglePin(r.app.id))
+
+  let effectiveFilter = if win.activePage == npUpdates: lfUpdates else: win.activeFilter
+  if canReorder(effectiveFilter, win.searchEdit.text):
+    win.rowMenu.addItem("Move up", proc(_: MenuItem) = targetWin.moveApp(r.app.id, -1))
+    win.rowMenu.addItem("Move down", proc(_: MenuItem) = targetWin.moveApp(r.app.id, 1))
+
+  if r.installed.isSome and not r.app.manual:
+    win.rowMenu.addItem(
+      if r.app.holdUpdates: "Resume updates" else: "Hold updates",
+      proc(_: MenuItem) = targetWin.toggleHold(r))
+
+  if r.hasPrevious:
+    win.rowMenu.addItem("Roll back", proc(_: MenuItem) =
+      if targetWin.lib != nil:
+        try:
+          targetWin.lib.rollback(r.app)
+          targetWin.loadFromLibrary()
+          targetWin.showNotice("Rolled back " & r.app.name & ".")
+        except CatchableError as e:
+          targetWin.showNotice(e.msg))
+
+  win.rowMenu.addSeparator()
+  if r.installed.isSome:
+    win.rowMenu.addItem("Uninstall", proc(_: MenuItem) =
+      if targetWin.lib != nil:
+        try:
+          let note =
+            if r.app.manual: manual.removeFileApp(targetWin.lib, r.app)
+            else: targetWin.lib.remove(r.app)
+          targetWin.loadFromLibrary()
+          targetWin.showNotice("Uninstalled " & r.app.name & "." &
+                               (if note.len > 0: " " & note else: ""))
+        except CatchableError as e:
+          targetWin.showNotice(e.msg))
+  else:
+    win.rowMenu.addItem("Remove from library", proc(_: MenuItem) =
+      if targetWin.lib != nil:
+        try:
+          targetWin.lib.removeRepository(r.app.id)
+          targetWin.loadFromLibrary()
+          targetWin.showNotice("Removed " & r.app.name & " from library.")
+        except CatchableError as e:
+          targetWin.showNotice(e.msg))
+
+  discard win.rowMenu.popup(win, max(8'f32, formX - 160), formY)
+
 proc startRefresh*(win: MainWindow) =
   ## Spawns a background thread to check for releases and delivers results via `runOnUi`.
   if win.checking or win.lib == nil: return
@@ -1883,6 +2384,16 @@ proc startRefresh*(win: MainWindow) =
   win.checkThreadStarted = true
 
 proc stopBackgroundWork*(win: MainWindow) =
+  if win.workCancel != nil:
+    win.workCancel.cancel()
+  if win.workThreadStarted:
+    joinThread(win.workThread)
+    win.workThreadStarted = false
+  if win.workCancel != nil:
+    free(win.workCancel)
+    win.workCancel = nil
+  win.workingAppId = ""
+  win.updatingAll = false
   if win.checkCancel != nil:
     win.checkCancel.cancel()
   if win.checkThreadStarted:
@@ -1922,14 +2433,8 @@ proc wirePageCallbacks(win: MainWindow) =
       win.rebuildRows(),
     onLaunch: proc(app: App) =
       let rowOpt = win.findRowById(app.id)
-      if rowOpt.isSome and win.lib != nil and rowOpt.get.installed.isSome:
-        try:
-          discard win.lib.launch(app, rowOpt.get.installed.get)
-          win.runningIds.incl app.id
-          win.rebuildRows()
-          win.showNotice("Launched " & app.name & ".")
-        except CatchableError as e:
-          win.showNotice(e.msg),
+      if rowOpt.isSome:
+        win.launchApp(rowOpt.get),
     onPrimaryAction: proc(app: App, mode: string) =
       let rowOpt = win.findRowById(app.id)
       if rowOpt.isSome:
@@ -2225,10 +2730,7 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
   Application.stayAliveWhenHidden = closeToTray(win.settings)
   win.onClose = proc(sender: Form, action: var CloseAction) =
     if closeToTray(win.settings) and not win.quitting:
-      # Work around nimvcl Form.close() terminating the main form on caHide
-      # even when Application.stayAliveWhenHidden is true.
-      win.hide()
-      action = caNone
+      action = caHide
     else:
       win.stopBackgroundWork()
 
@@ -2254,5 +2756,11 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
   win.refreshSettingsPage()
   win.refreshBtn.onClick = proc(_: Control) =
     win.startRefresh()
+  win.updatesBanner.onUpdateAll = proc(_: Control) =
+    win.startUpdateAll()
+  win.libraryList.onPrimaryAction = proc(row: RowItem) =
+    win.handlePrimaryAction(row)
+  win.libraryList.onOverflowClick = proc(row: RowItem, fx, fy: float32) =
+    win.openRowOverflowMenu(row, fx, fy)
   win.onClose = proc(sender: Form, action: var CloseAction) =
     win.stopBackgroundWork()
