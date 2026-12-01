@@ -286,7 +286,7 @@ method paint*(s: SidebarView, c: Canvas) =
   c.textRect("AppGlider", brandFont, rectF(50, 13, r.w - 62, 22), at.text, taLeft, vaCenter)
   if s.versionText.len > 0:
     let verFont = font(DefaultFamily, 11'f32)
-    c.textRect(s.versionText, verFont, rectF(50, 34, r.w - 62, 16), at.faint, taLeft, vaCenter)
+    c.textRect(s.versionText, verFont, rectF(50, 34, r.w - 62, 16), at.accentText, taLeft, vaCenter)
 
   # Nav items
   let navFont = font(DefaultFamily, 14'f32)
