@@ -775,7 +775,7 @@ proc rowGeometry(l: LibraryList, idx: int): tuple[rowR, handleR, primaryR, overf
   let cw = l.contentWidth
   let y = 1'f32 + float32(idx) * RowHeight - l.scrollY
   let rowR = rectF(1, y, max(cw - 2, 0'f32), RowHeight)
-  let handleR = rectF(10, y + 16, 16, 28)
+  let handleR = rectF(2, y + 4, 30, RowHeight - 8)
   let overflowR = rectF(cw - 14 - OverflowBtnW, y + floor((RowHeight - OverflowBtnH) / 2),
                         OverflowBtnW, OverflowBtnH)
   let btnW = if idx in 0 ..< l.rows.len and l.rows[idx].status.mode == "build": 96'f32
@@ -1004,8 +1004,10 @@ method paint*(l: LibraryList, c: Canvas) =
 
     # 6-dot drag handle (hidden while keeping space when not reorderable)
     if l.reorderable:
-      let dotCol = if isHovered or (isHovered and l.hoverPart == rhHandle): at.muted else: at.faint
-      let dx0 = handleR.x + 4
+      let dotCol = if isHovered and l.hoverPart == rhHandle: at.text
+                   elif isHovered: at.muted
+                   else: at.faint
+      let dx0 = 14'f32
       let dy0 = rowR.y + 22
       for ry in 0 .. 2:
         for rx in 0 .. 1:
