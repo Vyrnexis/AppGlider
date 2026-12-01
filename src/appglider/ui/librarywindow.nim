@@ -2776,6 +2776,11 @@ proc showPage*(win: MainWindow, page: string, settingsSection = 0) =
 proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
   ## Sets up the system tray icon, D-Bus desktop notifier + poll timer, and close-to-tray.
   let tray = newTrayIcon(win, tooltip = "AppGlider", iconPath = iconPath)
+  tray.onClick = proc() =
+    if win.visible:
+      win.hide()
+    else:
+      win.bringToFront()
   tray.addItem("Open AppGlider", proc() =
     win.bringToFront())
   tray.addItem("Check for updates", proc() =
@@ -2807,9 +2812,9 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
   timer.enabled = true
   win.dbusTimer = timer
 
-  Application.stayAliveWhenHidden = closeToTray(win.settings)
+  Application.stayAliveWhenHidden = closeToTray(win.settings) and tray.available
   win.onClose = proc(sender: Form, action: var CloseAction) =
-    if closeToTray(win.settings) and not win.quitting:
+    if closeToTray(win.settings) and tray.available and not win.quitting:
       action = caHide
     else:
       win.stopBackgroundWork()
