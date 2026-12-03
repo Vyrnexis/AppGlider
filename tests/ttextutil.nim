@@ -100,21 +100,26 @@ suite "casefold":
       check casefold(raw) == expected
 
   test "full Unicode casefold for capital sharp S, final sigma and ligatures":
-    # Bug in src/appglider/core/textutil.nim (casefold): only U+00DF (ß) is
-    # special-cased to "ss"; other multi-char or casefold-only mappings such as
-    # U+1E9E (ẞ -> ss), U+03C2 (ς -> σ) and U+FB01 (ﬁ -> fi) are passed to
-    # unicode.toLower and do not match Python's str.casefold().
-    if true:
-      skip()
-    else:
-      const unicodeCases = [
-        ("\xe1\xba\x9e", "ss"),
-        ("\xce\xa3\xce\xaf\xcf\x83\xcf\x85\xcf\x86\xce\xbf\xcf\x82",
-         "\xcf\x83\xce\xaf\xcf\x83\xcf\x85\xcf\x86\xce\xbf\xcf\x83"),
-        ("\xef\xac\x81le", "file"),
-      ]
-      for (raw, expected) in unicodeCases:
-        check casefold(raw) == expected
+    const unicodeCases = [
+      ("\xe1\xba\x9e", "ss"),
+      ("\xce\xa3\xce\xaf\xcf\x83\xcf\x85\xcf\x86\xce\xbf\xcf\x82",
+       "\xcf\x83\xce\xaf\xcf\x83\xcf\x85\xcf\x86\xce\xbf\xcf\x83"),
+      ("\xef\xac\x81le", "file"),
+      ("\xc5\x89", "\xca\xbcn"),
+      ("\xc4\xb0", "i\xcc\x87"),
+      ("\xc2\xb5", "\xce\xbc"),
+      ("\xef\xac\x83", "ffi"),
+      ("\xef\xac\x82", "fl"),
+      ("\xef\xac\x80", "ff"),
+      ("\xe1\x8f\xb8", "\xe1\x8f\xb0"),
+      ("\xe2\x85\xa3", "\xe2\x85\xb3"),
+      ("\xe2\x93\x90", "\xe2\x93\x90"),
+      ("Gro\xc3\x9f-\xe1\xba\x9e-\xce\xa3\xcf\x82-\xef\xac\x81\xc5\x89-\xc4\xb0",
+       "gross-ss-\xcf\x83\xcf\x83-fi\xca\xbcn-i\xcc\x87"),
+    ]
+    for (raw, expected) in unicodeCases:
+      checkpoint raw
+      check casefold(raw) == expected
 
 suite "unquoteBytes and unquoteText":
   test "decodes valid escapes, preserves invalid escapes and replaces bad UTF-8":

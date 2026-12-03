@@ -1,6 +1,7 @@
 ## Shared text, UTF-8 and URL helpers (no network or UI dependencies).
 
 import std/[strutils, unicode]
+import ./casefoldtable
 
 const ReplacementChar = "\xEF\xBF\xBD"
 
@@ -165,7 +166,23 @@ proc pySplitLines*(text: string, keepEnds = false): seq[string] =
       inc i
   if start < text.len: result.add text[start .. ^1]
 
+func lookupCasefold(cp: int32): int {.inline.} =
+  var lo = 0
+  var hi: int = CasefoldTable.high
+  while lo <= hi:
+    let mid = (lo + hi) shr 1
+    let key = CasefoldTable[mid].cp
+    if key == cp: return mid
+    if key < cp: lo = mid + 1
+    else: hi = mid - 1
+  -1
+
 proc casefold*(s: string): string =
+  ## Full Unicode case folding matching Python's `str.casefold()`.
+  result = newStringOfCap(s.len)
   for r in runes(s):
-    if int32(r) == 0xDF: result.add "ss"
-    else: result.add $toLower(r)
+    let idx = if int32(r) >= 0x80'i32: lookupCasefold(int32(r)) else: -1
+    if idx >= 0:
+      result.add CasefoldTable[idx].folded
+    else:
+      result.add $toLower(r)
