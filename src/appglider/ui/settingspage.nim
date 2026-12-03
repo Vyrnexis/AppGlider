@@ -74,6 +74,7 @@ type
     onImportFromAddress*: proc ()
     onExportCatalog*: proc ()
     onExampleCatalog*: proc ()
+    onFetchMissingIcons*: proc ()
     onChooseInstallFolder*: proc ()
     onApplyInstallFolder*: proc (text: string): string  ## returns "" or the problem
     onMoveSelf*: proc ()
@@ -147,6 +148,8 @@ type
     exportBtn: Button
     exampleTitleLbl, exampleHintLbl: Label
     exampleBtn: Button
+    fetchIconsTitleLbl, fetchIconsHintLbl: Label
+    fetchIconsBtn: Button
     catalogNoteLbl: Label
     catalogNoteIsError: bool
 
@@ -601,6 +604,9 @@ proc relayoutContent(v: SettingsPageView) =
     divide(v.catalogsCard, y)
     y = layoutSettingRow(v.exportTitleLbl, v.exportHintLbl, v.exportBtn,
                          160'f32, BtnH, innerW, y)
+    divide(v.catalogsCard, y)
+    y = layoutSettingRow(v.fetchIconsTitleLbl, v.fetchIconsHintLbl, v.fetchIconsBtn,
+                         160'f32, BtnH, innerW, y)
     y = layoutNote(v.catalogNoteLbl, innerW, y)
     y += 6'f32
     v.catalogsCard.setBounds(0, 0, cardW, y)
@@ -740,6 +746,8 @@ proc applyTheme*(v: SettingsPageView, at: AppTheme) =
   styleNormalButton(v.exportBtn, at)
   styleRowLabels(v.exampleTitleLbl, v.exampleHintLbl, at)
   styleNormalButton(v.exampleBtn, at)
+  styleRowLabels(v.fetchIconsTitleLbl, v.fetchIconsHintLbl, at)
+  styleNormalButton(v.fetchIconsBtn, at)
 
   # Storage
   styleCard(v.storageFolderCard, v.storageHeading, at)
@@ -1010,6 +1018,11 @@ proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
   v.exampleTitleLbl = newLabel(v.catalogsCard, "Add example catalog", 0, 0, 180, 18)
   v.exampleHintLbl = newLabel(v.catalogsCard, "The ArtCraft apps and SolidCraft.", 0, 0, 240, 16)
   v.exampleBtn = newButton(v.catalogsCard, "Add example", 0, 0, 160, BtnH)
+
+  v.fetchIconsTitleLbl = newLabel(v.catalogsCard, "Fetch missing icons", 0, 0, 180, 18)
+  v.fetchIconsHintLbl = newLabel(v.catalogsCard,
+    "Look up icons on GitHub for apps still using the default icon.", 0, 0, 240, 16)
+  v.fetchIconsBtn = newButton(v.catalogsCard, "Fetch icons", 0, 0, 160, BtnH)
   v.catalogNoteLbl = newLabel(v.catalogsCard, "", 0, 0, 240, 16)
 
   # Section 3: Storage
@@ -1043,7 +1056,8 @@ proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
 
   for l in [v.themeHintLbl, v.accentHintLbl, v.trayHintLbl, v.autostartHintLbl,
             v.autostartErrorLbl, v.notifyHintLbl, v.intervalHintLbl, v.commandsIntroLbl,
-            v.exampleHintLbl, v.importHintLbl, v.addressHintLbl, v.exportHintLbl, v.catalogNoteLbl,
+            v.exampleHintLbl, v.importHintLbl, v.addressHintLbl, v.exportHintLbl,
+            v.fetchIconsHintLbl, v.catalogNoteLbl,
             v.folderHintLbl, v.folderErrorLbl, v.folderNoteLbl, v.folderWarningLbl,
             v.moveHintLbl, v.aboutHintLbl, v.aboutTextLbl, v.licenceLbl]:
     l.wordWrap = true
@@ -1098,6 +1112,10 @@ proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
   v.exampleBtn.onClick = proc(_: Control) =
     if view.callbacks.onExampleCatalog != nil:
       view.callbacks.onExampleCatalog()
+
+  v.fetchIconsBtn.onClick = proc(_: Control) =
+    if view.callbacks.onFetchMissingIcons != nil:
+      view.callbacks.onFetchMissingIcons()
 
   v.folderEdit.onExit = proc(_: Control) =
     discard view.applyFolder()

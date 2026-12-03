@@ -74,13 +74,19 @@ type
   IconFetchJob = object
     lib: Library
     app: App
+    apps: seq[App]
     interactive: bool
+    batch: bool
     cancel: CancelToken
 
   IconFetchResultMsg = object
     appId: string
     appName: string
     interactive: bool
+    batch: bool
+    batchDone: bool
+    batchFound: int
+    batchTotal: int
     candidates: seq[IconCandidate]
     error: string
 
@@ -89,6 +95,7 @@ type
     name: string
     version: string
     description: string
+    iconCandidates: seq[IconCandidate]
     error: string
 
   SelfUpdateJob = object
@@ -2130,7 +2137,8 @@ proc refreshWorker(job: RefreshJob) {.thread.} =
 proc onRepoLookupResult(msg: RepoLookupResultMsg) {.nimcall.} =
   let win = gActiveWindow
   if win == nil: return
-  win.addPage.showRepoLookup(msg.repo, msg.name, msg.version, msg.description, msg.error)
+  win.addPage.showRepoLookup(msg.repo, msg.name, msg.version, msg.description,
+                             msg.error, msg.iconCandidates)
 
 proc repoLookupWorker(job: RepoLookupJob) {.thread.} =
   {.cast(gcsafe).}:
@@ -2143,11 +2151,18 @@ proc repoLookupWorker(job: RepoLookupJob) {.thread.} =
       var ver = ""
       if ch.isSome:
         ver = versionText(ch.get.version)
+      var foundIcons: seq[IconCandidate]
+      if job.lib.client() != nil:
+        try:
+          foundIcons = icons.discoverIcons(job.lib.client(), job.app)
+        except CatchableError:
+          discard
       runOnUi(RepoLookupResultMsg(
         repo: job.app.repo,
         name: job.app.name,
         version: ver,
         description: job.app.description,
+        iconCandidates: foundIcons,
       ), onRepoLookupResult)
     except CatchableError as e:
       runOnUi(RepoLookupResultMsg(
@@ -2350,6 +2365,8 @@ proc startSelfUpdateDownload*(win: MainWindow) =
   win.selfDownloadThreadStarted = true
 
 proc startAppInstall*(win: MainWindow, app: App, isUpdate: bool)
+proc applyAppIconPng(win: MainWindow, app: App, png: Option[string])
+proc startIconDiscovery(win: MainWindow, app: App, interactive = false)
 proc openBuildChoicePicker(win: MainWindow, app: App,
                            choices: seq[tuple[pattern, name: string]],
                            autoInstall = true, isUpdate = false)
@@ -2395,6 +2412,26 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
       win.showNotice(msg.error)
       return
     win.loadFromLibrary()
+    # If the newly installed app still has the default icon, extract its embedded
+    # AppImage icon first (0 GitHub requests), falling back to GitHub discovery.
+    if msg.installed.isSome and win.lib != nil:
+      let rowOpt = win.findRowById(msg.appId)
+      if rowOpt.isSome:
+        let app = rowOpt.get.app
+        let curIcon = win.lib.iconPath(app)
+        if curIcon.len == 0 or curIcon == win.lib.defaultIcon:
+          var extracted = none(string)
+          try:
+            extracted = place.describeAppImage(msg.installed.get.path).icon
+          except CatchableError:
+            discard
+          if extracted.isSome:
+            try:
+              win.applyAppIconPng(app, extracted)
+            except CatchableError:
+              discard
+          elif not app.manual:
+            win.startIconDiscovery(app, interactive = false)
     let verb = if msg.isUpdate: "Updated " else: "Installed "
     let verTxt = if msg.release.isSome: " to " & versionText(msg.release.get.version) else: ""
     var note = verb & msg.appName & verTxt & "."
@@ -3060,6 +3097,15 @@ proc applyAppIconPng(win: MainWindow, app: App, png: Option[string]) =
 proc onIconFetchResult(msg: IconFetchResultMsg) {.nimcall.} =
   let win = gActiveWindow
   if win == nil or win.lib == nil: return
+  if msg.batch and msg.batchDone:
+    win.settingsPage.showCatalogNote(
+      if msg.batchFound == 0:
+        "No additional icons were found on GitHub for the " & $msg.batchTotal &
+        (if msg.batchTotal == 1: " app checked." else: " apps checked.")
+      else:
+        "Fetched icons for " & $msg.batchFound & " of " & $msg.batchTotal &
+        (if msg.batchTotal == 1: " app." else: " apps."))
+    return
   if msg.error.len > 0:
     if msg.interactive:
       win.showNotice("Could not find an icon for " & msg.appName & ": " & msg.error)
@@ -3085,6 +3131,30 @@ proc onIconFetchResult(msg: IconFetchResultMsg) {.nimcall.} =
 
 proc iconFetchWorker(job: IconFetchJob) {.thread.} =
   {.cast(gcsafe).}:
+    if job.batch:
+      var foundCount = 0
+      let client = if job.lib != nil: job.lib.client() else: nil
+      if client != nil:
+        for app in job.apps:
+          if job.cancel.isCancelled: break
+          if client.status.quotaLow(): break
+          try:
+            let found = icons.discoverIcons(client, app, job.cancel)
+            if found.len > 0:
+              inc foundCount
+              runOnUi(IconFetchResultMsg(
+                appId: app.id, appName: app.name, batch: true,
+                candidates: found,
+              ), onIconFetchResult)
+          except Cancelled:
+            break
+          except CatchableError:
+            discard
+      runOnUi(IconFetchResultMsg(
+        batch: true, batchDone: true,
+        batchFound: foundCount, batchTotal: job.apps.len,
+      ), onIconFetchResult)
+      return
     try:
       if job.lib == nil or job.lib.client() == nil:
         runOnUi(IconFetchResultMsg(
@@ -3104,6 +3174,32 @@ proc iconFetchWorker(job: IconFetchJob) {.thread.} =
         appId: job.app.id, appName: job.app.name, interactive: job.interactive,
         error: e.msg,
       ), onIconFetchResult)
+
+proc startBatchIconFetch(win: MainWindow) =
+  if win.lib == nil: return
+  var missing: seq[App]
+  for app in win.allApps:
+    if not app.manual:
+      let cur = win.lib.iconPath(app)
+      if cur.len == 0 or cur == win.lib.defaultIcon:
+        missing.add app
+  if missing.len == 0:
+    win.settingsPage.showCatalogNote("Every GitHub app in your library already has an icon.")
+    return
+  win.settingsPage.showCatalogNote(
+    "Fetching icons for " & $missing.len &
+    (if missing.len == 1: " app…" else: " apps…"))
+  if win.iconCancel != nil:
+    win.iconCancel.cancel()
+  if win.iconThreadStarted:
+    joinThread(win.iconThread)
+    win.iconThreadStarted = false
+  if win.iconCancel != nil:
+    free(win.iconCancel)
+  win.iconCancel = newCancelToken()
+  createThread(win.iconThread, iconFetchWorker, IconFetchJob(
+    lib: win.lib, apps: missing, batch: true, cancel: win.iconCancel))
+  win.iconThreadStarted = true
 
 proc startIconDiscovery(win: MainWindow, app: App, interactive = false) =
   if win.lib == nil or app.manual: return
@@ -3528,22 +3624,40 @@ proc wirePageCallbacks(win: MainWindow) =
   win.addPage.callbacks = AddPageCallbacks(
     onLookupRepo: proc(address, customName: string) =
       win.startRepoLookup(address, customName),
-    onConfirmAddRepo: proc(repo, name, description: string, preview: bool) =
+    onConfirmAddRepo: proc(repo, name, description: string, preview: bool,
+                           iconPng: Option[string]) =
       if win.lib == nil: return
       try:
         let app = customApp(repo, some(name), includePrereleases = preview,
                             description = description)
         win.lib.addRepository(app)
+        if iconPng.isSome:
+          try:
+            win.lib.setIcon(app, iconPng)
+          except CatchableError:
+            discard
         win.loadFromLibrary()
         win.activePage = npLibrary
         win.setActiveView(avLibrary)
         win.rebuildRows()
         win.showNotice("Added " & app.name & " to library.")
-        let curIcon = win.lib.iconPath(app)
-        if curIcon.len == 0 or curIcon == win.lib.defaultIcon:
-          win.startIconDiscovery(app, interactive = false)
+        if iconPng.isNone:
+          let curIcon = win.lib.iconPath(app)
+          if curIcon.len == 0 or curIcon == win.lib.defaultIcon:
+            win.startIconDiscovery(app, interactive = false)
       except CatchableError as e:
         win.addPage.showRepoLookup("", "", "", "", error = e.msg),
+    onChooseRepoIcon: proc() =
+      let dlg = newOpenDialog(win)
+      dlg.title = "Choose icon"
+      dlg.filters = @[("Images", "png;svg;jpg;jpeg;webp;ico"), ("All files", "*")]
+      dlg.execute(proc(ok: bool, files: seq[string]) =
+        if not ok or files.len == 0: return
+        try:
+          let png = icons.normaliseIcon(readFile(files[0]))
+          win.addPage.setCustomRepoIcon(extractFilename(files[0]), png)
+        except CatchableError as e:
+          win.showNotice("Could not use that image: " & e.msg)),
     onChooseLocalFile: proc() =
       let dlg = newOpenDialog(win)
       dlg.title = "Choose AppImage"
@@ -3621,6 +3735,8 @@ proc wirePageCallbacks(win: MainWindow) =
       except CatchableError as e:
         win.settingsPage.showCatalogNote(
           "Cannot import " & name & ": " & e.msg, isError = true),
+    onFetchMissingIcons: proc() =
+      win.startBatchIconFetch(),
     onExportCatalog: proc() =
       if win.lib == nil: return
       let dlg = newSaveDialog(win)

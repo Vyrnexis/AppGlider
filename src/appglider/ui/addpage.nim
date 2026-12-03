@@ -1,8 +1,9 @@
 ## AppGlider Add App page (Phase 3).
 ## Allows adding an AppImage from a GitHub repository or a local .AppImage file.
 
-import std/[os, strutils]
+import std/[options, os, strutils]
 import nimvcl
+import ../github/icons
 import ./theme
 
 const
@@ -20,7 +21,9 @@ const
 type
   AddPageCallbacks* = object
     onLookupRepo*: proc (address, customName: string)
-    onConfirmAddRepo*: proc (repo, name, description: string, preview: bool)
+    onConfirmAddRepo*: proc (repo, name, description: string, preview: bool,
+                             iconPng: Option[string])
+    onChooseRepoIcon*: proc ()
     onChooseLocalFile*: proc ()
     onConfirmAddFile*: proc (filePath, name, version: string)
 
@@ -28,6 +31,11 @@ type
     fillCol: Color
     borderCol: Color
     radiusPx: float32
+
+  IconPreviewBox = ref object of Control
+    fillCol: Color
+    borderCol: Color
+    img: Image
 
   AddPageView* = ref object of ScrollBox
     callbacks*: AddPageCallbacks
@@ -50,6 +58,9 @@ type
     repoVersionLbl: Label
     repoSubLbl: Label
     repoDescLbl: Label
+    repoIconPreview: IconPreviewBox
+    repoIconCombo: ComboBox
+    chooseRepoIconBtn: Button
     previewSwitch: ToggleSwitch
     confirmRepoBtn: Button
 
@@ -59,6 +70,9 @@ type
     foundName: string
     foundVersion: string
     foundDesc: string
+    repoIconOptions: seq[IconCandidate]
+    customIconPng: Option[string]
+    syncingIcons: bool
 
     # Card 2: Add a file from this computer
     fileCard: CardBox
@@ -96,6 +110,30 @@ proc newCardBox(parent: Container, radius = CardRadius): CardBox =
   result.borderStyle = pbNone
   result.radiusPx = radius
   result.placeControl(parent, 0, 0, 200, 100)
+
+method paint*(p: IconPreviewBox, c: Canvas) =
+  let r = p.clientRect
+  c.fillRoundRect(r, 8'f32, p.fillCol)
+  if p.borderCol.a > 0:
+    c.strokeRoundRect(r, 8'f32, p.borderCol, 1'f32)
+  if p.img != nil:
+    c.drawImage(p.img, r.inflate(-3'f32))
+
+proc newIconPreviewBox(parent: Container): IconPreviewBox =
+  new result
+  result.initControl(parent)
+  result.placeControl(parent, 0, 0, 44, 44)
+
+proc setPreviewPng(p: IconPreviewBox, png: Option[string]) =
+  p.img = nil
+  if png.isSome and png.get.len > 0:
+    try:
+      let raw = imageFromMemory(png.get)
+      if raw != nil:
+        p.img = scaledImage(raw, 88)
+    except CatchableError:
+      p.img = nil
+  p.invalidate()
 
 # ------------------------------------------------------------------- layout
 
@@ -154,6 +192,9 @@ proc relayoutContent(v: AddPageView) =
       v.repoVersionLbl.visible = false
       v.repoSubLbl.visible = false
       v.repoDescLbl.visible = false
+      v.repoIconPreview.visible = false
+      v.repoIconCombo.visible = false
+      v.chooseRepoIconBtn.visible = false
       v.previewSwitch.visible = false
       v.confirmRepoBtn.visible = false
 
@@ -166,6 +207,9 @@ proc relayoutContent(v: AddPageView) =
       v.repoVersionLbl.visible = v.foundVersion.len > 0
       v.repoSubLbl.visible = true
       v.repoDescLbl.visible = v.foundDesc.len > 0
+      v.repoIconPreview.visible = true
+      v.repoIconCombo.visible = true
+      v.chooseRepoIconBtn.visible = true
       v.previewSwitch.visible = true
       v.confirmRepoBtn.visible = true
 
@@ -185,6 +229,16 @@ proc relayoutContent(v: AddPageView) =
         py += descH + 10'f32
       else:
         py += 4'f32
+
+      # Icon preview + discovered candidates dropdown + Choose file button
+      const icoSz = 44'f32
+      const chooseW = 112'f32
+      v.repoIconPreview.setBounds(pPad, py, icoSz, icoSz)
+      let comboX = pPad + icoSz + 10'f32
+      let comboW = max(pInnerW - icoSz - 10'f32 - chooseW - 8'f32, 100'f32)
+      v.repoIconCombo.setBounds(comboX, py + 6'f32, comboW, 32'f32)
+      v.chooseRepoIconBtn.setBounds(comboX + comboW + 8'f32, py + 6'f32, chooseW, 32'f32)
+      py += icoSz + 12'f32
 
       v.previewSwitch.setBounds(pPad, py, pInnerW, 26'f32)
       py += 26'f32 + 12'f32
@@ -314,6 +368,10 @@ proc applyTheme*(v: AddPageView, at: AppTheme) =
   v.repoSubLbl.fontColor = at.muted
   v.repoDescLbl.font = font(DefaultFamily, 13'f32)
   v.repoDescLbl.fontColor = at.faint
+  v.repoIconPreview.fillCol = at.surface
+  v.repoIconPreview.borderCol = at.line
+  v.repoIconCombo.font = font(DefaultFamily, 13'f32)
+  styleNormalButton(v.chooseRepoIconBtn, at)
   v.previewSwitch.font = font(DefaultFamily, 13'f32)
   v.previewSwitch.fontColor = at.text
   styleAccentButton(v.confirmRepoBtn, at)
@@ -345,8 +403,44 @@ proc applyTheme*(v: AddPageView, at: AppTheme) =
 
 # ------------------------------------------------------------- public state
 
+proc selectedRepoIconPng*(v: AddPageView): Option[string] =
+  if v.customIconPng.isSome:
+    return v.customIconPng
+  let idx = v.repoIconCombo.itemIndex
+  if idx >= 0 and idx < v.repoIconOptions.len:
+    return some(v.repoIconOptions[idx].png)
+  none(string)
+
+proc showRepoIcons*(v: AddPageView, candidates: seq[IconCandidate]) =
+  ## Populates the icon dropdown and preview for the currently looked-up repo.
+  v.repoIconOptions = candidates
+  v.customIconPng = none(string)
+  var labels: seq[string]
+  for c in candidates:
+    labels.add c.name
+  labels.add "Default icon"
+  v.syncingIcons = true
+  v.repoIconCombo.items = labels
+  v.repoIconCombo.itemIndex = 0
+  v.syncingIcons = false
+  v.repoIconPreview.setPreviewPng(v.selectedRepoIconPng())
+
+proc setCustomRepoIcon*(v: AddPageView, label, png: string) =
+  ## Selects a custom icon chosen from disk on the Add app page.
+  v.customIconPng = some(png)
+  var labels: seq[string]
+  for c in v.repoIconOptions:
+    labels.add c.name
+  labels.add "Default icon"
+  labels.add "Custom: " & label
+  v.syncingIcons = true
+  v.repoIconCombo.items = labels
+  v.repoIconCombo.itemIndex = labels.high
+  v.syncingIcons = false
+  v.repoIconPreview.setPreviewPng(v.customIconPng)
+
 proc showRepoLookup*(v: AddPageView, repo, name, version, description: string,
-                     error = "") =
+                     error = "", iconCandidates: seq[IconCandidate] = @[]) =
   ## Displays either a lookup error or the found GitHub release details with an
   ## "Add to library" confirmation button.
   v.repoError = error.strip()
@@ -367,6 +461,7 @@ proc showRepoLookup*(v: AddPageView, repo, name, version, description: string,
     v.repoVersionLbl.caption = v.foundVersion
     v.repoSubLbl.caption = v.foundRepo
     v.repoDescLbl.caption = v.foundDesc
+    v.showRepoIcons(iconCandidates)
   else:
     v.hasRepoResult = false
     v.foundRepo = ""
@@ -437,6 +532,9 @@ proc reset*(v: AddPageView) =
   v.foundName = ""
   v.foundVersion = ""
   v.foundDesc = ""
+  v.repoIconOptions.setLen(0)
+  v.customIconPng = none(string)
+  v.repoIconPreview.setPreviewPng(none(string))
   v.hasFileResult = false
   v.fileError = ""
   v.pickedFilePath = ""
@@ -494,6 +592,9 @@ proc initAddPageView*(v: AddPageView, owner: Component = nil) =
   v.repoSubLbl.layout = vaCenter
   v.repoDescLbl = newLabel(v.repoPreviewBox, "", 0, 0, 200, 20)
   v.repoDescLbl.wordWrap = true
+  v.repoIconPreview = newIconPreviewBox(v.repoPreviewBox)
+  v.repoIconCombo = newComboBox(v.repoPreviewBox, csDropDownList, 0, 0, 180, 32)
+  v.chooseRepoIconBtn = newButton(v.repoPreviewBox, "Choose icon…", 0, 0, 112, 32)
   v.previewSwitch = newToggleSwitch(v.repoPreviewBox, "Include pre-releases", false,
                                     0, 0, 220, 26)
   v.confirmRepoBtn = newButton(v.repoPreviewBox, "Add to library", 0, 0, 136, BtnH)
@@ -533,10 +634,21 @@ proc initAddPageView*(v: AddPageView, owner: Component = nil) =
   v.repoEdit.onKeyDown = enterLookup
   v.nameEdit.onKeyDown = enterLookup
 
+  v.repoIconCombo.onChange = proc(_: Control) =
+    if view.syncingIcons: return
+    if view.repoIconCombo.itemIndex <= view.repoIconOptions.len:
+      view.customIconPng = none(string)
+    view.repoIconPreview.setPreviewPng(view.selectedRepoIconPng())
+
+  v.chooseRepoIconBtn.onClick = proc(_: Control) =
+    if view.callbacks.onChooseRepoIcon != nil:
+      view.callbacks.onChooseRepoIcon()
+
   v.confirmRepoBtn.onClick = proc(_: Control) =
     if view.hasRepoResult and view.callbacks.onConfirmAddRepo != nil:
       view.callbacks.onConfirmAddRepo(
-        view.foundRepo, view.foundName, view.foundDesc, view.previewSwitch.checked)
+        view.foundRepo, view.foundName, view.foundDesc,
+        view.previewSwitch.checked, view.selectedRepoIconPng())
 
   v.chooseFileBtn.onClick = proc(_: Control) =
     if view.callbacks.onChooseLocalFile != nil:
