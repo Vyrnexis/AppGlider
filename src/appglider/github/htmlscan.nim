@@ -217,7 +217,8 @@ proc attrValue*(attrs: openArray[HtmlAttr], name: string): string =
     if a.name == name: result = a.value
 
 type Scanner = object
-  s: string
+  ## The state between constructs. The text is passed beside it: reading it out
+  ## of a `var` object would copy the whole page on every tag.
   events: seq[HtmlEvent]
   rawElement: string   ## the element whose text is raw ("" outside one)
   escapable: bool      ## whether character references work inside it
@@ -274,9 +275,8 @@ proc skipSpaces(s: string, p: int): int =
 proc stripped(s: string): string =
   s.strip(chars = {' ', '\t', '\n', '\r', '\f', '\v', '\x1c', '\x1d', '\x1e', '\x1f'})
 
-proc parseStartTag(sc: var Scanner, i: int): int =
+proc parseStartTag(sc: var Scanner, s: string, i: int): int =
   ## Handles the start tag at `i`; returns where it ends, or -1 when unfinished.
-  let s = sc.s
   let endpos = locateTagEnd(s, i + 1)
   if s[endpos - 1] != '>': return -1
   var k = i + 2
@@ -313,8 +313,7 @@ proc parseStartTag(sc: var Scanner, i: int): int =
     sc.escapable = true
   endpos
 
-proc parseEndTag(sc: var Scanner, i: int): int =
-  let s = sc.s
+proc parseEndTag(sc: var Scanner, s: string, i: int): int =
   if s.find('>', i + 2) < 0: return -1
   if not (i + 2 < s.len and isLetter(s[i + 2])):
     if i + 2 < s.len and s[i + 2] == '>': return i + 3
@@ -330,8 +329,7 @@ proc parseEndTag(sc: var Scanner, i: int): int =
   sc.escapable = true
   j
 
-proc parseComment(sc: var Scanner, i: int): int =
-  let s = sc.s
+proc parseComment(sc: var Scanner, s: string, i: int): int =
   let a = i + 4
   # An empty comment is closed at once by ">" or "->".
   if a < s.len and s[a] == '>':
@@ -352,9 +350,8 @@ proc parseComment(sc: var Scanner, i: int): int =
     inc p
   -1
 
-proc parseBang(sc: var Scanner, i: int): int =
+proc parseBang(sc: var Scanner, s: string, i: int): int =
   ## `<!` that is not a comment: CDATA, a declaration or a bogus comment.
-  let s = sc.s
   if s.continuesWith("<![CDATA[", i):
     let j = s.find("]]>", i + 9)
     if j < 0: return -1
@@ -370,9 +367,8 @@ proc parseBang(sc: var Scanner, i: int): int =
   sc.comment s[i + 2 ..< g]
   g + 1
 
-proc finishUnterminated(sc: var Scanner, i: int) =
+proc finishUnterminated(sc: var Scanner, s: string, i: int) =
   ## What the input's end makes of a construct that never closed.
-  let s = sc.s
   if i + 1 < s.len and isLetter(s[i + 1]):
     discard  # an unfinished start tag is dropped
   elif s.continuesWith("</", i):
@@ -395,10 +391,9 @@ proc finishUnterminated(sc: var Scanner, i: int) =
   elif s.continuesWith("<?", i):
     sc.comment s[i + 2 .. ^1]
 
-proc rawEnd(sc: Scanner, from0: int): int =
+proc rawEnd(sc: Scanner, s: string, from0: int): int =
   ## The next `</name` that ends the raw element, or -1.
   if sc.rawElement == "plaintext": return -1
-  let s = sc.s
   let want = "</" & sc.rawElement
   var p = from0
   while true:
@@ -410,8 +405,8 @@ proc rawEnd(sc: Scanner, from0: int): int =
 
 proc scanHtml*(text: string): seq[HtmlEvent] =
   ## Every event in `text`, in order.
-  var sc = Scanner(s: text, escapable: true)
-  let s = text
+  var sc = Scanner(escapable: true)
+  template s: untyped = text   # a `let` would copy the page
   let n = s.len
   var i = 0
   while i < n:
@@ -420,28 +415,28 @@ proc scanHtml*(text: string): seq[HtmlEvent] =
       j = s.find('<', i)
       if j < 0: j = n
     else:
-      j = sc.rawEnd(i)
+      j = sc.rawEnd(s, i)
       if j < 0: break
     if i < j:
       sc.data(if sc.escapable: unescapeHtml(s[i ..< j]) else: s[i ..< j])
     i = j
     if i == n: break
     var k: int
-    if i + 1 < n and isLetter(s[i + 1]): k = sc.parseStartTag(i)
-    elif s.continuesWith("</", i): k = sc.parseEndTag(i)
-    elif s.continuesWith("<!--", i): k = sc.parseComment(i)
+    if i + 1 < n and isLetter(s[i + 1]): k = sc.parseStartTag(s, i)
+    elif s.continuesWith("</", i): k = sc.parseEndTag(s, i)
+    elif s.continuesWith("<!--", i): k = sc.parseComment(s, i)
     elif s.continuesWith("<?", i):
       let g = s.find('>', i + 2)
       if g < 0: k = -1
       else:
         sc.comment s[i + 2 ..< g]
         k = g + 1
-    elif s.continuesWith("<!", i): k = sc.parseBang(i)
+    elif s.continuesWith("<!", i): k = sc.parseBang(s, i)
     else:
       sc.data "<"
       k = i + 1
     if k < 0:
-      sc.finishUnterminated(i)
+      sc.finishUnterminated(s, i)
       k = n
     i = k
   if i < n:

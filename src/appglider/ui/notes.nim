@@ -282,7 +282,7 @@ proc readableNotes*(text: string): string =
         result.add text[tickStart ..< i]
         atLineStart = false
     elif c == '<':
-      if i + 3 < text.len and text[i ..< i + 4] == "<!--":
+      if text.continuesWith("<!--", i):
         let commentEnd = text.find("-->", i + 4)
         if commentEnd >= 0:
           i = commentEnd + 3
@@ -314,6 +314,19 @@ proc readableNotes*(text: string): string =
 
 # ------------------------------------------------------------- inline parsing
 
+const MaxInlineDepth = 16
+  ## How far emphasis and links nest; past it their delimiters are plain text.
+
+type
+  Delim = enum
+    dlBoldItalic, dlBold, dlBoldUnder, dlItalic, dlItalicUnder
+
+  InlineMemo = object
+    ## What failed or nested searches already learned about one string, so that
+    ## unmatched delimiters are not scanned to the end over and over.
+    dead: array[Delim, seq[bool]]  ## scan positions that lead to no closer
+    brackets, parens: seq[int]     ## per opener: its closer, -1 none, 0 unknown
+
 proc appendRun(runs: var seq[RichRun], text: string, styles: set[RichRunStyle], href: string) =
   if text.len == 0:
     return
@@ -325,14 +338,20 @@ proc appendRun(runs: var seq[RichRun], text: string, styles: set[RichRunStyle], 
 proc isWordChar(c: char): bool =
   c in {'A'..'Z', 'a'..'z', '0'..'9'}
 
-proc findClosingDelim(s: string, start: int, delim: string, checkBoundary = false): int =
+proc findClosingDelim(s: string, start: int, delim: string, dead: var seq[bool],
+                      checkBoundary = false): int =
   ## Finds the closing delimiter `delim` starting at `start`, skipping inline
   ## code spans and escaped characters. Returns index of closing delimiter or -1.
   let dLen = delim.len
   if start >= s.len or s[start] in {' ', '\t', '\n'}:
     return -1
   var i = start
+  var visited: seq[int]
   while i <= s.len - dLen:
+    # An earlier search went on from here and found nothing, so this one would too.
+    if i < dead.len and dead[i]:
+      break
+    visited.add i
     if s[i] == '\\' and i + 1 < s.len:
       i += 2
       continue
@@ -345,7 +364,7 @@ proc findClosingDelim(s: string, start: int, delim: string, checkBoundary = fals
       if closeCode > 0:
         i = closeCode
       continue
-    if s[i ..< i + dLen] == delim:
+    if s.continuesWith(delim, i):
       # Do not match a single `*` or `_` inside a double delimiter run.
       if dLen == 1 and i + 1 < s.len and s[i + 1] == delim[0]:
         i += 2
@@ -354,17 +373,30 @@ proc findClosingDelim(s: string, start: int, delim: string, checkBoundary = fals
         if not checkBoundary or i + dLen >= s.len or not isWordChar(s[i + dLen]):
           return i
     inc i
+  if dead.len == 0:
+    dead = newSeq[bool](s.len)
+  # `start` itself is left out: only there is a closer refused for its position.
+  for p in visited:
+    if p > start:
+      dead[p] = true
   -1
 
-proc parseBracketed(s: string, openBracket: int): tuple[ok: bool, label: string, url: string, nextPos: int] =
-  ## Parses `[label](url)` starting at `openBracket` (where `s[openBracket] == '['`).
-  var i = openBracket + 1
-  var depth = 1
-  while i < s.len and depth > 0:
+proc matchingClose(s: string, opener: int, closeCh: char, skipCode: bool,
+                   memo: var seq[int]): int =
+  ## The `closeCh` that balances the bracket at `opener`, or -1. Openers nested
+  ## inside are settled by the same pass.
+  if memo.len == 0:
+    memo = newSeq[int](s.len)
+  if memo[opener] != 0:
+    return memo[opener]
+  let openCh = s[opener]
+  var pending = @[opener]
+  var i = opener + 1
+  while i < s.len and pending.len > 0:
     if s[i] == '\\' and i + 1 < s.len:
       i += 2
       continue
-    if s[i] == '`':
+    if skipCode and s[i] == '`':
       var ticks = 0
       while i < s.len and s[i] == '`':
         inc i
@@ -373,38 +405,29 @@ proc parseBracketed(s: string, openBracket: int): tuple[ok: bool, label: string,
       if closeCode > 0:
         i = closeCode
       continue
-    if s[i] == '[':
-      inc depth
-    elif s[i] == ']':
-      dec depth
-      if depth == 0:
-        break
+    if s[i] == openCh:
+      pending.add i
+    elif s[i] == closeCh:
+      memo[pending.pop()] = i
     inc i
-  if depth != 0 or i >= s.len or s[i] != ']':
+  for unclosed in pending:
+    memo[unclosed] = -1
+  memo[opener]
+
+proc parseBracketed(s: string, openBracket: int, memo: var InlineMemo): tuple[ok: bool, label: string, url: string, nextPos: int] =
+  ## Parses `[label](url)` starting at `openBracket` (where `s[openBracket] == '['`).
+  let i = matchingClose(s, openBracket, ']', true, memo.brackets)
+  if i < 0:
     return (false, "", "", openBracket)
-  let label = s[openBracket + 1 ..< i]
   let openParen = i + 1
   if openParen >= s.len or s[openParen] != '(':
     return (false, "", "", openBracket)
-
-  var j = openParen + 1
-  while j < s.len and s[j] in {' ', '\t'}:
-    inc j
-  var parenDepth = 1
-  let rawStart = j
-  while j < s.len and parenDepth > 0:
-    if s[j] == '\\' and j + 1 < s.len:
-      j += 2
-      continue
-    if s[j] == '(':
-      inc parenDepth
-    elif s[j] == ')':
-      dec parenDepth
-      if parenDepth == 0:
-        break
-    inc j
-  if parenDepth != 0 or j >= s.len or s[j] != ')':
+  let j = matchingClose(s, openParen, ')', false, memo.parens)
+  if j < 0:
     return (false, "", "", openBracket)
+  var rawStart = openParen + 1
+  while rawStart < j and s[rawStart] in {' ', '\t'}:
+    inc rawStart
 
   var rawTarget = s[rawStart ..< j].strip()
   # Strip optional link title after whitespace (e.g. `https://x.org "Title"`).
@@ -418,11 +441,14 @@ proc parseBracketed(s: string, openBracket: int): tuple[ok: bool, label: string,
         rawTarget = rawTarget[0 ..< k]
         break
 
-  (true, label, rawTarget, j + 1)
+  (true, s[openBracket + 1 ..< i], rawTarget, j + 1)
 
-proc parseInline(s: string, styles: set[RichRunStyle], href: string, runs: var seq[RichRun]) =
+proc parseInline(s: string, styles: set[RichRunStyle], href: string, runs: var seq[RichRun],
+                 depth = 0) =
   var i = 0
   var buf = ""
+  var memo: InlineMemo
+  let mayNest = depth < MaxInlineDepth
 
   template flushBuf() =
     if buf.len > 0:
@@ -461,22 +487,22 @@ proc parseInline(s: string, styles: set[RichRunStyle], href: string, runs: var s
     # Markdown image `![alt](url)`: strip completely so no resource is fetched
     # and the inner `[alt](url)` is never turned into a link.
     if c == '!' and i + 1 < s.len and s[i + 1] == '[':
-      let img = parseBracketed(s, i + 1)
+      let img = parseBracketed(s, i + 1, memo)
       if img.ok:
         i = img.nextPos
         continue
 
     # Markdown link `[label](url)`
-    if c == '[':
-      let link = parseBracketed(s, i)
+    if c == '[' and mayNest:
+      let link = parseBracketed(s, i, memo)
       if link.ok:
         flushBuf()
         if isSafeWebUrl(link.url):
           let labelText = if link.label.len > 0: link.label else: link.url
-          parseInline(labelText, styles + {rsLink}, link.url, runs)
+          parseInline(labelText, styles + {rsLink}, link.url, runs, depth + 1)
         else:
           # Unsafe URL: drop href and render link text as plain/formatted text.
-          parseInline(link.label, styles, href, runs)
+          parseInline(link.label, styles, href, runs, depth + 1)
         i = link.nextPos
         continue
 
@@ -492,49 +518,49 @@ proc parseInline(s: string, styles: set[RichRunStyle], href: string, runs: var s
           continue
 
     # Bold + Italic `***...***`
-    if c == '*' and i + 2 < s.len and s[i + 1] == '*' and s[i + 2] == '*':
-      let closePos = findClosingDelim(s, i + 3, "***")
+    if mayNest and c == '*' and i + 2 < s.len and s[i + 1] == '*' and s[i + 2] == '*':
+      let closePos = findClosingDelim(s, i + 3, "***", memo.dead[dlBoldItalic])
       if closePos > i + 3:
         flushBuf()
-        parseInline(s[i + 3 ..< closePos], styles + {rsBold, rsItalic}, href, runs)
+        parseInline(s[i + 3 ..< closePos], styles + {rsBold, rsItalic}, href, runs, depth + 1)
         i = closePos + 3
         continue
 
     # Bold `**...**`
-    if c == '*' and i + 1 < s.len and s[i + 1] == '*':
-      let closePos = findClosingDelim(s, i + 2, "**")
+    if mayNest and c == '*' and i + 1 < s.len and s[i + 1] == '*':
+      let closePos = findClosingDelim(s, i + 2, "**", memo.dead[dlBold])
       if closePos > i + 2:
         flushBuf()
-        parseInline(s[i + 2 ..< closePos], styles + {rsBold}, href, runs)
+        parseInline(s[i + 2 ..< closePos], styles + {rsBold}, href, runs, depth + 1)
         i = closePos + 2
         continue
 
     # Bold `__...__` (word-boundary guarded)
-    if c == '_' and i + 1 < s.len and s[i + 1] == '_' and
+    if mayNest and c == '_' and i + 1 < s.len and s[i + 1] == '_' and
         (i == 0 or not isWordChar(s[i - 1])):
-      let closePos = findClosingDelim(s, i + 2, "__", checkBoundary = true)
+      let closePos = findClosingDelim(s, i + 2, "__", memo.dead[dlBoldUnder], checkBoundary = true)
       if closePos > i + 2:
         flushBuf()
-        parseInline(s[i + 2 ..< closePos], styles + {rsBold}, href, runs)
+        parseInline(s[i + 2 ..< closePos], styles + {rsBold}, href, runs, depth + 1)
         i = closePos + 2
         continue
 
     # Italic `*...*`
-    if c == '*' and (i + 1 >= s.len or s[i + 1] != '*'):
-      let closePos = findClosingDelim(s, i + 1, "*")
+    if mayNest and c == '*' and (i + 1 >= s.len or s[i + 1] != '*'):
+      let closePos = findClosingDelim(s, i + 1, "*", memo.dead[dlItalic])
       if closePos > i + 1:
         flushBuf()
-        parseInline(s[i + 1 ..< closePos], styles + {rsItalic}, href, runs)
+        parseInline(s[i + 1 ..< closePos], styles + {rsItalic}, href, runs, depth + 1)
         i = closePos + 1
         continue
 
     # Italic `_..._` (word-boundary guarded)
-    if c == '_' and (i + 1 >= s.len or s[i + 1] != '_') and
+    if mayNest and c == '_' and (i + 1 >= s.len or s[i + 1] != '_') and
         (i == 0 or not isWordChar(s[i - 1])):
-      let closePos = findClosingDelim(s, i + 1, "_", checkBoundary = true)
+      let closePos = findClosingDelim(s, i + 1, "_", memo.dead[dlItalicUnder], checkBoundary = true)
       if closePos > i + 1:
         flushBuf()
-        parseInline(s[i + 1 ..< closePos], styles + {rsItalic}, href, runs)
+        parseInline(s[i + 1 ..< closePos], styles + {rsItalic}, href, runs, depth + 1)
         i = closePos + 1
         continue
 

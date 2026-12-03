@@ -1,7 +1,7 @@
 ## Headless unit tests for AppGlider's release-notes Markdown sanitizer &
 ## converter (`src/appglider/ui/notes.nim`).
 
-import std/[strutils, unittest]
+import std/[monotimes, strutils, times, unittest]
 import appglider/ui/notes
 
 suite "URL safety":
@@ -290,3 +290,43 @@ suite "5-line collapsed preview truncation":
     check brTrunc
     check brDoc.blocks.len == 1
     check plainText(brDoc) == "one\ntwo\nthree"
+
+suite "hostile input":
+  proc seconds(md: string): float =
+    let started = getMonoTime()
+    discard markdownToRichDoc(md)
+    (getMonoTime() - started).inMicroseconds.float / 1_000_000
+
+  test "long runs of delimiters finish quickly":
+    for md in [
+      "*".repeat(MaxNotesLength),
+      "a " & "*".repeat(MaxNotesLength),
+      "[".repeat(MaxNotesLength),
+    ]:
+      check seconds(md) < 1.0
+
+  test "many unmatched delimiters are not rescanned to the end each time":
+    for piece in ["*a ", "**a ", "***a ", "_a ", "__a ", "[a ", "![a ", "[a](", "[](("]:
+      checkpoint piece
+      check seconds("x " & piece.repeat(MaxNotesLength div piece.len)) < 1.0
+
+  test "an unmatched delimiter does not hide a later pair":
+    let (doc, _) = markdownToRichDoc("2 * 3 and *this* [x [y](https://example.com) **a **b**")
+    check plainText(doc) == "2 * 3 and this [x y a **b"
+    check doc.blocks[0].runs[1] == RichRun(text: "this", styles: {rsItalic}, href: "")
+
+  test "deeply nested delimiters complete":
+    for md in [
+      "*_".repeat(5000) & "a" & "_*".repeat(5000),
+      "**__*_".repeat(1600) & "a" & "_*__**".repeat(1600),
+    ]:
+      check seconds(md) < 1.0
+
+  test "links nested past the depth limit are kept as text":
+    const levels = 1000
+    let md = "[".repeat(levels) & "x" & "](https://a.io)".repeat(levels)
+    let (doc, _) = markdownToRichDoc(md)
+    let text = plainText(doc)
+    check text.startsWith("[")
+    check "x](https://a.io)" in text
+    check text.count("](https://a.io)") == levels - 16

@@ -3,7 +3,7 @@
 ## `<none>` for an attribute without a value, `E:` ends, `D:` text, `C:`
 ## comments and declarations; adjacent text is merged).
 
-import std/[strutils, unittest]
+import std/[monotimes, strutils, times, unittest]
 import appglider/github/htmlscan
 
 proc render(text: string): string =
@@ -182,3 +182,10 @@ suite "htmlscan":
     check scanHtml("</".repeat(100000)).len <= 1
     check scanHtml("<!--".repeat(100000)).len <= 1
     check scanHtml("&#".repeat(100000)).len == 1
+
+  test "a tag costs the same however long the page is":
+    let page = "x".repeat(4_000_000) & "<a>b</a>".repeat(30_000)
+    let started = getMonoTime()
+    let events = scanHtml(page)
+    check (getMonoTime() - started).inMilliseconds < 3000
+    check events.len == 90_001
