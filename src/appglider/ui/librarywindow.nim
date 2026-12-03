@@ -4,7 +4,7 @@
 ## (TrayIcon + D-Bus Notifier), and background work delivered via `runOnUi`.
 
 import std/[locks, math, monotimes, options, os, sets, strutils, tables, times]
-from sdl3 import openURL
+from sdl3 import openURL, getPrimaryDisplay, getDisplayUsableBounds, Rect
 import nimvcl
 import ../core/[cancel, catalog, catalogfile, preferences, qtini]
 import ../github/[assets, download, http, icons, releaseinfo, status]
@@ -12,7 +12,7 @@ import ../install/[appimage, hooks, launchoptions, library, manual, place,
                    records, selfupdate, shortcuts, updateall]
 import ./[addpage, appstatus, notes, settingspage, theme]
 import ./[banners, drawhelpers, filterheader, librarylist, metrics, refreshbutton, sidebar]
-import ./[actionrules, checkrules, notices, selfrules, viewlogic]
+import ./[actionrules, checkrules, notices, selfrules, viewlogic, welcomeview]
 import ./mainwindow/settingshelpers
 import ./apppage except CardRadius, ButtonRadius
 
@@ -39,8 +39,8 @@ include mainwindow/jobs
 
 form MainWindow:
   caption = "AppGlider"
-  width = 1040
-  height = 680
+  width = PreferredWidth
+  height = PreferredHeight
   constraints.minWidth = 860
   constraints.minHeight = 560
 
@@ -202,6 +202,10 @@ form MainWindow:
       LibraryList libraryList:
         align = alClient
 
+      WelcomeView welcomeView:
+        align = alClient
+        visible = false
+
     AppPageView appPage:
       align = alClient
       visible = false
@@ -222,11 +226,13 @@ form MainWindow:
     let gap = 8'f32
     let rightEnd = max(tw, 360'f32)
     let refX = rightEnd - refW
-    let sortX = refX - gap - sortW
+    let sortShown = self.sortBtn.visible
+    let sortX = if sortShown: refX - gap - sortW else: refX
     let searchW = clamp(rightEnd - 296'f32 - sortW - refW - gap * 3, 130'f32, 240'f32)
     let searchX = sortX - gap - searchW
     self.refreshBtn.setBounds(refX, y, refW, 34)
-    self.sortBtn.setBounds(sortX, y, sortW, 34)
+    if sortShown:
+      self.sortBtn.setBounds(sortX, y, sortW, 34)
     self.searchEdit.setBounds(searchX, y, searchW, 34)
     self.headerBar.setBounds(0, 0, max(searchX - gap, 280'f32), 40)
 
@@ -262,6 +268,7 @@ form MainWindow:
     self.updatesBanner.appTheme = at
     self.noticeBanner.appTheme = at
     self.libraryList.appTheme = at
+    self.welcomeView.applyTheme(at)
     self.appPage.applyTheme(at)
     self.addPage.applyTheme(at)
     self.settingsPage.applyTheme(at)
@@ -356,8 +363,6 @@ form MainWindow:
       except CatchableError:
         discard
     let prev = previousCopy(row.installed)
-    let prevVer = if prev.isSome: prev.get.version else: ""
-    let latestVer = latestKnownVersion(inp, app)
     let iconPath = if self.lib != nil: self.lib.iconPath(app) else: ""
     let backLabel = if self.activePage == npUpdates: "Updates" else: "Library"
     self.appPage.showApp(
@@ -367,8 +372,8 @@ form MainWindow:
       launchOpts,
       iconPath,
       backLabel = backLabel,
-      prevVersion = prevVer,
-      latestVersion = latestVer,
+      inputs = inp,
+      previous = prev,
       notesChanged = notesChanged,
     )
 
@@ -461,9 +466,32 @@ form MainWindow:
     let busy = self.taskBusy
     self.sortBtn.enabled = canSort(self.allApps.len, busy)
     self.sortBtn.hint = sortTip(busy)
+    self.welcomeView.setBusy(busy)
     if self.updatesBanner.busy != busy:  # its button waits for the task too
       self.updatesBanner.busy = busy
       self.updatesBanner.invalidate()
+
+  proc syncWelcome(self: MainWindow, shownRows: int, onUpdates: bool, query: string) =
+    ## Swaps the list for the first-run panel while the library is empty, and keeps only
+    ## the toolbar controls that have something to act on.
+    let welcome = welcomeShown(self.allApps.len)
+    let appeared = welcome and not self.welcomeView.visible
+    let state = toolbarState(self.allApps.len, shownRows, onUpdates, query)
+    self.searchEdit.visible = state.search
+    self.searchEdit.enabled = state.searchEnabled
+    self.headerBar.showPills = state.filters
+    self.sortBtn.visible = state.sort
+    self.refreshBtn.visible = state.check
+    var installed = 0  # installed only: a missing file is not counted here
+    for row in self.allRows:
+      if row.installed.isSome: inc installed
+    self.refreshBtn.hint = checkButtonHint(self.checking, installed)
+    self.libraryList.visible = not welcome
+    self.welcomeView.visible = welcome
+    self.layoutToolbar()
+    self.headerBar.invalidate()
+    if appeared and self.visible and self.activeView == avLibrary:
+      self.welcomeView.focusFirst()
 
   proc rebuildRows(self: MainWindow) =
     let ordered = orderApps(self.allApps, self.pinnedIds, self.customOrderIds)
@@ -483,7 +511,6 @@ form MainWindow:
     let onUpdates = self.activePage == npUpdates
     let instCount = installedCount(self.allRows)
     self.headerBar.title = if onUpdates: "Updates" else: "Library"
-    self.headerBar.showPills = not onUpdates
     self.headerBar.filter = self.activeFilter
     self.headerBar.allCount = self.allRows.len
     self.headerBar.installedCount = instCount
@@ -509,6 +536,7 @@ form MainWindow:
     let reorderOk = canReorder(effectiveFilter, query)
     let emptyMsg = emptyListMessage(self.allRows.len, onUpdates, query)
     self.libraryList.setRows(visibleRows, reorderOk, emptyMsg)
+    self.syncWelcome(visibleRows.len, onUpdates, query)
     self.syncOpenAppPage()
 
   proc refreshRow(self: MainWindow, appId: string) =
@@ -705,6 +733,8 @@ form MainWindow:
         if win.sidebar.brandIcon != nil:
           win.win.setIcon(win.sidebar.brandIcon)
       win.layoutToolbar()
+      if win.welcomeView.visible and win.activeView == avLibrary:
+        win.welcomeView.focusFirst()
 
 # ------------------------------------------------ background workers & wiring
 
@@ -722,6 +752,15 @@ include mainwindow/localfiles
 include mainwindow/pages
 include mainwindow/tray
 
+proc screenArea(): Option[tuple[width, height: int]] =
+  ## The primary screen's usable area, or none when SDL knows no display.
+  initPlatform()
+  var area: Rect
+  let display = getPrimaryDisplay()
+  if display != 0 and getDisplayUsableBounds(display, area) and area.w > 0 and area.h > 0:
+    return some((width: int(area.w), height: int(area.h)))
+  none(tuple[width, height: int])
+
 proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
                           settingsPath: string, appTheme: AppTheme) =
   ## Wires `lib`, `settings`, theme, icon lookup, page callbacks, and refresh handler onto `win`.
@@ -731,10 +770,9 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
   win.settingsPath = settingsPath
   win.pinnedIds = pinnedApps(settings)
   win.customOrderIds = customOrder(settings)
-  let savedSize = savedWindowSize(settings.getStr("window/nim-rect"))
-  if savedSize.isSome:
-    win.width = float32(savedSize.get.width)
-    win.height = float32(savedSize.get.height)
+  let size = startWindowSize(settings.getStr("window/nim-rect"), screenArea())
+  win.width = float32(size.width)
+  win.height = float32(size.height)
   win.libraryList.iconPathFn = proc(app: App): string =
     if win.lib != nil: win.lib.iconPath(app) else: ""
   if lib != nil and lib.defaultIcon.len > 0 and fileExists(lib.defaultIcon):

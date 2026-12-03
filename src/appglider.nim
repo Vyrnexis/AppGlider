@@ -162,7 +162,8 @@ proc populateDemo(demoRoot: string): tuple[
 
   var statusMap = initTable[string, StatusInputs]()
 
-  proc mkRelease(app: App, ver, name: string, pre = false, notes = ""): Release =
+  proc mkRelease(app: App, ver, name: string, pre = false, notes = "",
+                 published = "2026-10-19"): Release =
     initRelease(
       version = ver,
       name = name,
@@ -172,6 +173,7 @@ proc populateDemo(demoRoot: string): tuple[
       prerelease = pre,
       isLatest = not pre,
       notes = notes,
+      published = published,
     )
 
   # 1. PhotoCraft: pinned + update available (1.3.2 -> 1.4.0) with rich Markdown notes
@@ -184,11 +186,14 @@ proc populateDemo(demoRoot: string): tuple[
     "- Added Wayland fractional scaling"
   let photoRel = mkRelease(photo, "1.4.0", "PhotoCraft-1.4.0-x86_64.AppImage",
                            notes = photoNotes)
+  let photoBeta = mkRelease(photo, "1.5.0-beta.1", "PhotoCraft-1.5.0-beta.1-x86_64.AppImage",
+                            pre = true, published = "2026-11-02")
   statusMap[photo.id] = StatusInputs(
     installed: some(recs[photo.id]),
     release: some(photoRel),
     info: some(ReleaseInfo(
       stable: some(ReleaseOption(version: "1.4.0", release: some(photoRel))),
+      preview: some(ReleaseOption(version: "1.5.0-beta.1", release: some(photoBeta))),
       checkedAt: now,
     )),
   )

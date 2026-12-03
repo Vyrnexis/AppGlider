@@ -2,11 +2,11 @@
 ## Displays an app's header, release notes (What's new), Versions, Preferences
 ## and danger-styled Manage panel, matching `docs/design.md`.
 
-import std/[math, options, os]
+import std/[math, options, os, strutils]
 import nimvcl
 import ../core/catalog
-import ../install/[launchoptions, records]
-import ./[actionrules, appstatus, drawhelpers, theme, tokens, viewlogic]
+import ../install/[launchoptions, library]
+import ./[actionrules, appstatus, drawhelpers, pagedetails, theme, tokens, viewlogic]
 
 const
   PagePad* = 22'f32
@@ -20,6 +20,10 @@ const
   FadeOverlayHeight = 28'f32
   SectionHeadingH = 20'f32
   RowDividerGap = 12'f32
+  VersionCaptionW = 96'f32
+  VersionLineH = 20'f32
+  BadgeH = 18'f32
+  BadgeGap = 8'f32
 
 type
   AppPageCallbacks* = object
@@ -41,7 +45,7 @@ type
     onChooseIcon*: proc (app: App)
     onResetIcon*: proc (app: App)
 
-  ButtonVariant = enum
+  ButtonVariant* = enum
     bvNormal
     bvAccent
     bvDanger
@@ -51,9 +55,15 @@ type
     mutedIdle: bool
     alwaysUnderline: bool
 
-  AppButton = ref object of Button
+  AppButton* = ref object of Button
+    appTheme*: AppTheme
+    variant*: ButtonVariant
+
+  VersionValue = ref object of Control
+    ## A version (or a short sentence about one) with its release badge.
     appTheme: AppTheme
-    variant: ButtonVariant
+    text, badge: string
+    badgeAtEnd: bool  ## the badge sits at the right edge, else right after the text
 
   CardPanel = ref object of Container
     appTheme: AppTheme
@@ -84,8 +94,9 @@ type
     currentItem: RowItem
     hasApp: bool
     backLabel: string
-    prevVersion: string
-    latestVersion: string
+    summary: ReleaseSummary
+    details: VersionDetails
+    rollback: RollbackLink
     notesTruncated: bool
     notesExpanded: bool
     hasNotes: bool
@@ -100,6 +111,9 @@ type
     # Left column (hidden for manual apps)
     notesCard: CardPanel
     notesTitle: Label
+    releaseValue: VersionValue
+    releaseMetaLbl: Label
+    releaseLink: LinkControl
     notesView: NotesView
     notesEmptyLbl: Label
     notesFade: FadeOverlay
@@ -107,11 +121,10 @@ type
 
     versionsCard: CardPanel
     versionsTitle: Label
-    installedKeyLbl, installedValLbl: Label
-    latestKeyLbl, latestValLbl: Label
-    prevKeyLbl, prevValLbl: Label
+    installedKeyLbl, prevKeyLbl, stableKeyLbl, previewKeyLbl, checkedKeyLbl: Label
+    installedVal, prevVal, stableVal, previewVal, checkedVal: VersionValue
     rollbackLink: LinkControl
-    rollbackHintLbl: Label
+    rollbackHintLbl, versionNoteLbl, missingNoteLbl: Label
 
     # Right column (full-width for manual apps)
     prefsCard: CardPanel
@@ -160,6 +173,23 @@ proc measureTextH(c: Control, f: FontSpec): float32 =
   else:
     ceil(f.size * 1.35'f32)
 
+proc wrappedHeight(c: Control, text: string, f: FontSpec, width: float32): float32 =
+  ## The height `text` needs when wrapped between words at `width`.
+  var lines = 0
+  for paragraph in text.splitLines:
+    inc lines
+    var line = ""
+    for word in paragraph.split(' '):
+      let longer = if line.len == 0: word else: line & " " & word
+      if measureTextW(c, longer, f) <= width:
+        line = longer
+        continue
+      if line.len > 0: inc lines
+      line = word
+      # A word wider than the column, such as a path, runs over further lines.
+      lines += int(measureTextW(c, word, f) / max(width, 1'f32))
+  float32(lines) * (measureTextH(c, f) + 1'f32) + 2'f32
+
 # ---------------------------------------------------------------- LinkControl
 
 proc newLinkControl(parent: Container, caption = "", mutedIdle = false,
@@ -203,10 +233,65 @@ method paint*(l: LinkControl, c: Canvas) =
     drawFocusRing(c, r, l.theme, 4'f32)
   procCall paint(Control(l), c)
 
+# ---------------------------------------------------------------- VersionValue
+
+proc badgeFont(): FontSpec = font(DefaultFamily, 11'f32, {fsBold})
+
+proc badgeWidth(v: VersionValue): float32 =
+  if v.badge.len == 0: 0'f32 else: measureTextW(v, v.badge, badgeFont()) + 14'f32
+
+proc naturalWidth(v: VersionValue): float32 =
+  result = measureTextW(v, v.text, v.font) + 2'f32
+  if v.badge.len > 0:
+    result += BadgeGap + v.badgeWidth
+
+proc newVersionValue(parent: Container, fontSize = 13'f32,
+                     bold = false): VersionValue =
+  new result
+  result.initControl(parent)
+  result.font = font(DefaultFamily, fontSize, if bold: {fsBold} else: {})
+  result.setBounds(0, 0, 120, VersionLineH)
+  result.placeControl(parent, 0, 0, -1, -1)
+
+proc heightFor(v: VersionValue, width: float32): float32 =
+  ## One line while the text and badge fit `width`; else the text wraps and the badge
+  ## goes under it.
+  if v.naturalWidth <= width: return VersionLineH
+  let textH =
+    if measureTextW(v, v.text, v.font) + 2'f32 <= width: VersionLineH
+    else: max(VersionLineH, wrappedHeight(v, v.text, v.font, width))
+  if v.badge.len == 0: textH else: textH + BadgeH + 2'f32
+
+proc setVersion(v: VersionValue, text, badge, tooltip: string) =
+  v.text = text
+  v.badge = badge
+  v.hint = tooltip
+  v.invalidate()
+
+method paint*(v: VersionValue, c: Canvas) =
+  let at = v.appTheme
+  let bw = v.badgeWidth
+  let natural = ceil(c.measureText(v.text, v.font).w) + 2'f32
+  let below = bw > 0 and natural + BadgeGap + bw > v.width + 0.5'f32
+  let textH = if below: v.height - BadgeH - 2'f32 else: v.height
+  let wraps = natural > v.width + 0.5'f32
+  let textW = min(natural, v.width)
+  c.textRect(v.text, v.font, rectF(0, 0, textW, textH), at.text, taLeft, vaCenter,
+             wrap = wraps)
+  if bw > 0:
+    let x = if below: 0'f32
+            elif v.badgeAtEnd: v.width - bw
+            else: textW + BadgeGap
+    let y = if below: textH + 1'f32 else: floor((v.height - BadgeH) / 2'f32)
+    let r = rectF(x, y, bw, BadgeH)
+    let col = if v.badge == PreReleaseBadge: at.warn else: at.ok
+    c.strokeRoundRect(r, BadgeH / 2'f32, col, 1'f32)
+    c.textRect(v.badge, badgeFont(), r, col, taCenter, vaCenter)
+
 # ------------------------------------------------------------------ AppButton
 
-proc newAppButton(parent: Container, caption = "",
-                  variant = bvNormal): AppButton =
+proc newAppButton*(parent: Container, caption = "",
+                   variant = bvNormal): AppButton =
   new result
   result.initButton(parent)
   result.caption = caption
@@ -548,6 +633,14 @@ proc initAppPageView*(v: AppPageView, owner: Component = nil) =
   # Left column: WHAT'S NEW
   v.notesCard = newCardPanel(v)
   v.notesTitle = makeSectionLabel(v.notesCard, "WHAT'S NEW")
+  v.releaseValue = newVersionValue(v.notesCard, 14'f32, bold = true)
+  v.releaseMetaLbl = makeRowLabel(v.notesCard, "", size = 13'f32)
+  v.releaseMetaLbl.wordWrap = true
+  v.releaseLink = newLinkControl(v.notesCard, "On GitHub ↗", mutedIdle = false,
+                                 alwaysUnderline = false, fontSize = 13'f32)
+  v.releaseLink.onClick = proc (_: Control) =
+    if v.hasApp and v.summary.url.len > 0 and v.callbacks.onOpenUrl != nil:
+      v.callbacks.onOpenUrl(v.summary.url)
   new v.notesView
   v.notesView.initRichView(v.notesCard)
   v.notesView.placeControl(v.notesCard, 0, 0, -1, -1)
@@ -557,8 +650,7 @@ proc initAppPageView*(v: AppPageView, owner: Component = nil) =
   v.notesView.onLinkClick = proc (_: Control, href: string) =
     if href.len > 0 and v.callbacks.onOpenUrl != nil:
       v.callbacks.onOpenUrl(href)
-  v.notesEmptyLbl = makeRowLabel(v.notesCard, "No release notes available.",
-                                 bold = false, size = 13'f32)
+  v.notesEmptyLbl = makeRowLabel(v.notesCard, NoNotesText, bold = false, size = 13'f32)
   v.notesFade = newFadeOverlay(v.notesCard)
   v.notesToggleLink = newLinkControl(v.notesCard, "Show all notes",
                                      mutedIdle = false, alwaysUnderline = false,
@@ -573,22 +665,29 @@ proc initAppPageView*(v: AppPageView, owner: Component = nil) =
   v.versionsCard = newCardPanel(v)
   v.versionsTitle = makeSectionLabel(v.versionsCard, "VERSIONS")
   v.installedKeyLbl = makeRowLabel(v.versionsCard, "Installed", size = 13'f32)
-  v.installedValLbl = makeRowLabel(v.versionsCard, "Not installed", bold = true,
-                                   size = 13'f32, align = taRight)
-  v.latestKeyLbl = makeRowLabel(v.versionsCard, "Latest", size = 13'f32)
-  v.latestValLbl = makeRowLabel(v.versionsCard, "Not checked", bold = true,
-                                size = 13'f32, align = taRight)
+  v.installedVal = newVersionValue(v.versionsCard)
   v.prevKeyLbl = makeRowLabel(v.versionsCard, "Previous copy", size = 13'f32)
-  v.prevValLbl = makeRowLabel(v.versionsCard, "", size = 13'f32, align = taRight)
+  v.prevVal = newVersionValue(v.versionsCard)
+  v.stableKeyLbl = makeRowLabel(v.versionsCard, "Latest stable", size = 13'f32)
+  v.stableVal = newVersionValue(v.versionsCard)
+  v.previewKeyLbl = makeRowLabel(v.versionsCard, "Latest preview", size = 13'f32)
+  v.previewVal = newVersionValue(v.versionsCard)
+  v.checkedKeyLbl = makeRowLabel(v.versionsCard, "Last checked", size = 13'f32)
+  v.checkedVal = newVersionValue(v.versionsCard)
+  for value in [v.installedVal, v.prevVal, v.stableVal, v.previewVal]:
+    value.badgeAtEnd = true
   v.rollbackLink = newLinkControl(v.versionsCard, "Roll back",
                                   mutedIdle = false, alwaysUnderline = false,
                                   fontSize = 13'f32)
   v.rollbackLink.onClick = proc (_: Control) =
     if v.hasApp and v.callbacks.onRollback != nil:
       v.callbacks.onRollback(v.currentItem.app)
-  v.rollbackHintLbl = makeRowLabel(v.versionsCard,
-                                   "Close the app first or use Force close to roll back.",
-                                   size = 12'f32)
+  v.rollbackHintLbl = makeRowLabel(v.versionsCard, "", size = 12'f32)
+  v.rollbackHintLbl.wordWrap = true
+  v.versionNoteLbl = makeRowLabel(v.versionsCard, "", size = 13'f32)
+  v.versionNoteLbl.wordWrap = true
+  v.missingNoteLbl = makeRowLabel(v.versionsCard, "", size = 13'f32)
+  v.missingNoteLbl.wordWrap = true
 
   # Right column: PREFERENCES
   v.prefsCard = newCardPanel(v)
@@ -707,14 +806,17 @@ proc applyTheme*(v: AppPageView, at: AppTheme) =
 
   v.versionsCard.appTheme = at
   v.versionsTitle.fontColor = at.muted
-  v.installedKeyLbl.fontColor = at.muted
-  v.installedValLbl.fontColor = at.text
-  v.latestKeyLbl.fontColor = at.muted
-  v.latestValLbl.fontColor = at.text
-  v.prevKeyLbl.fontColor = at.muted
-  v.prevValLbl.fontColor = at.text
+  for key in [v.installedKeyLbl, v.prevKeyLbl, v.stableKeyLbl, v.previewKeyLbl,
+              v.checkedKeyLbl, v.missingNoteLbl]:
+    key.fontColor = at.muted
+  for value in [v.releaseValue, v.installedVal, v.prevVal, v.stableVal, v.previewVal,
+                v.checkedVal]:
+    value.appTheme = at
   v.rollbackLink.appTheme = at
   v.rollbackHintLbl.fontColor = at.faint
+  v.versionNoteLbl.fontColor = if v.details.noteFailed: at.danger else: at.muted
+  v.releaseMetaLbl.fontColor = at.muted
+  v.releaseLink.appTheme = at
 
   v.prefsCard.appTheme = at
   v.prefsTitle.fontColor = at.muted
@@ -766,105 +868,121 @@ proc newAppPageView*(parent: Container = nil, left = 0'f32, top = 0'f32,
 
 # ------------------------------------------------------------------- layout
 
+proc placeText(v: AppPageView, lbl: Label, text: string, y: var float32, width: float32,
+               gap = 6'f32) =
+  ## Shows a wrapped line of muted text at `y`, or hides it when there is nothing to say.
+  lbl.visible = text.len > 0
+  if text.len == 0: return
+  lbl.caption = text
+  let h = wrappedHeight(lbl, text, lbl.font, width)
+  lbl.setBounds(CardPad, y, width, h)
+  y += h + gap
+
 proc layoutNotesCard(v: AppPageView, colW: float32): float32 =
   let innerW = max(colW - 2 * CardPad, 120'f32)
   var y = CardPad
   v.notesTitle.setBounds(CardPad, y, innerW, SectionHeadingH)
   y += SectionHeadingH + 10'f32
 
-  if not v.hasNotes:
-    v.notesView.visible = false
-    v.notesFade.visible = false
-    v.notesToggleLink.visible = false
-    v.notesEmptyLbl.visible = true
+  let known = v.summary.title.len > 0
+  v.releaseValue.visible = known
+  if known:
+    let titleH = max(22'f32, v.releaseValue.heightFor(innerW))
+    v.releaseValue.setBounds(CardPad, y, min(innerW, v.releaseValue.naturalWidth), titleH)
+    y += titleH + 4'f32
+  v.placeText(v.releaseMetaLbl, v.summary.meta, y, innerW, gap = 8'f32)
+
+  let showNotes = known and v.summary.notesEmpty.len == 0 and v.hasNotes
+  v.notesEmptyLbl.visible = known and not showNotes
+  v.notesView.visible = showNotes
+  v.notesFade.visible = false
+  var canCollapse = false
+
+  if showNotes:
+    # Set width first so RichView wraps at the exact column width.
+    v.notesView.setBounds(CardPad, y, innerW, max(v.notesView.height, 40'f32))
+    v.notesView.ensureLayout()
+    let fullH = max(24'f32, float32(v.notesView.contentH) + 4'f32)
+    # Only notes taller than the collapsed card can be expanded; anything shorter is
+    # shown whole.
+    canCollapse = fullH > CollapsedNotesHeight + 8'f32
+    let viewH =
+      if canCollapse and not v.notesExpanded: min(fullH, CollapsedNotesHeight)
+      else: fullH
+    v.notesView.setBounds(CardPad, y, innerW, viewH)
+    if canCollapse and not v.notesExpanded:
+      v.notesFade.visible = true
+      let fadeH = min(FadeOverlayHeight, viewH)
+      v.notesFade.setBounds(CardPad, y + viewH - fadeH, innerW, fadeH)
+    y += viewH + 6'f32
+  elif known:
     v.notesEmptyLbl.setBounds(CardPad, y, innerW, 20'f32)
-    y += 20'f32 + CardPad
-    return y
+    y += 20'f32 + 6'f32
 
-  v.notesEmptyLbl.visible = false
-  v.notesView.visible = true
-  # Set width first so RichView wraps at the exact column width.
-  v.notesView.setBounds(CardPad, y, innerW, max(v.notesView.height, 40'f32))
-  v.notesView.ensureLayout()
-  let fullH = max(24'f32, float32(v.notesView.contentH) + 4'f32)
-  # Only notes taller than the collapsed card can be expanded; anything shorter is shown whole.
-  let canCollapse = fullH > CollapsedNotesHeight + 8'f32
-
-  let viewH =
-    if canCollapse and not v.notesExpanded: min(fullH, CollapsedNotesHeight)
-    else: fullH
-  v.notesView.setBounds(CardPad, y, innerW, viewH)
-
-  if canCollapse and not v.notesExpanded:
-    v.notesFade.visible = true
-    let fadeH = min(FadeOverlayHeight, viewH)
-    v.notesFade.setBounds(CardPad, y + viewH - fadeH, innerW, fadeH)
-  else:
-    v.notesFade.visible = false
-
-  y += viewH
-
+  v.notesToggleLink.visible = canCollapse
   if canCollapse:
-    y += 6'f32
-    v.notesToggleLink.visible = true
-    v.notesToggleLink.caption = if v.notesExpanded: "Show less" else: "Show all notes"
+    v.notesToggleLink.caption = if v.notesExpanded: "Show less ▴" else: "Show all notes ▾"
     let lw = min(innerW, v.notesToggleLink.preferredSize.w)
     v.notesToggleLink.setBounds(CardPad, y, lw, 22'f32)
-    y += 22'f32
-  else:
-    v.notesToggleLink.visible = false
+  v.releaseLink.caption = v.summary.linkLabel
+  let linkW = min(innerW, v.releaseLink.preferredSize.w)
+  v.releaseLink.setBounds(CardPad + innerW - linkW, y, linkW, 22'f32)
+  y += 22'f32
 
-  y + CardPad
+  y + CardPad - 4'f32
 
 proc layoutVersionsCard(v: AppPageView, colW: float32): float32 =
   let innerW = max(colW - 2 * CardPad, 120'f32)
-  v.versionsCard.dividers.setLen 0
   var y = CardPad
   v.versionsTitle.setBounds(CardPad, y, innerW, SectionHeadingH)
   y += SectionHeadingH + 10'f32
 
-  let keyW = floor(innerW * 0.45'f32)
-  let valX = CardPad + keyW + 8'f32
-  let valW = max(60'f32, innerW - keyW - 8'f32)
+  let valX = CardPad + VersionCaptionW + 10'f32
+  let valW = max(60'f32, innerW - VersionCaptionW - 10'f32)
 
-  # Installed row
-  v.installedKeyLbl.setBounds(CardPad, y, keyW, 20'f32)
-  v.installedValLbl.setBounds(valX, y, valW, 20'f32)
-  y += 26'f32
+  template row(key: Label, value: VersionValue, line: VersionLine, width: float32) =
+    key.visible = line.shown
+    value.visible = line.shown
+    if line.shown:
+      let height = value.heightFor(width)
+      key.setBounds(CardPad, y, VersionCaptionW, VersionLineH)
+      value.setBounds(valX, y, width, height)
+      y += height + 8'f32
 
-  # Latest row
-  v.latestKeyLbl.setBounds(CardPad, y, keyW, 20'f32)
-  v.latestValLbl.setBounds(valX, y, valW, 20'f32)
-  y += 24'f32
+  row(v.installedKeyLbl, v.installedVal, v.details.installed, valW)
 
-  # Previous copy + rollback link
-  if v.prevVersion.len > 0:
-    y += 6'f32
-    v.versionsCard.dividers.add y
-    y += 10'f32
-    v.prevKeyLbl.visible = true
-    v.prevValLbl.visible = true
-    v.rollbackLink.visible = true
-    v.prevKeyLbl.setBounds(CardPad, y, keyW, 20'f32)
-    v.prevValLbl.setBounds(valX, y, valW, 20'f32)
-    y += 22'f32
-    let linkW = min(innerW, v.rollbackLink.preferredSize.w)
-    v.rollbackLink.setBounds(CardPad, y, linkW, 22'f32)
-    y += 22'f32
-    if v.currentItem.running:
-      v.rollbackHintLbl.visible = true
-      y += 2'f32
-      v.rollbackHintLbl.setBounds(CardPad, y, innerW, 18'f32)
-      y += 18'f32
+  v.rollbackLink.visible = v.details.previous.shown and v.rollback.shown
+  v.rollbackHintLbl.visible = false
+  if v.rollbackLink.visible:
+    let linkW = v.rollbackLink.preferredSize.w
+    # The link ends the line, or goes under it when the column is too narrow for both.
+    let beside = v.prevVal.naturalWidth + 10'f32 + linkW <= valW
+    let top = y
+    row(v.prevKeyLbl, v.prevVal, v.details.previous,
+        if beside: valW - linkW - 10'f32 else: valW)
+    if beside:
+      v.rollbackLink.setBounds(CardPad + innerW - linkW, top - 1'f32, linkW, 22'f32)
     else:
-      v.rollbackHintLbl.visible = false
+      y -= 6'f32
+      v.rollbackLink.setBounds(valX - 2'f32, y, linkW, 22'f32)
+      y += 28'f32
+    # A running app cannot be rolled back yet: say so where it can be read.
+    if v.currentItem.running:
+      y -= 4'f32
+      v.placeText(v.rollbackHintLbl, v.rollback.hint, y, innerW, gap = 8'f32)
   else:
-    v.prevKeyLbl.visible = false
-    v.prevValLbl.visible = false
-    v.rollbackLink.visible = false
-    v.rollbackHintLbl.visible = false
+    row(v.prevKeyLbl, v.prevVal, v.details.previous, valW)
 
-  y + CardPad
+  row(v.stableKeyLbl, v.stableVal, v.details.stable, valW)
+  row(v.previewKeyLbl, v.previewVal, v.details.preview, valW)
+  v.checkedKeyLbl.setBounds(CardPad, y, VersionCaptionW, VersionLineH)
+  v.checkedVal.setBounds(valX, y, valW, VersionLineH)
+  y += VersionLineH + 8'f32
+
+  v.placeText(v.versionNoteLbl, v.details.note, y, innerW)
+  v.placeText(v.missingNoteLbl, v.details.missingNote, y, innerW)
+
+  y + CardPad - 8'f32
 
 proc layoutPrefsCard(v: AppPageView, colW: float32): float32 =
   let innerW = max(colW - 2 * CardPad, 160'f32)
@@ -1143,7 +1261,8 @@ proc showPinRefused*(v: AppPageView) =
 proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
               notesTruncated: bool, launchOpts: LaunchOptions,
               iconPath: string, backLabel = "Library",
-              prevVersion = "", latestVersion = "", notesChanged = true) =
+              inputs = StatusInputs(), previous = none(PreviousCopy),
+              notesChanged = true) =
   ## Populates the App details page for `item` and updates visibility and state
   ## of every section according to `docs/design.md`. With `notesChanged` false the
   ## notes already shown are kept, so a refresh does not lay them out again.
@@ -1151,8 +1270,10 @@ proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
   v.currentItem = item
   v.hasApp = true
   v.backLabel = if backLabel.len > 0: backLabel else: "Library"
-  v.prevVersion = prevVersion
-  v.latestVersion = latestVersion
+  v.summary = releaseSummary(item.app, inputs)
+  v.details = versionDetails(item.app, inputs, previous)
+  v.rollback = rollbackLink(item, previous)
+  let prevVersion = if previous.isSome: previous.get.version else: ""
   v.notesTruncated = notesTruncated
   if not sameApp:
     v.notesExpanded = false
@@ -1189,28 +1310,23 @@ proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
   if notesChanged or not sameApp:
     v.notesView.document = notesDoc
 
+  v.notesTitle.caption = v.summary.heading
+  v.releaseValue.setVersion(v.summary.title, v.summary.badge, "")
+
   # Versions
-  if isInstalled:
-    var verStr = versionText(item.installed.get.version)
-    if item.installed.get.prerelease:
-      verStr.add " (preview)"
-    v.installedValLbl.caption = verStr
-  elif isMissing:
-    v.installedValLbl.caption = "File missing"
-  else:
-    v.installedValLbl.caption = "Not installed"
-
-  v.latestValLbl.caption =
-    if latestVersion.len > 0: versionText(latestVersion)
-    else: "Not checked"
-
-  if prevVersion.len > 0:
-    let pv = versionText(prevVersion)
-    v.prevValLbl.caption = pv
-    v.rollbackLink.caption = "Roll back to " & pv
-    v.rollbackLink.enabled = not busy
-  else:
-    v.prevValLbl.caption = ""
+  v.installedVal.setVersion(v.details.installed.text, v.details.installed.badge,
+                      v.details.installed.tooltip)
+  v.prevVal.setVersion(v.details.previous.text, v.details.previous.badge,
+                 v.details.previous.tooltip)
+  v.stableVal.setVersion(v.details.stable.text, v.details.stable.badge,
+                   v.details.stable.tooltip)
+  v.previewVal.setVersion(v.details.preview.text, v.details.preview.badge,
+                    v.details.preview.tooltip)
+  v.checkedVal.setVersion(v.details.checked, "", "")
+  v.versionNoteLbl.fontColor =
+    if v.details.noteFailed: v.appTheme.danger else: v.appTheme.muted
+  v.rollbackLink.enabled = v.rollback.enabled
+  v.rollbackLink.hint = v.rollback.hint
 
   # Preferences (suppress callbacks while syncing control values)
   v.syncing = true

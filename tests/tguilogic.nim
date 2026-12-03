@@ -4,7 +4,7 @@
 ## checks and the self-update banner. Test names are the Python ones in words.
 
 import std/[options, os, sets, sequtils, strutils, tables, times, unittest]
-import appglider/core/[catalog, preferences, qtini]
+import appglider/core/[catalog, catalogfile, preferences, qtini]
 import appglider/github/[assets, http, releaseinfo, status]
 import appglider/install/[library, manual, place, records, selfupdate]
 import appglider/ui/[appstatus, notes, selfrules, viewlogic]
@@ -90,6 +90,17 @@ proc rowAfterScan(e: LibEnv, target = app): RowItem =
   rowOf(target, inputs, hasPrevious = previousCopy(inputs.installed).isSome)
 
 suite "library rows":
+  test "an installed app without a version shows a dash":
+    var inputs = StatusInputs(installed: some(Installed(path: "/x", managed: true)))
+    check rowVersionText(rowOf(app, inputs)) == "—"
+    check "Version not reported" in rowVersionTooltip(rowOf(app, inputs))
+    inputs.installed.get.version = some("")
+    check rowVersionText(rowOf(app, inputs)) == "—"
+    inputs = StatusInputs(installed: some(installedAt("1.0.0", prerelease = true)))
+    check rowVersionTooltip(rowOf(app, inputs)) ==
+      "Installed with AppGlider\n/apps/Demo.AppImage\nPreview version"
+    check rowVersionTooltip(rowOf(app)) == "Not installed"
+
   test "row chip states follow the status table":
     var target = app.channel(false)
     proc chip(inputs: StatusInputs): (string, string, string) =
@@ -679,12 +690,12 @@ suite "app page":
                               release: some(release("1.0.0", notes = "Current notes")))
     check inputs.status(target).text == "✓ Up to date"
     check releaseNotesMarkdown(inputs, target) == "Current notes"
-    check latestKnownVersion(inputs, target) == "1.0.0"
+    check offeredRelease(inputs, target).get.version == "1.0.0"
     var info = channels()
     info.stable = option(release("1.0.0", notes = "From the channel"))
     check releaseNotesMarkdown(StatusInputs(info: some(info)), target) == "From the channel"
     check releaseNotesMarkdown(StatusInputs(), target) == ""
-    check latestKnownVersion(StatusInputs(), target) == ""
+    check offeredRelease(StatusInputs(), target).isNone
 
   test "a running app shows running on the page":
     let inputs = StatusInputs(installed: some(installedAt("1.0.0")),
@@ -896,6 +907,13 @@ suite "AppGlider's own banner":
     dismissSelfBanner(check, settings, "0.9.1", current)
     check not shown(check, settings, "0.9.1")
 
+  test "nothing shows before a check":
+    var check: SelfCheck
+    var settings = initQtIni()
+    check not shown(check, settings)
+    check offered(check) == ""
+    check hint(check) == "Not checked yet"
+
   test "hint states":
     var check: SelfCheck
     var settings = initQtIni()
@@ -943,3 +961,41 @@ suite "AppGlider's own banner":
     dismissSelfBanner(check, settings, "", current)
     check not beginSelfCheck(check, settings, explicit = false).reopened
     check beginSelfCheck(check, settings, explicit = true).reopened
+
+suite "the welcome panel":
+  test "an empty library shows a welcome with add and import":
+    withLib e:
+      for target in e.lib.apps():
+        e.lib.removeRepository(target.id)
+      check welcomeShown(e.lib.apps().len)
+      check WelcomeTitle == "Welcome to AppGlider"
+      check WelcomeAddLabel == "Add your first app"
+      check WelcomeImportLabel == "Import a catalog file…"
+      let count = catalogfile.parse(ExampleCatalogText).entries.len
+      check welcomeExampleLabel(count) ==
+        "Try an example list (adds " & $count & " creative apps: painting, 3D, CAD)"
+      check welcomeExampleLabel(0) == "Try an example list"
+      discard e.lib.importCatalog(starterEntries()[0 .. 1])
+      check not welcomeShown(e.lib.apps().len)
+      check e.lib.apps().len == 2
+
+  test "the welcome hides what has nothing to act on":
+    for onUpdates in [false, true]:
+      let state = toolbarState(0, 0, onUpdates, "")
+      check not state.search
+      check not state.filters
+      check not state.sort
+      check not state.check
+    let stocked = toolbarState(3, 3, false, "")
+    check stocked.search and stocked.searchEnabled and stocked.filters and
+      stocked.sort and stocked.check
+    let updates = toolbarState(3, 0, true, "")
+    check updates.search and updates.check
+    check not updates.searchEnabled
+    check not updates.filters and not updates.sort
+    check toolbarState(3, 0, true, "zed").searchEnabled
+
+  test "check for updates stays enabled with no apps installed":
+    check "only AppGlider" in checkButtonHint(false, 0)
+    check checkButtonHint(false, 2) == "Check for updates"
+    check checkButtonHint(true, 0) == "Checking for updates…"

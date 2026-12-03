@@ -81,8 +81,61 @@ proc rowSubtitle*(app: App): string =
   else: app.repo
 
 proc rowVersionText*(item: RowItem): string =
-  ## The installed version a row shows, or a dash for an app that is not installed.
-  if item.installed.isSome: versionText(item.installed.get.version) else: "—"
+  ## The installed version a row shows, or a dash for an app that is not installed or
+  ## whose file reports no version.
+  if item.installed.isSome and item.installed.get.version.get("").len > 0:
+    versionText(item.installed.get.version)
+  else: "—"
+
+proc rowVersionTooltip*(item: RowItem): string =
+  ## What the row's version says when pointed at.
+  if item.installed.isNone: return "Not installed"
+  let installed = item.installed.get
+  if installed.version.get("").len == 0:
+    result = "Version not reported by the file\n"
+  result.add "Installed with AppGlider\n" & installed.path
+  if installed.prerelease:
+    result.add "\nPreview version"
+
+# ----------------------------------------------------------------- welcome
+
+const
+  WelcomeTitle* = "Welcome to AppGlider"
+  WelcomeText* = "Install and keep AppImage apps from GitHub up to date in one place."
+  WelcomeAddLabel* = "Add your first app"
+  WelcomeImportLabel* = "Import a catalog file…"
+  WelcomeImportTip* = "A catalog is a plain-text list of repositories you can read before adding it."
+  WelcomeExampleTip* = "Add the ArtCraft apps and SolidCraft, a ready-made example list."
+
+type
+  ToolbarState* = object
+    ## Which of the toolbar's controls have something to act on.
+    search*, searchEnabled*, filters*, sort*, check*: bool
+
+proc welcomeShown*(appCount: int): bool =
+  ## The first-run panel stands in for the list while the library is empty.
+  appCount == 0
+
+proc welcomeExampleLabel*(count: int): string =
+  ## The example button, saying how many apps the bundled list adds when it can be read.
+  if count > 0: "Try an example list (adds " & $count & " creative apps: painting, 3D, CAD)"
+  else: "Try an example list"
+
+proc toolbarState*(appCount, shownRows: int, onUpdates: bool, query: string): ToolbarState =
+  ## Nothing to search, filter or sort in an empty library or an empty Updates view.
+  let welcome = welcomeShown(appCount)
+  ToolbarState(
+    search: not welcome,
+    searchEnabled: shownRows > 0 or query.strip().len > 0,
+    filters: not welcome and not onUpdates,
+    sort: not welcome and not onUpdates,
+    check: not welcome)
+
+proc checkButtonHint*(checking: bool, installedApps: int): string =
+  ## Check for updates stays available with nothing installed: it then checks AppGlider.
+  if checking: "Checking for updates…"
+  elif installedApps == 0: "No apps are installed yet, so this checks only AppGlider itself"
+  else: "Check for updates"
 
 proc movedOrder*(ids, shown: openArray[string], pinned: HashSet[string], appId: string,
                  delta: int): Option[seq[string]] =
@@ -226,24 +279,20 @@ proc headerButtons*(item: RowItem): HeaderButtons =
     elif mode == "cancel": true
     else: not busy
 
-proc releaseNotesMarkdown*(inputs: StatusInputs, app: App): string =
-  ## The notes the App page shows: of the known release, else of the channel's choice.
-  if inputs.release.isSome and inputs.release.get.notes.len > 0:
-    return inputs.release.get.notes
-  if inputs.info.isSome:
-    let ch = inputs.info.get.choice(app.includePrereleases)
-    if ch.isSome and ch.get.release.isSome:
-      return ch.get.release.get.notes
-  ""
-
-proc latestKnownVersion*(inputs: StatusInputs, app: App): string =
+proc offeredRelease*(inputs: StatusInputs, app: App): Option[Release] =
+  ## The release the App page describes: the known one, else the channel's choice.
   if inputs.release.isSome:
-    return inputs.release.get.version
+    return inputs.release
   if inputs.info.isSome:
     let ch = inputs.info.get.choice(app.includePrereleases)
     if ch.isSome:
-      return ch.get.version
-  ""
+      return ch.get.release
+  none(Release)
+
+proc releaseNotesMarkdown*(inputs: StatusInputs, app: App): string =
+  ## The notes the App page shows, those of the offered release.
+  let release = offeredRelease(inputs, app)
+  if release.isSome: release.get.notes.strip() else: ""
 
 # -------------------------------------------------------------------- tray
 
@@ -372,22 +421,44 @@ proc pickedDetails*(path: string, info: FileDetails):
     if info.note.len > 0: info.note
     else: "AppGlider will copy this file into your library."
 
+const
+  MinWindowWidth* = 860
+  MinWindowHeight* = 560
+  PreferredWidth* = 1040
+  PreferredHeight* = 816
+
 proc savedWindowSize*(text: string): Option[tuple[width, height: int]] =
   ## The window size saved as "width,height", kept within usable limits.
   if text.len > 0:
     let parts = text.split(',')
     if parts.len == 2:
       try:
-        let rw = clamp(parseInt(parts[0].strip()), 860, 3840)
-        let rh = clamp(parseInt(parts[1].strip()), 560, 2160)
+        let rw = clamp(parseInt(parts[0].strip()), MinWindowWidth, 3840)
+        let rh = clamp(parseInt(parts[1].strip()), MinWindowHeight, 2160)
         return some((rw, rh))
       except ValueError:
         discard
   none(tuple[width, height: int])
 
+proc fitSize*(width, height, availableWidth, availableHeight: int): tuple[width, height: int] =
+  ## Limits a preferred window size to 90% of the screen's usable area.
+  (min(width, availableWidth * 9 div 10), min(height, availableHeight * 9 div 10))
+
+proc startWindowSize*(saved: string,
+                      screen = none(tuple[width, height: int])): tuple[width, height: int] =
+  ## The size the window opens with: the saved one kept within the screen's usable area,
+  ## else the preferred one limited to it. The minimum size wins over a smaller screen.
+  let area = screen.get((1920, 1080))
+  let kept = savedWindowSize(saved)
+  let wanted =
+    if kept.isSome: (width: min(kept.get.width, area.width),
+                     height: min(kept.get.height, area.height))
+    else: fitSize(PreferredWidth, PreferredHeight, area.width, area.height)
+  (max(wanted.width, MinWindowWidth), max(wanted.height, MinWindowHeight))
+
 proc windowSizeText*(width, height: float32): Option[string] =
   ## What to save for the window's size, or none for a size below the minimum.
-  if width >= 860 and height >= 560:
+  if width >= MinWindowWidth and height >= MinWindowHeight:
     some($int(width) & "," & $int(height))
   else:
     none(string)

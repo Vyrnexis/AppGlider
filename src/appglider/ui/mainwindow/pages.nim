@@ -1,6 +1,19 @@
 # Included by librarywindow.nim; not a module.
 
+proc exampleAppCount(): int =
+  ## How many apps the bundled example list holds, 0 when it cannot be read.
+  try: catalogfile.parse(ExampleCatalogText).entries.len
+  except CatchableError: 0
+
 proc wirePageCallbacks(win: MainWindow) =
+  win.welcomeView.onAddApp = proc() =
+    if win.sidebar.onNavigate != nil: win.sidebar.onNavigate(npAddApp)
+  win.welcomeView.onImportFile = proc() =
+    win.settingsPage.callbacks.onImportCatalog()
+  win.welcomeView.onExampleList = proc() =
+    win.settingsPage.callbacks.onExampleCatalog()
+  win.welcomeView.setExampleCount(exampleAppCount())
+
   win.appPage.callbacks = AppPageCallbacks(
     onBack: proc() =
       win.openAppId = ""
@@ -212,15 +225,14 @@ proc wirePageCallbacks(win: MainWindow) =
       if win.lib == nil: return
       let dlg = newOpenDialog(win)
       dlg.title = "Import catalog"
-      dlg.filters = @[("TOML catalogs", "toml"), ("All files", "*")]
+      dlg.filters = @[("AppGlider catalogs", "toml"), ("All files", "*")]
       dlg.execute(proc(ok: bool, files: seq[string]) =
         if not ok or files.len == 0: return
         let name = extractFilename(files[0])
         try:
           win.confirmCatalogImport(catalogfile.read(files[0]), name)
         except CatchableError as e:
-          win.settingsPage.showCatalogNote(
-            cannotImportNote(name, describeError(e)), isError = true)),
+          win.sayCatalog(cannotImportNote(name, describeError(e)), isError = true)),
     onImportFromAddress: proc() =
       win.startImportFromAddress(),
     onExampleCatalog: proc() =
@@ -229,8 +241,7 @@ proc wirePageCallbacks(win: MainWindow) =
       try:
         win.confirmCatalogImport(catalogfile.parse(ExampleCatalogText), name)
       except CatchableError as e:
-        win.settingsPage.showCatalogNote(
-          cannotImportNote(name, describeError(e)), isError = true),
+        win.sayCatalog(cannotImportNote(name, describeError(e)), isError = true),
     onFetchMissingIcons: proc() =
       win.startBatchIconFetch(),
     onExportCatalog: proc() =

@@ -1,16 +1,21 @@
 # Included by librarywindow.nim; not a module.
 
+proc sayCatalog(win: MainWindow, message: string, isError = false) =
+  ## Reports a catalog result in the Catalogs panel and above the library, where an
+  ## import started from the welcome panel is watched.
+  win.settingsPage.showCatalogNote(message, isError = isError)
+  win.showNotice(message)
+
 proc importEntries(win: MainWindow, parsed: ParsedCatalog, source: string) =
   var added = 0
   try:
     added = win.lib.importCatalog(parsed.entries).new.len
   except CatchableError as e:
-    win.settingsPage.showCatalogNote("Nothing was imported: " & describeError(e),
-                                     isError = true)
+    win.sayCatalog("Nothing was imported: " & describeError(e), isError = true)
     return
   win.loadFromLibrary()
   win.refreshSettingsPage()
-  win.settingsPage.showCatalogNote(catalogAddedNote(added, source))
+  win.sayCatalog(catalogAddedNote(added, source))
 
 proc confirmCatalogImport(win: MainWindow, parsed: ParsedCatalog, source: string) =
   ## Shows a preview summary of a parsed catalog before adding its new entries.
@@ -19,11 +24,11 @@ proc confirmCatalogImport(win: MainWindow, parsed: ParsedCatalog, source: string
   try:
     plan = win.lib.planImport(parsed.entries)
   except CatchableError as e:
-    win.settingsPage.showCatalogNote(cannotImportNote(source, describeError(e)), isError = true)
+    win.sayCatalog(cannotImportNote(source, describeError(e)), isError = true)
     return
   let title = if parsed.name.len > 0: parsed.name else: source
   if plan.new.len == 0:
-    win.settingsPage.showCatalogNote(nothingNewNote(title, plan.existing.len))
+    win.sayCatalog(nothingNewNote(title, plan.existing.len))
     return
 
   if messageDlg(catalogQuestion(title, parsed, plan), mtConfirmation, {mbYes, mbNo},

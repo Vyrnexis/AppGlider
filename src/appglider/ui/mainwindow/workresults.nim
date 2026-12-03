@@ -151,6 +151,7 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
         win.addPage.showPickedFile("", "", "", "", "", error = msg.error)
       else:
         win.failureDialog("Couldn't add the file", msg.error)
+      win.syncSortButton()  # the welcome and toolbar buttons waited for this task
       return
     win.pickedLocalIcon = none(string)
     win.pickedIdentify = false
@@ -174,6 +175,7 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
     win.actionRunning = false
     if msg.error.len > 0:
       win.failureDialog("Couldn't move AppGlider", msg.error)
+      win.syncSortButton()  # the welcome and toolbar buttons waited for this task
       return
     try:
       selfupdate.recordMove(win.settings, msg.source, msg.path, win.settingsPath)

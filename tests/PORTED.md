@@ -7,24 +7,24 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | Metric | Count |
 | --- | ---: |
 | Total Python test cases (`test_*.py`, 35 files) | 917 |
-| `ported` | 554 |
-| `adapted` | 108 |
-| `deferred` (Phase 2/3 GUI) | 229 |
+| `ported` | 557 |
+| `adapted` | 118 |
+| `deferred` (Phase 2/3 GUI) | 216 |
 | `dropped` | 26 |
-| Total Nim test cases (`t*.nim`, 50 files) | 1,285 (1,284 OK, 1 skipped) |
+| Total Nim test cases (`t*.nim`, 51 files) | 1,304 (1,303 OK, 1 skipped) |
 | Nim-specific / standalone module test cases (`tappstatus`, `tbootstrap`, `tcli`, `thtmlscan`, `tpaths`, `tpreferences`, `tqtini`, `trecords`, `tshlex`, `tstorage`, `tsubprocess`, `ttextutil`, `ttransport`) | 215 |
 
 ### Notes
 
 - **GUI-only tests (`deferred`)**: All PySide6 widget, window, dialog, icon picker, App page, and cross-page UX tests are deferred to Phase 2/3 (GUI) rather than dropped.
-- **Window rules without a window**: `tests/tguilogic.nim` (rows, order, menus, App page, tray, checks), `tests/tsettingshelpers.nim` (folders, commands, space used, AppGlider's own files, catalog export), `tests/tworkmessages.nim` (result sentences, notifications, catalog import), `tests/tactionrules.nim` (confirmations, action reports, Update all, error wording, Sort A–Z, pins), `tests/tselfrules.nim` (self-update banner and restart, tray hint, second launch) and `tests/tcheckrules.nim` (scheduled checks, quota guard, offline backoff, update notifications, check-time/failure wording, updates banner and badge build-choice rules) port the rules in `ui/viewlogic.nim`, `ui/notices.nim`, `ui/actionrules.nim`, `ui/selfrules.nim`, `ui/checkrules.nim` and `ui/mainwindow/settingshelpers.nim`. Widget layout, drawing and signal wiring stay `deferred`.
+- **Window rules without a window**: `tests/tguilogic.nim` (rows, order, menus, App page, tray, checks), `tests/tsettingshelpers.nim` (folders, commands, space used, AppGlider's own files, catalog export), `tests/tworkmessages.nim` (result sentences, notifications, catalog import), `tests/tactionrules.nim` (confirmations, action reports, Update all, error wording, Sort A–Z, pins), `tests/tselfrules.nim` (self-update banner and restart, tray hint, second launch), `tests/tpagedetails.nim` (the App page's What's new and Versions panels, Roll back) and `tests/tcheckrules.nim` (scheduled checks, quota guard, offline backoff, update notifications, check-time/failure wording, updates banner and badge build-choice rules) port the rules in `ui/viewlogic.nim`, `ui/notices.nim`, `ui/actionrules.nim`, `ui/selfrules.nim`, `ui/checkrules.nim`, `ui/pagedetails.nim` and `ui/mainwindow/settingshelpers.nim`. Widget layout, drawing and signal wiring stay `deferred`.
 - **Skipped Nim tests**: `tests/tplace.nim` skips 1 test (`"real unsquashfs extraction when squashfs-tools is installed"`) when `squashfs-tools` (`unsquashfs`/`mksquashfs`) is not installed on the host (29 OK, 1 skipped). It is the only skipped test.
 - **Split library suites**: `tests/tlibrary.nim` (141 tests) was split to mirror `src/appglider/install/`: `tests/tlibregistry.nim` (17), `tests/tlibcatalog.nim` (30), `tests/tlibshortcuts.nim` (28), `tests/tliblaunch.nim` (18), `tests/tlibsweep.nim` (7), `tests/tlibinstall.nim` (23), and `tests/tlibcommands.nim` (18).
 - **Nim-specific test suites**: Beyond direct ports of Python tests, the Nim suite includes dedicated unit tests for Nim-only or standalone modules: `tests/tappstatus.nim` (21), `tests/tbootstrap.nim` (4), `tests/tcli.nim` (29), `tests/thtmlscan.nim` (10), `tests/tpaths.nim` (5), `tests/tpreferences.nim` (30), `tests/tqtini.nim` (21), `tests/trecords.nim` (11), `tests/tshlex.nim` (12), `tests/tstorage.nim` (3), `tests/tsubprocess.nim` (20), `tests/ttextutil.nim` (8), and `tests/ttransport.nim` (41).
 
 ### Nim Test Counts
 
-Actual counts from `bash scripts/test.sh` (50 files, 1,284 OK, 0 failed, 1 skipped):
+Actual counts from `bash scripts/test.sh` (51 files, 1,303 OK, 0 failed, 1 skipped):
 
 | Nim Test File | Total | OK | Skipped |
 | --- | ---: | ---: | ---: |
@@ -40,7 +40,7 @@ Actual counts from `bash scripts/test.sh` (50 files, 1,284 OK, 0 failed, 1 skipp
 | `tests/tcontrast.nim` | 11 | 11 | 0 |
 | `tests/tdesktopentry.nim` | 25 | 25 | 0 |
 | `tests/tdownload.nim` | 42 | 42 | 0 |
-| `tests/tguilogic.nim` | 61 | 61 | 0 |
+| `tests/tguilogic.nim` | 66 | 66 | 0 |
 | `tests/thooks.nim` | 21 | 21 | 0 |
 | `tests/thtmlscan.nim` | 10 | 10 | 0 |
 | `tests/thttp.nim` | 83 | 83 | 0 |
@@ -57,6 +57,7 @@ Actual counts from `bash scripts/test.sh` (50 files, 1,284 OK, 0 failed, 1 skipp
 | `tests/tmanual.nim` | 33 | 33 | 0 |
 | `tests/tmoves.nim` | 6 | 6 | 0 |
 | `tests/tnotes.nim` | 35 | 35 | 0 |
+| `tests/tpagedetails.nim` | 12 | 12 | 0 |
 | `tests/tpages.nim` | 35 | 35 | 0 |
 | `tests/tpaths.nim` | 5 | 5 | 0 |
 | `tests/tplace.nim` | 30 | 29 | 1 |
@@ -67,7 +68,7 @@ Actual counts from `bash scripts/test.sh` (50 files, 1,284 OK, 0 failed, 1 skipp
 | `tests/treleaseinfo.nim` | 50 | 50 | 0 |
 | `tests/tselfupdate.nim` | 66 | 66 | 0 |
 | `tests/tselfrules.nim` | 27 | 27 | 0 |
-| `tests/tsettingshelpers.nim` | 34 | 34 | 0 |
+| `tests/tsettingshelpers.nim` | 36 | 36 | 0 |
 | `tests/tshlex.nim` | 12 | 12 | 0 |
 | `tests/tshortcuts.nim` | 60 | 60 | 0 |
 | `tests/tstatus.nim` | 12 | 12 | 0 |
@@ -85,7 +86,7 @@ Actual counts from `bash scripts/test.sh` (50 files, 1,284 OK, 0 failed, 1 skipp
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `test_add_settings_ux.py` | 33 | 2 | 2 | 29 | 0 | `tests/tsettingshelpers.nim` |
 | `test_app.py` | 3 | 1 | 2 | 0 | 0 | `tests/tinstance.nim`, `tests/tsettingshelpers.nim` |
-| `test_app_page.py` | 69 | 7 | 12 | 50 | 0 | `tests/tactionrules.nim`, `tests/tguilogic.nim`, `tests/tnotes.nim` |
+| `test_app_page.py` | 69 | 8 | 18 | 43 | 0 | `tests/tactionrules.nim`, `tests/tguilogic.nim`, `tests/tnotes.nim`, `tests/tpagedetails.nim` |
 | `test_build_docs.py` | 15 | 0 | 0 | 0 | 15 | — |
 | `test_builds.py` | 10 | 10 | 0 | 0 | 0 | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibcatalog.nim`, `tests/treleaseinfo.nim` |
 | `test_catalog_address.py` | 18 | 11 | 4 | 3 | 0 | `tests/tcatalogfile.nim`, `tests/thttp.nim`, `tests/tworkmessages.nim` |
@@ -98,7 +99,7 @@ Actual counts from `bash scripts/test.sh` (50 files, 1,284 OK, 0 failed, 1 skipp
 | `test_error_messages.py` | 11 | 11 | 0 | 0 | 0 | `tests/tactionrules.nim`, `tests/thttp.nim` |
 | `test_file_flow.py` | 12 | 7 | 2 | 3 | 0 | `tests/tguilogic.nim`, `tests/tmanual.nim`, `tests/tplace.nim` |
 | `test_github_status.py` | 8 | 8 | 0 | 0 | 0 | `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tstatus.nim` |
-| `test_gui.py` | 126 | 34 | 33 | 59 | 0 | `tests/tactionrules.nim`, `tests/tappstatus.nim`, `tests/tcheckrules.nim`, `tests/tguilogic.nim`, `tests/tpreferences.nim`, `tests/tsettingshelpers.nim`, `tests/tworkmessages.nim` |
+| `test_gui.py` | 126 | 35 | 34 | 57 | 0 | `tests/tactionrules.nim`, `tests/tappstatus.nim`, `tests/tcheckrules.nim`, `tests/tguilogic.nim`, `tests/tpreferences.nim`, `tests/tsettingshelpers.nim`, `tests/tworkmessages.nim` |
 | `test_icon_picker.py` | 6 | 0 | 0 | 6 | 0 | — |
 | `test_icons.py` | 25 | 24 | 0 | 1 | 0 | `tests/ticons.nim`, `tests/tlibshortcuts.nim` |
 | `test_install_commands.py` | 27 | 25 | 2 | 0 | 0 | `tests/thooks.nim`, `tests/tlibcommands.nim`, `tests/tworkmessages.nim` |
@@ -115,9 +116,9 @@ Actual counts from `bash scripts/test.sh` (50 files, 1,284 OK, 0 failed, 1 skipp
 | `test_release_info.py` | 42 | 42 | 0 | 0 | 0 | `tests/tassets.nim`, `tests/thttp.nim`, `tests/tpages.nim`, `tests/treleaseinfo.nim` |
 | `test_releases.py` | 33 | 32 | 0 | 0 | 1 | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/thttp.nim`, `tests/tpages.nim`, `tests/tversions.nim` |
 | `test_repositories.py` | 44 | 14 | 4 | 26 | 0 | `tests/tcatalog.nim`, `tests/tlibcatalog.nim`, `tests/tsettingshelpers.nim`, `tests/tworkmessages.nim` |
-| `test_self_update.py` | 92 | 57 | 25 | 10 | 0 | `tests/tcheckrules.nim`, `tests/tguilogic.nim`, `tests/tinstance.nim`, `tests/tselfrules.nim`, `tests/tselfupdate.nim`, `tests/tsettingshelpers.nim`, `tests/tworkmessages.nim` |
+| `test_self_update.py` | 92 | 57 | 26 | 9 | 0 | `tests/tcheckrules.nim`, `tests/tguilogic.nim`, `tests/tinstance.nim`, `tests/tselfrules.nim`, `tests/tselfupdate.nim`, `tests/tsettingshelpers.nim`, `tests/tworkmessages.nim` |
 | `test_update_all.py` | 3 | 3 | 0 | 0 | 0 | `tests/tupdateall.nim` |
-| `test_window_ux.py` | 28 | 5 | 10 | 13 | 0 | `tests/tactionrules.nim`, `tests/tcheckrules.nim`, `tests/tguilogic.nim`, `tests/tselfrules.nim`, `tests/tworkmessages.nim` |
+| `test_window_ux.py` | 28 | 6 | 12 | 10 | 0 | `tests/tactionrules.nim`, `tests/tcheckrules.nim`, `tests/tguilogic.nim`, `tests/tselfrules.nim`, `tests/tworkmessages.nim` |
 
 ## Detailed Breakdown by Python Test File
 
@@ -209,10 +210,10 @@ Actual counts from `bash scripts/test.sh` (50 files, 1,284 OK, 0 failed, 1 skipp
 | `AppPageTests.test_forget_hint_matches_what_is_deleted` | `adapted` | `tests/tguilogic.nim` | Other hint wording |
 | `AppPageTests.test_checking_label_follows_the_running_check_after_switching_apps` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_focus_moves_to_remove_when_the_focused_uninstall_button_disappears` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_versions_show_the_installed_copy_the_previous_copy_and_their_size` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_stable_and_preview_versions_and_the_check_time_come_from_the_release_info` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_whats_new_shows_the_offered_release_with_its_date_size_and_link` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_missing_notes_say_so_and_still_link_to_the_release` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
+| `AppPageTests.test_versions_show_the_installed_copy_the_previous_copy_and_their_size` | `adapted` | `tests/tpagedetails.nim` | The panel's lines and tooltips; the widgets are not shown |
+| `AppPageTests.test_stable_and_preview_versions_and_the_check_time_come_from_the_release_info` | `adapted` | `tests/tpagedetails.nim` | The panel's lines and check time; the widgets are not shown |
+| `AppPageTests.test_whats_new_shows_the_offered_release_with_its_date_size_and_link` | `adapted` | `tests/tpagedetails.nim` | Heading, date, size, checksum words and link address; the click is not run |
+| `AppPageTests.test_missing_notes_say_so_and_still_link_to_the_release` | `adapted` | `tests/tpagedetails.nim` | The wording and link address, without the widgets |
 | `AppPageTests.test_notes_never_show_a_local_image` | `ported` | `tests/tnotes.nim` |  |
 | `AppPageTests.test_html_in_notes_never_hides_the_rest` | `ported` | `tests/tnotes.nim` |  |
 | `AppPageTests.test_a_stray_backtick_does_not_protect_tags_in_later_paragraphs` | `ported` | `tests/tnotes.nim` |  |
@@ -233,10 +234,10 @@ Actual counts from `bash scripts/test.sh` (50 files, 1,284 OK, 0 failed, 1 skipp
 | `AppPageTests.test_preference_texts_are_plain_and_the_build_value_is_in_the_control` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_a_refused_pin_resets_the_switch` | `adapted` | `tests/tactionrules.nim` | The refusal and the hint texts; the switch is not asserted |
 | `AppPageTests.test_saved_launch_options_say_so_under_the_field` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_failures_note_is_red_offline_is_muted_and_a_missing_file_shows_its_path` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_roll_back_is_a_link_on_the_previous_copy_line` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
+| `AppPageTests.test_failures_note_is_red_offline_is_muted_and_a_missing_file_shows_its_path` | `adapted` | `tests/tpagedetails.nim` | The note, whether it is a failure, the old path and Manage's removal; colour is not read |
+| `AppPageTests.test_roll_back_is_a_link_on_the_previous_copy_line` | `adapted` | `tests/tpagedetails.nim` | Where Roll back shows, when it waits and its hint |
 | `AppPageTests.test_a_manual_app_keeps_roll_back_in_manage_with_its_own_hints` | `adapted` | `tests/tguilogic.nim` | Other hint wording |
-| `AppPageTests.test_the_helpers_format_dates_sizes_versions_and_links` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
+| `AppPageTests.test_the_helpers_format_dates_sizes_versions_and_links` | `ported` | `tests/tpagedetails.nim` |  |
 | `AppPageTests.test_the_result_of_a_check_arrives_in_the_labels` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `ControlTests.test_a_switch_toggles_with_space_and_the_mouse_and_paints_in_both_states` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `ControlTests.test_a_segmented_control_is_exclusive_and_reports_only_user_changes` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
@@ -452,7 +453,7 @@ Actual counts from `bash scripts/test.sh` (50 files, 1,284 OK, 0 failed, 1 skipp
 
 | Test Case | Status | Nim Test File(s) | Notes |
 | --- | --- | --- | --- |
-| `LibraryTests.test_empty_library_shows_a_welcome_with_add_and_import` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_empty_library_shows_a_welcome_with_add_and_import` | `adapted` | `tests/tguilogic.nim` | When the welcome shows and its wording; the buttons are not pressed |
 | `LibraryTests.test_appglider_identity_and_icon` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_entry_point_uses_appglider_identity` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_close_hides_to_tray_and_activation_restores_window` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
@@ -538,8 +539,8 @@ Actual counts from `bash scripts/test.sh` (50 files, 1,284 OK, 0 failed, 1 skipp
 | `LibraryTests.test_a_row_shows_its_result_while_other_checks_still_run` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_refresh_only_checks_installed_apps_and_respects_release_preferences` | `adapted` | `tests/tguilogic.nim` | Targets and row results; force flags and controls not asserted |
 | `LibraryTests.test_card_preference_changes_offers_and_count_without_installing` | `ported` | `tests/tguilogic.nim` |  |
-| `LibraryTests.test_preferred_window_size_is_limited_to_the_screen` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_window_size_is_remembered_between_launches` | `adapted` | `tests/tsettingshelpers.nim` | Saved as "width,height" under window/nim-rect, limited to the minimum size |
+| `LibraryTests.test_preferred_window_size_is_limited_to_the_screen` | `ported` | `tests/tsettingshelpers.nim` |  |
+| `LibraryTests.test_window_size_is_remembered_between_launches` | `adapted` | `tests/tsettingshelpers.nim` | Saved as "width,height" under window/nim-rect, restored within the screen and the minimum size |
 | `LibraryTests.test_failed_refresh_retains_badges_and_shows_last_checked_without_dialog` | `ported` | `tests/tguilogic.nim` |  |
 | `LibraryTests.test_install_rechecks_an_uninstalled_app_after_a_cached_preview_failure` | `adapted` | `tests/tguilogic.nim` | No cached release is reused; the install itself is not run |
 | `LibraryTests.test_closing_cancels_background_refresh_without_installation_prompt` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
@@ -1130,7 +1131,7 @@ Actual counts from `bash scripts/test.sh` (50 files, 1,284 OK, 0 failed, 1 skipp
 | `WaitingForTheLockTests.test_after_the_timeout_it_wakes_the_running_instance_and_gives_up` | `adapted` | `tests/tinstance.nim` | Adapted from QLocalSocket lock-wait to POSIX socket in tinstance.nim |
 | `WaitingForTheLockTests.test_a_quiet_start_does_not_wake_it_even_after_the_timeout` | `adapted` | `tests/tinstance.nim` | Adapted from QLocalSocket lock-wait to POSIX socket in tinstance.nim |
 | `WaitingForTheLockTests.test_the_flag_chooses_the_waiting_acquire` | `adapted` | `tests/tinstance.nim` | Adapted from QLocalSocket lock-wait to POSIX socket in tinstance.nim |
-| `WindowTests.test_nothing_shows_before_a_check` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
+| `WindowTests.test_nothing_shows_before_a_check` | `adapted` | `tests/tguilogic.nim` | No banner and "Not checked yet"; the Settings widgets are not read |
 | `WindowTests.test_a_newer_release_shows_the_banner_above_the_updates_banner` | `adapted` | `tests/tselfrules.nim` | Banner words, button and notes link; order and opening the page are not run |
 | `WindowTests.test_banner_also_shows_on_the_updates_page_and_keeps_the_original_tag` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_without_an_appimage_the_button_opens_the_releases_page` | `adapted` | `tests/tguilogic.nim` | Button label, hint and address; opening the browser is not run |
@@ -1199,15 +1200,15 @@ Actual counts from `bash scripts/test.sh` (50 files, 1,284 OK, 0 failed, 1 skipp
 | `MessageTests.test_a_bad_checksum_says_what_was_kept` | `ported` | `tests/tworkmessages.nim` |  |
 | `MessageTests.test_a_second_launch_that_cannot_wake_the_first_is_reported` | `ported` | `tests/tselfrules.nim` |  |
 | `WindowBehaviourTests.test_the_banner_offers_choose_build_when_only_choices_wait` | `adapted` | `tests/tcheckrules.nim` | Banner text and Choose build label rules |
-| `WindowBehaviourTests.test_check_for_updates_stays_enabled_with_no_apps_installed` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
+| `WindowBehaviourTests.test_check_for_updates_stays_enabled_with_no_apps_installed` | `adapted` | `tests/tguilogic.nim` | The button's tooltip; the Nim window has no F5 shortcut to name |
 | `WindowBehaviourTests.test_escape_clears_a_search_before_anything_else` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `WindowBehaviourTests.test_busy_controls_say_to_wait` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `WindowBehaviourTests.test_a_tray_message_says_what_happened` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `WindowBehaviourTests.test_the_first_hide_to_the_tray_explains_itself_once` | `adapted` | `tests/tselfrules.nim` | The wording and showing once; sending the notification is not run |
 | `WindowBehaviourTests.test_a_launch_says_so_without_the_log_path` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `WindowBehaviourTests.test_failed_checks_are_named_in_the_footer` | `adapted` | `tests/tcheckrules.nim` | checkOutcome naming failed apps and reasons; reported via NoticeBanner in Nim |
-| `WindowBehaviourTests.test_an_installed_app_without_a_version_shows_a_dash` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
-| `WelcomeTests.test_the_welcome_hides_what_has_nothing_to_act_on` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
+| `WindowBehaviourTests.test_an_installed_app_without_a_version_shows_a_dash` | `ported` | `tests/tguilogic.nim` |  |
+| `WelcomeTests.test_the_welcome_hides_what_has_nothing_to_act_on` | `adapted` | `tests/tguilogic.nim` | Which toolbar controls show, and the button wording |
 | `AppRowTests.test_version_and_chip_render_as_plain_text` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `AppRowTests.test_ampersand_in_app_name_is_escaped_only_on_the_button` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `AppRowTests.test_launch_action_tooltip_matches_enabled_state` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |

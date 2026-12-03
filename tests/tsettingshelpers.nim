@@ -209,6 +209,19 @@ suite "install commands":
       check lib.installCommands.after == "echo hi"
 
 suite "window size":
+  test "the preferred window size is limited to the screen":
+    check fitSize(1040, 816, 1366, 728) == (1040, 655)
+    check fitSize(1040, 816, 1024, 700) == (921, 630)
+    check fitSize(1040, 816, 2560, 1400) == (1040, 816)
+    check startWindowSize("", some((width: 1366, height: 728))) == (1040, 655)
+    check startWindowSize("") == (1040, 816)
+
+  test "a saved size is restored within the screen and never below the minimum":
+    check startWindowSize("1800,1200", some((width: 1366, height: 728))) == (1366, 728)
+    check startWindowSize("900,600", some((width: 1366, height: 728))) == (900, 600)
+    check startWindowSize("1800,1200", some((width: 800, height: 500))) == (860, 560)
+    check startWindowSize("", some((width: 800, height: 500))) == (860, 560)
+
   test "the window size is remembered between launches":
     withTempRoot dir:
       var settings = initQtIni()

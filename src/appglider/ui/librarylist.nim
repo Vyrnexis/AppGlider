@@ -14,6 +14,7 @@ const
   PrimaryBtnH* = 30'f32
   OverflowBtnW* = 30'f32
   OverflowBtnH* = 30'f32
+  VersionW = 104'f32
 
 type
   RowActionEvent* = proc(row: RowItem)
@@ -93,6 +94,7 @@ proc setRows*(l: LibraryList, rows: seq[RowItem], reorderable: bool, emptyMsg: s
   l.rows = rows
   l.reorderable = reorderable
   l.emptyMessage = emptyMsg
+  l.hint = ""
   if l.selectedRow >= l.rows.len:
     l.selectedRow = if l.rows.len > 0: l.rows.high else: -1
   if l.hoverRow >= l.rows.len:
@@ -131,6 +133,22 @@ proc rowGeometry(l: LibraryList, idx: int): tuple[rowR, handleR, primaryR, overf
   let primaryR = rectF(overflowR.x - 8 - btnW, y + floor((RowHeight - PrimaryBtnH) / 2),
                        btnW, PrimaryBtnH)
   (rowR, handleR, primaryR, overflowR)
+
+proc chipWidth(status: AppStatus, textWidth: float32): float32 =
+  let widest = if status.state == "busy": 260'f32 else: 180'f32
+  min(max(ceil(textWidth) + 20'f32, 74'f32), widest)
+
+proc versionRect(l: LibraryList, idx: int, chipW: float32): RectF =
+  let (rowR, _, primaryR, _) = l.rowGeometry(idx)
+  rectF(primaryR.x - 12 - chipW - 12 - VersionW, rowR.y, VersionW, RowHeight)
+
+proc versionHint(l: LibraryList, idx: int, x, y: float32): string =
+  ## What the pointer's row says about its version, when it is over it.
+  if idx notin 0 ..< l.rows.len or not l.canMeasure: return ""
+  let status = l.rows[idx].status
+  let chipW = chipWidth(status, l.measure(status.text, font(DefaultFamily, 12'f32)).w)
+  if l.versionRect(idx, chipW).contains(pointF(x, y)): rowVersionTooltip(l.rows[idx])
+  else: ""
 
 proc hitTestRow(l: LibraryList, x, y: float32): tuple[idx: int, part: RowHitKind] =
   if x < 1 or x >= l.contentWidth - 1 or y < 1 or y >= l.height - 1:
@@ -203,6 +221,7 @@ method doMouseMove*(l: LibraryList, shift: ShiftState, x, y: float32) =
     procCall doMouseMove(Container(l), shift, x, y)
     return
   let (idx, part) = l.hitTestRow(x, y)
+  l.hint = l.versionHint(idx, x, y)
   if idx != l.hoverRow or part != l.hoverPart:
     l.hoverRow = idx
     l.hoverPart = part
@@ -400,9 +419,7 @@ method paint*(l: LibraryList, c: Canvas) =
     let chipColorHex = stateColorHex(at, row.status.state)
     let chipFg = stateColor(at, row.status.state)
     let chipBg = blendedBg(chipColorHex, rowBgHex, 0.14)
-    let measuredChipW = ceil(c.measureText(chipTxt, chipFont).w) + 20'f32
-    let chipMaxW = if row.status.state == "busy": 260'f32 else: 180'f32
-    let chipW = min(max(measuredChipW, 74'f32), chipMaxW)
+    let chipW = chipWidth(row.status, c.measureText(chipTxt, chipFont).w)
     let chipH = 24'f32
     let chipR = rectF(primaryR.x - 12 - chipW, rowR.y + floor((RowHeight - chipH) / 2),
                       chipW, chipH)
@@ -411,8 +428,7 @@ method paint*(l: LibraryList, c: Canvas) =
 
     # Installed version
     let verTxt = rowVersionText(row)
-    let verW = 104'f32
-    let verR = rectF(chipR.x - 12 - verW, rowR.y, verW, RowHeight)
+    let verR = l.versionRect(idx, chipW)
     c.textRect(verTxt, verFont, verR, at.muted, taRight, vaCenter)
 
     # Name (+ gold ★ when pinned) and 1-line muted subtitle
