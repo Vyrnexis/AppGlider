@@ -1,6 +1,6 @@
 ## Command-line interface for AppGlider.
 
-import std/[cmdline, options, strutils, tables]
+import std/[options, strutils, tables]
 import appglider/[bootstrap, version]
 import appglider/core/[catalog, qtini]
 import appglider/github/[assets, http]
@@ -374,4 +374,5 @@ proc runCliMain*(args: openArray[string]): int =
   runCli(args, lib)
 
 when isMainModule:
+  import std/cmdline
   quit(runCliMain(commandLineParams()))
