@@ -1004,6 +1004,39 @@ suite "launch":
       discard lib.forceClose(app, 0.1)
     check process.running
 
+  test "running apps are found in one pass and exited launches are reaped":
+    let installed = e.install("1.0.0")
+    # A real program inside the app's own folder, launched the way AppGlider launches apps.
+    let sleeper = parentDir(installed.path) / "sleep"
+    copyFile(findExe("sleep"), sleeper)
+    setFilePermissions(sleeper, {fpUserRead, fpUserWrite, fpUserExec})
+    let pid = spawnProcess(@[sleeper, "60"], @[], e.root, e.root / "sleep.log")
+    var reaped = false
+    defer:
+      if not reaped:
+        discard kill(Pid(pid), SIGKILL)
+        var status: cint
+        discard waitpid(Pid(pid), status, 0)
+    lib.trackProcess(app.id, pid)
+    let other = App(id: "not-installed", name: "Other", repo: "owner/other")
+    var deadline = epochTime() + 5
+    while app.id notin lib.runningApps([app, other]) and epochTime() < deadline: sleep(20)
+    let scansBefore = procScans
+    let found = lib.runningApps([app, other])
+    check found == [app.id].toHashSet
+    check procScans - scansBefore == 1
+    check lib.launchedApps() == @[app.id]
+    check kill(Pid(pid), SIGKILL) == 0
+    deadline = epochTime() + 5
+    while lib.launchedApps().len > 0 and epochTime() < deadline:
+      discard lib.runningApps([app])  # reaps the launch once it has exited
+      sleep(20)
+    reaped = lib.launchedApps().len == 0
+    check reaped
+    check lib.runningApps([app, other]).len == 0
+    var status: cint
+    check waitpid(Pid(pid), status, WNOHANG) == -1  # no zombie left behind
+
 suite "cleanup":
   setup:
     let e = newLibEnv(fake)

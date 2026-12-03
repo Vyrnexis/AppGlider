@@ -369,7 +369,7 @@ proc main(): int =
   let mainForm = newMainWindow()
   if opts.demo:
     mainForm.statusMap = demoStatuses
-    mainForm.runningIds = demoRunning
+    mainForm.demoRunning = demoRunning
   mainForm.configureMainWindow(lib, settings, confPath, appTheme)
   if opts.demo:
     mainForm.setSidebarStatus("Checked 21:56", "GitHub 49/60")

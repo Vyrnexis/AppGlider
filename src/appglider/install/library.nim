@@ -594,6 +594,23 @@ proc appRunning*(lib: Library, app: App): bool =
 
 proc reapProcesses*(lib: Library)
 
+proc runningApps*(lib: Library, apps: openArray[App]): HashSet[string] =
+  ## The ids of `apps` with any AppImage AppGlider installed for them running, however
+  ## started, found in one pass over /proc. Launched apps that have exited are reaped first.
+  lib.reapProcesses()
+  result = initHashSet[string]()
+  var idOf = initTable[string, string]()  # app folder -> app id
+  var roots: seq[string]
+  for app in apps:
+    let root = lib.appFolder(app)
+    if root.len > 0 and root notin idOf:
+      idOf[root] = app.id
+      roots.add root
+  if roots.len == 0:
+    return
+  for root in runningRoots(roots):
+    result.incl idOf[root]
+
 proc forceClose*(lib: Library, app: App, grace = ForceCloseGraceSeconds): bool =
   ## Closes every process of the app, killing what has not closed after `grace` seconds.
   ## Returns true when nothing of the app is left running.

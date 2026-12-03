@@ -27,6 +27,11 @@ const
   PrimaryBtnH* = 30'f32
   OverflowBtnW* = 30'f32
   OverflowBtnH* = 30'f32
+  RunScanShownMs = 2_000  ## how often running apps are looked up while the window is shown
+  RunScanHiddenMs = 5_000  ## the same while it is hidden to the tray
+  LaunchGraceSeconds = 10.0
+    ## how long a fresh launch counts as running before a scan sees it (terminal apps
+    ## start through the desktop, so their AppImage appears a little later)
 
 type
   NavPage* = enum
@@ -60,6 +65,16 @@ type
   RepoLookupJob = object
     lib: Library
     app: App
+
+  RunningScanJob = object
+    lib: Library
+    apps: seq[App]
+    gen: int
+
+  RunningScanMsg = object
+    gen: int
+    ids: HashSet[string]
+    failed: bool
 
   CatalogFetchJob = object
     lib: Library
@@ -935,6 +950,14 @@ proc setRows*(l: LibraryList, rows: seq[RowItem], reorderable: bool, emptyMsg: s
   l.syncScrollbar()
   l.invalidate()
 
+proc updateRow*(l: LibraryList, row: RowItem) =
+  ## Replaces the shown row of the same app, if it is shown, and repaints.
+  for item in l.rows.mitems:
+    if item.app.id == row.app.id:
+      item = row
+      l.invalidate()
+      return
+
 proc clearIconCache*(l: LibraryList) =
   l.iconCache.clear()
   l.iconTried.clear()
@@ -1349,7 +1372,14 @@ form MainWindow:
   var allRows: seq[RowItem]
   var pinnedIds: HashSet[string]
   var customOrderIds: seq[string]
-  var runningIds: HashSet[string]
+  var demoRunning: HashSet[string]  ## shown as running in demo mode, never cleared
+  var scannedRunning: HashSet[string]  ## installed apps the last scan found running
+  var launchedAt: Table[string, MonoTime]  ## when each recent launch from here started
+  var runScanThread: Thread[RunningScanJob]
+  var runScanStarted: bool = false
+  var runScanGen: int = 0
+  var runScanAgain: bool = false
+  var runScanTimer: Timer
   var statusMap: Table[string, StatusInputs]
   var progressMap: Table[string, Option[int]]
   var transferMap: Table[string, string]
@@ -1396,7 +1426,7 @@ form MainWindow:
   var trayIconPath: string
   var trayUpdateIconPath: string
   var trayHasUpdates: bool = false
-  var trayAppsKey: seq[string]
+  var trayAppsKey: seq[string]  ## id|name|update|path of each installed row in the tray menu
   var notifier: Notifier
   var dbusTimer: Timer
   var checkTimer: Timer
@@ -1631,6 +1661,7 @@ form MainWindow:
     )
 
   proc launchApp(self: MainWindow, row: RowItem)
+  proc startRunningScan(self: MainWindow, fromTimer = false)
 
   proc syncTrayMenu(self: MainWindow) =
     if self.trayIcon == nil or not self.trayIcon.available:
@@ -1661,14 +1692,16 @@ form MainWindow:
       self.trayUpdateItem.setEnabled(updCount > 0 and not busy)
 
     if self.trayAppsMenu != nil:
+      # Cheap key first: icon lookups read files, so they run only when the menu changes.
+      # Icon changes clear `trayAppsKey` to force a rebuild.
       var key: seq[string]
       var installedRows: seq[RowItem]
       for r in self.allRows:
         if r.installed.isSome:
           installedRows.add r
           let hasUpd = r.status.mode == "update"
-          let ico = if self.lib != nil: self.lib.iconPath(r.app) else: ""
-          key.add r.app.id & "|" & r.app.name & "|" & (if hasUpd: "1" else: "0") & "|" & ico
+          key.add r.app.id & "|" & r.app.name & "|" & (if hasUpd: "1" else: "0") & "|" &
+                  r.installed.get.path
       if key != self.trayAppsKey:
         self.trayAppsKey = key
         self.trayIcon.clearChildren(self.trayAppsMenu)
@@ -1683,39 +1716,43 @@ form MainWindow:
           discard self.trayIcon.addItem(self.trayAppsMenu, label, proc() =
             win.launchApp(itemRow), iconPath = ico)
 
+  proc buildRow(self: MainWindow, app: App): RowItem =
+    ## One library row from the current status, progress and running state.
+    let inputs = self.statusMap.getOrDefault(app.id)
+    let isRun = app.id in self.demoRunning or
+                (inputs.installed.isSome and app.id in self.scannedRunning)
+    var st = appStatus(
+      app,
+      inputs.installed,
+      inputs.release,
+      inputs.error,
+      inputs.info,
+      inputs.refreshing,
+      inputs.refreshError,
+      inputs.working,
+      inputs.missing,
+      running = isRun,
+      progress = self.progressMap.getOrDefault(app.id),
+    )
+    if st.state == "busy":
+      let td = self.transferMap.getOrDefault(app.id)
+      if td.len > 0:
+        st.text &= " · " & td
+    let hasPrev = previousCopy(inputs.installed).isSome
+    RowItem(
+      app: app,
+      installed: inputs.installed,
+      status: st,
+      pinned: app.id in self.pinnedIds,
+      running: isRun,
+      hasPrevious: hasPrev,
+    )
+
   proc rebuildRows(self: MainWindow) =
     let ordered = orderApps(self.allApps, self.pinnedIds, self.customOrderIds)
     var rows: seq[RowItem]
     for app in ordered:
-      let inputs = self.statusMap.getOrDefault(app.id)
-      let isRun = app.id in self.runningIds or
-                  (self.lib != nil and inputs.installed.isSome and self.lib.appRunning(app))
-      var st = appStatus(
-        app,
-        inputs.installed,
-        inputs.release,
-        inputs.error,
-        inputs.info,
-        inputs.refreshing,
-        inputs.refreshError,
-        inputs.working,
-        inputs.missing,
-        running = isRun,
-        progress = self.progressMap.getOrDefault(app.id),
-      )
-      if st.state == "busy":
-        let td = self.transferMap.getOrDefault(app.id)
-        if td.len > 0:
-          st.text &= " · " & td
-      let hasPrev = previousCopy(inputs.installed).isSome
-      rows.add RowItem(
-        app: app,
-        installed: inputs.installed,
-        status: st,
-        pinned: app.id in self.pinnedIds,
-        running: isRun,
-        hasPrevious: hasPrev,
-      )
+      rows.add self.buildRow(app)
     self.allRows = rows
 
     let updCount = updatesCount(self.allRows)
@@ -1760,6 +1797,32 @@ form MainWindow:
         "No installed apps yet."
     self.libraryList.setRows(visibleRows, reorderOk, emptyMsg)
     self.syncOpenAppPage()
+
+  proc refreshRow(self: MainWindow, appId: string) =
+    ## Repaints one app's row after a change that only touches that row (such as download
+    ## progress). Rebuilds everything when the change could move the row in or out of the
+    ## current filter or change the counts.
+    var idx = -1
+    for i, r in self.allRows:
+      if r.app.id == appId:
+        idx = i
+        break
+    if idx < 0:
+      self.rebuildRows()
+      return
+    let old = self.allRows[idx]
+    let row = self.buildRow(old.app)
+    let filter = if self.activePage == npUpdates: lfUpdates else: self.activeFilter
+    let query = self.searchEdit.text
+    if row.status.state != old.status.state or row.status.mode != old.status.mode or
+        row.installed.isSome != old.installed.isSome or row.running != old.running or
+        filterRows([row], filter, query).len != filterRows([old], filter, query).len:
+      self.rebuildRows()
+      return
+    self.allRows[idx] = row
+    self.libraryList.updateRow(row)
+    if self.activeView == avApp and self.openAppId == appId:
+      self.syncOpenAppPage()
 
   proc loadFromLibrary(self: MainWindow) =
     if self.lib == nil: return
@@ -1836,8 +1899,10 @@ form MainWindow:
     if self.lib != nil and row.installed.isSome:
       try:
         discard self.lib.launch(row.app, row.installed.get)
-        self.runningIds.incl row.app.id
+        self.scannedRunning.incl row.app.id
+        self.launchedAt[row.app.id] = getMonoTime()
         self.rebuildRows()
+        self.startRunningScan()
       except CatchableError as e:
         let hint = fuseExplanation(e.msg)
         if hint.isSome:
@@ -1971,6 +2036,64 @@ form MainWindow:
 # ------------------------------------------------ background workers & wiring
 
 var gActiveWindow: MainWindow
+
+proc onRunningScan(msg: RunningScanMsg) {.nimcall.} =
+  let win = gActiveWindow
+  # A result whose thread `stopBackgroundWork` already joined, or that a newer scan replaced.
+  if win == nil or not win.runScanStarted or msg.gen != win.runScanGen: return
+  joinThread(win.runScanThread)  # the worker has posted its last message and is returning
+  win.runScanStarted = false
+  if not msg.failed:
+    var ids = msg.ids
+    let now = getMonoTime()
+    var expired: seq[string]
+    for appId, at in win.launchedAt:
+      if appId in ids or (now - at).inMilliseconds > int64(LaunchGraceSeconds * 1000):
+        expired.add appId
+      else:
+        ids.incl appId
+    for appId in expired:
+      win.launchedAt.del appId
+    if ids != win.scannedRunning:
+      win.scannedRunning = ids
+      win.rebuildRows()
+  if win.runScanAgain:
+    win.runScanAgain = false
+    win.startRunningScan()
+
+proc runningScanWorker(job: RunningScanJob) {.thread.} =
+  var msg = RunningScanMsg(gen: job.gen)
+  {.cast(gcsafe).}:
+    try:
+      msg.ids = job.lib.runningApps(job.apps)
+    except CatchableError:
+      msg.failed = true
+  runOnUi(msg, onRunningScan)
+
+proc startRunningScan(self: MainWindow, fromTimer = false) =
+  ## Looks up which installed apps are running on a worker; `onRunningScan` applies the
+  ## result. A timer tick while a scan runs is skipped; any other request runs once the
+  ## current scan is done.
+  let win = self
+  if win.lib == nil or win.quitting: return
+  if win.runScanStarted:
+    if not fromTimer: win.runScanAgain = true
+    return
+  var apps: seq[App]
+  for r in win.allRows:
+    if r.installed.isSome and r.app.id notin win.demoRunning:
+      apps.add r.app
+  if apps.len == 0:
+    win.lib.reapProcesses()  # a launch of an app uninstalled since may still need reaping
+    win.launchedAt.clear()
+    if win.scannedRunning.len > 0:
+      win.scannedRunning.clear()
+      win.rebuildRows()
+    return
+  inc win.runScanGen
+  createThread(win.runScanThread, runningScanWorker,
+               RunningScanJob(lib: win.lib, apps: apps, gen: win.runScanGen))
+  win.runScanStarted = true
 
 proc onCheckResult(msg: CheckResultMsg) {.nimcall.} =
   let win = gActiveWindow
@@ -2383,7 +2506,7 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
         win.transferMap[msg.appId] = msg.transferDetail
       else:
         win.transferMap.del(msg.appId)
-      win.rebuildRows()
+      win.refreshRow(msg.appId)
       return
     win.workingAppId = ""
     win.progressMap.del(msg.appId)
@@ -2496,7 +2619,7 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
           win.transferMap[msg.appId] = msg.transferDetail
         else:
           win.transferMap.del(msg.appId)
-        win.rebuildRows()
+        win.refreshRow(msg.appId)
       return
     win.updatingAll = false
     win.workingAppId = ""
@@ -2956,7 +3079,9 @@ proc openRowOverflowMenu(win: MainWindow, row: RowItem, formX, formY: float32) =
           let note =
             if r.app.manual: manual.removeFileApp(targetWin.lib, r.app)
             else: targetWin.lib.remove(r.app)
+          targetWin.launchedAt.del r.app.id
           targetWin.loadFromLibrary()
+          targetWin.startRunningScan()
           targetWin.showNotice("Uninstalled " & r.app.name & "." &
                                (if note.len > 0: " " & note else: ""))
         except CatchableError as e:
@@ -3016,6 +3141,13 @@ proc startRefresh*(win: MainWindow, force = true) =
   win.checkThreadStarted = true
 
 proc stopBackgroundWork*(win: MainWindow) =
+  if win.runScanTimer != nil:
+    win.runScanTimer.free()
+    win.runScanTimer = nil
+  win.runScanAgain = false
+  if win.runScanStarted:
+    joinThread(win.runScanThread)
+    win.runScanStarted = false
   if win.workCancel != nil:
     win.workCancel.cancel()
   if win.workThreadStarted:
@@ -3475,8 +3607,8 @@ proc wirePageCallbacks(win: MainWindow) =
       if win.lib == nil: return
       try:
         discard win.lib.forceClose(app)
-        win.runningIds.excl app.id
-        win.rebuildRows()
+        win.launchedAt.del app.id
+        win.startRunningScan()
         win.showNotice("Closed " & app.name & ".")
       except CatchableError as e:
         win.showNotice(e.msg),
@@ -3486,8 +3618,9 @@ proc wirePageCallbacks(win: MainWindow) =
         let note =
           if app.manual: manual.removeFileApp(win.lib, app)
           else: win.lib.remove(app)
-        win.runningIds.excl app.id
+        win.launchedAt.del app.id
         win.loadFromLibrary()
+        win.startRunningScan()
         if app.manual:
           win.openAppId = ""
           win.setActiveView(avLibrary)
@@ -3851,6 +3984,28 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
       win.startRefresh(force = false)
   autoCheck.enabled = checkIntervalHours(win.settings) > 0
   win.checkTimer = autoCheck
+
+  # Running apps: looked up every few seconds, also while hidden (the tray menu launches
+  # them), less often then.
+  let runScan = newTimer(win, interval = if win.visible: RunScanShownMs else: RunScanHiddenMs)
+  runScan.onTimer = proc(_: Timer) =
+    win.startRunningScan(fromTimer = true)
+  runScan.enabled = true
+  win.runScanTimer = runScan
+  let shownHandler = win.onShow
+  win.onShow = proc(sender: Control) =
+    if shownHandler != nil: shownHandler(sender)
+    if win.runScanTimer != nil: win.runScanTimer.interval = RunScanShownMs
+    win.startRunningScan()
+  let hiddenHandler = win.onHide
+  win.onHide = proc(sender: Control) =
+    if hiddenHandler != nil: hiddenHandler(sender)
+    if win.runScanTimer != nil: win.runScanTimer.interval = RunScanHiddenMs
+  let activateHandler = win.onActivate
+  win.onActivate = proc(sender: Control) =
+    if activateHandler != nil: activateHandler(sender)
+    win.startRunningScan()
+  win.startRunningScan()
 
   # Run a non-forced startup check shortly after the window opens (reusing fresh cache).
   let startupCheck = newTimer(win, interval = 300)
