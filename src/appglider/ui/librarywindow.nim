@@ -2247,6 +2247,32 @@ proc startSelfUpdateDownload*(win: MainWindow)
 proc stopBackgroundWork*(win: MainWindow)
 proc workBusy(win: MainWindow): bool
 
+proc updateSelfShortcuts(win: MainWindow, targetPath: string): seq[string] =
+  ## Updates AppGlider's launcher shortcut and autostart entry (if enabled) to
+  ## point at `targetPath`, returning any non-fatal warning messages.
+  let shortcuts = win.lib.shortcuts
+  try:
+    discard shortcuts.createLauncherShortcut([targetPath])
+  except CatchableError as e:
+    result.add "The menu shortcut was not updated: " & e.msg
+  try:
+    if shortcuts.autostartEnabled:
+      discard shortcuts.enableAutostart([targetPath])
+  except CatchableError as e:
+    result.add "The login entry was not updated: " & e.msg
+
+proc restartIntoImage(win: MainWindow, targetPath: string) =
+  ## Spawns `targetPath` with `--after-update` in a clean environment and exits
+  ## this instance. Raises on spawn failure so callers can report context.
+  var environment: seq[(string, string)]
+  for key, value in cleanEnvironment().pairs:
+    environment.add (key, value)
+  discard spawnProcess(@[targetPath, AfterUpdateFlag], environment,
+                       parentDir(targetPath), "/dev/null")
+  win.quitting = true
+  win.stopBackgroundWork()
+  Application.terminate()
+
 proc onSelfDownloadResult(msg: SelfDownloadResultMsg) {.nimcall.} =
   let win = gActiveWindow
   if win == nil: return
@@ -2268,29 +2294,12 @@ proc onSelfDownloadResult(msg: SelfDownloadResultMsg) {.nimcall.} =
   if msg.downloaded.isSome and win.lib != nil:
     let done = msg.downloaded.get
     selfupdate.record(win.settings, done, win.settingsPath)
-    let shortcuts = win.lib.shortcuts
+    discard win.updateSelfShortcuts(done.new)
     try:
-      discard shortcuts.createLauncherShortcut([done.new])
-    except CatchableError:
-      discard
-    try:
-      if shortcuts.autostartEnabled:
-        discard shortcuts.enableAutostart([done.new])
-    except CatchableError:
-      discard
-    var environment: seq[(string, string)]
-    for key, value in cleanEnvironment().pairs:
-      environment.add (key, value)
-    try:
-      discard spawnProcess(@[done.new, AfterUpdateFlag], environment,
-                           parentDir(done.new), "/dev/null")
+      win.restartIntoImage(done.new)
     except CatchableError as e:
       win.showNotice("Downloaded AppGlider " & done.version &
                      ", but could not restart: " & e.msg)
-      return
-    win.quitting = true
-    win.stopBackgroundWork()
-    Application.terminate()
 
 proc selfDownloadWorker(job: SelfDownloadJob) {.thread.} =
   {.cast(gcsafe).}:
@@ -2323,19 +2332,11 @@ proc selfDownloadWorker(job: SelfDownloadJob) {.thread.} =
 proc startSelfUpdateDownload*(win: MainWindow) =
   if win.selfUpdating or win.lib == nil: return
   if win.selfUpdateReadyPath.len > 0 and fileExists(win.selfUpdateReadyPath):
-    var environment: seq[(string, string)]
-    for key, value in cleanEnvironment().pairs:
-      environment.add (key, value)
     try:
-      discard spawnProcess(@[win.selfUpdateReadyPath, AfterUpdateFlag], environment,
-                           parentDir(win.selfUpdateReadyPath), "/dev/null")
-      win.quitting = true
-      win.stopBackgroundWork()
-      Application.terminate()
-      return
+      win.restartIntoImage(win.selfUpdateReadyPath)
     except CatchableError as e:
       win.showNotice("Could not restart into updated AppGlider: " & e.msg)
-      return
+    return
   let img = selfupdate.runningImage()
   if img.isNone or not selfupdate.canReplace(img.get) or win.selfUpdateState.tag.len == 0:
     let target =
@@ -2418,8 +2419,7 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
       let rowOpt = win.findRowById(msg.appId)
       if rowOpt.isSome:
         let app = rowOpt.get.app
-        let curIcon = win.lib.iconPath(app)
-        if curIcon.len == 0 or curIcon == win.lib.defaultIcon:
+        if win.lib.usesDefaultIcon(app):
           var extracted = none(string)
           try:
             extracted = place.describeAppImage(msg.installed.get.path).icon
@@ -3180,8 +3180,7 @@ proc startBatchIconFetch(win: MainWindow) =
   var missing: seq[App]
   for app in win.allApps:
     if not app.manual:
-      let cur = win.lib.iconPath(app)
-      if cur.len == 0 or cur == win.lib.defaultIcon:
+      if win.lib.usesDefaultIcon(app):
         missing.add app
   if missing.len == 0:
     win.settingsPage.showCatalogNote("Every GitHub app in your library already has an icon.")
@@ -3406,29 +3405,12 @@ proc moveSelf(win: MainWindow) =
         "The copy of AppGlider in " & folder & " is running. Close it first.")
     let placed = placeAppImage(image, folder, replace = true)
     selfupdate.recordMove(win.settings, image, placed, win.settingsPath)
-    var problems: seq[string]
-    let shortcuts = win.lib.shortcuts
-    try:
-      discard shortcuts.createLauncherShortcut([placed])
-    except CatchableError as e:
-      problems.add "The menu shortcut was not updated: " & e.msg
-    try:
-      if shortcuts.autostartEnabled:
-        discard shortcuts.enableAutostart([placed])
-    except CatchableError as e:
-      problems.add "The login entry was not updated: " & e.msg
+    let problems = win.updateSelfShortcuts(placed)
     if problems.len > 0:
       showMessage(problems.join(" "))
-    var environment: seq[(string, string)]
-    for key, value in cleanEnvironment().pairs:
-      environment.add (key, value)
-    discard spawnProcess(@[placed, AfterUpdateFlag], environment, folder, "/dev/null")
+    win.restartIntoImage(placed)
   except CatchableError as e:
     showMessage("Couldn't move AppGlider: " & e.msg)
-    return
-  win.quitting = true
-  win.stopBackgroundWork()
-  Application.terminate()
 
 proc wirePageCallbacks(win: MainWindow) =
   win.appPage.callbacks = AppPageCallbacks(
@@ -3549,11 +3531,11 @@ proc wirePageCallbacks(win: MainWindow) =
       let targetApp = app
       let dlg = newOpenDialog(win)
       dlg.title = "Choose icon for " & targetApp.name
-      dlg.filters = @[("Images", "png;svg;jpg;jpeg;webp;ico"), ("All files", "*")]
+      dlg.filters = @[("Images", "png;svg;jpg;jpeg;webp;ico;bmp;gif"), ("All files", "*")]
       dlg.execute(proc(ok: bool, files: seq[string]) =
         if not ok or files.len == 0: return
         try:
-          let png = icons.normaliseIcon(readFile(files[0]))
+          let png = icons.normaliseUserIcon(readFile(files[0]))
           win.applyAppIconPng(targetApp, some(png))
           win.showNotice("Updated icon for " & targetApp.name & ".")
         except CatchableError as e:
@@ -3642,19 +3624,18 @@ proc wirePageCallbacks(win: MainWindow) =
         win.rebuildRows()
         win.showNotice("Added " & app.name & " to library.")
         if iconPng.isNone:
-          let curIcon = win.lib.iconPath(app)
-          if curIcon.len == 0 or curIcon == win.lib.defaultIcon:
+          if win.lib.usesDefaultIcon(app):
             win.startIconDiscovery(app, interactive = false)
       except CatchableError as e:
         win.addPage.showRepoLookup("", "", "", "", error = e.msg),
     onChooseRepoIcon: proc() =
       let dlg = newOpenDialog(win)
       dlg.title = "Choose icon"
-      dlg.filters = @[("Images", "png;svg;jpg;jpeg;webp;ico"), ("All files", "*")]
+      dlg.filters = @[("Images", "png;svg;jpg;jpeg;webp;ico;bmp;gif"), ("All files", "*")]
       dlg.execute(proc(ok: bool, files: seq[string]) =
         if not ok or files.len == 0: return
         try:
-          let png = icons.normaliseIcon(readFile(files[0]))
+          let png = icons.normaliseUserIcon(readFile(files[0]))
           win.addPage.setCustomRepoIcon(extractFilename(files[0]), png)
         except CatchableError as e:
           win.showNotice("Could not use that image: " & e.msg)),

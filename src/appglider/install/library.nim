@@ -643,13 +643,67 @@ proc writeIcon*(lib: Library, app: App, png: string) =
   lib.inject("icon", directory / (app.id & ".png"))
   atomicBytes(directory / (app.id & ".png"), png)
 
-proc setIcon*(lib: Library, app: App, data: Option[string]) =
-  ## Saves a picture as the app's icon; none restores AppGlider's own.
-  let png = normaliseIcon(if data.isSome: data.get else: readFile(lib.defaultIcon))
-  libLocked(lib):
-    if app notin lib.apps:
-      raise newException(ValueError, "This repository is not in the library.")
-    lib.writeIcon(app, png)
+proc usesDefaultIcon*(lib: Library, app: App): bool =
+  ## True when `app` currently has no custom or bundled icon of its own — either
+  ## `iconPath(app)` is empty / `defaultIcon`, or its saved icon copy has the
+  ## exact bytes of `defaultIcon` (as written by `writeShortcut` on install).
+  let path = lib.iconPath(app)
+  if path.len == 0 or path == lib.defaultIcon:
+    return true
+  if lib.defaultIcon.len == 0 or not fileExists(lib.defaultIcon) or not fileExists(path):
+    return false
+  try:
+    getFileSize(path) == getFileSize(lib.defaultIcon) and
+      readFile(path) == readFile(lib.defaultIcon)
+  except OSError, IOError:
+    false
+
+proc refreshOwnedShortcut(lib: Library, app: App): bool =
+  ## Rewrites the app's menu entry when it is installed and has a shortcut of ours.
+  ## Returns true when a shortcut was rewritten. The lock is held by the caller.
+  let recs = lib.records
+  if app.id notin recs: return false
+  let installed = recs[app.id]
+  let shortcut = lib.shortcutFile(app)
+  if not (installed.managed and isFile(installed.path) and ownedShortcut(shortcut)):
+    return false
+  discard lib.owned(app, installed.path)
+  discard lib.writeMenuEntry(app, installed.path)
+  result = true
+
+proc setIcon*(lib: Library, app: App, data: Option[string], refreshDatabase = true) =
+  ## Saves a picture as the app's icon; none removes any custom icon so `iconPath`
+  ## falls back to the app's bundled icon or AppGlider's default. When the app is
+  ## installed and has a menu shortcut of ours, rewrites the shortcut so the desktop
+  ## menu reflects the new icon.
+  var shortcutUpdated = false
+  if data.isNone:
+    libLocked(lib):
+      if app notin lib.apps:
+        raise newException(ValueError, "This repository is not in the library.")
+      let directory = lib.dataDir / "icons"
+      if isLink(directory):
+        raise newException(ValueError, "The icon folder is a symbolic link; it was left untouched.")
+      let target = directory / (app.id & ".png")
+      if isLink(target):
+        raise newException(ValueError, "The icon file is a symbolic link; it was left untouched.")
+      discard tryRemoveFile(target)
+      try:
+        shortcutUpdated = lib.refreshOwnedShortcut(app)
+      except OSError, IOError, ValueError:
+        discard
+  else:
+    let png = normaliseIcon(data.get)
+    libLocked(lib):
+      if app notin lib.apps:
+        raise newException(ValueError, "This repository is not in the library.")
+      lib.writeIcon(app, png)
+      try:
+        shortcutUpdated = lib.refreshOwnedShortcut(app)
+      except OSError, IOError, ValueError:
+        discard
+  if shortcutUpdated and refreshDatabase:
+    lib.updateDesktopDatabase()
 
 # --- repositories ------------------------------------------------------------------------
 

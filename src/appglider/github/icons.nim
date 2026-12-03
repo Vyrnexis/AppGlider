@@ -487,6 +487,32 @@ proc fitSize(w, h, bound: int): tuple[w, h: int] =
   else:
     (max(1, int(round(w.float * bound.float / h.float))), bound)
 
+proc shrinkAndEncode(surface: var ptr Surface): string =
+  if surface.w <= 0 or surface.h <= 0 or max(int(surface.w), int(surface.h)) > MaxIconDimension:
+    raise newException(ValueError, "Icon dimensions must be between 1 and 4096 pixels.")
+  # Raster icons are only ever shrunk, never enlarged.
+  if max(int(surface.w), int(surface.h)) > TargetIconSize:
+    let (tw, th) = fitSize(int(surface.w), int(surface.h), TargetIconSize)
+    if surface.format != PIXELFORMAT_RGBA32:
+      let rgba = convertSurface(surface, PIXELFORMAT_RGBA32)
+      if rgba == nil:
+        raise newException(ValueError, "The icon image could not be read.")
+      destroySurface(surface)
+      surface = rgba
+    while int(surface.w) div 2 >= tw and int(surface.h) div 2 >= th:
+      let half = scaleSurface(surface, surface.w div 2, surface.h div 2, SCALEMODE_LINEAR)
+      if half == nil:
+        raise newException(ValueError, "The icon image could not be read.")
+      destroySurface(surface)
+      surface = half
+    if int(surface.w) != tw or int(surface.h) != th:
+      let scaled = scaleSurface(surface, cint(tw), cint(th), SCALEMODE_LINEAR)
+      if scaled == nil:
+        raise newException(ValueError, "The icon image could not be read.")
+      destroySurface(surface)
+      surface = scaled
+  encodePng(surface)
+
 proc normaliseIcon*(data: string): string =
   ## Validates a PNG or SVG icon and converts it into a bounded PNG.
   ## SVGs scale losslessly to 512 px; raster PNGs are only shrunk, never enlarged.
@@ -534,6 +560,7 @@ proc normaliseIcon*(data: string): string =
       raise newException(ValueError, "The icon image could not be read.")
     if surface.w <= 0 or surface.h <= 0:
       raise newException(ValueError, "Icon dimensions must be between 1 and 4096 pixels.")
+    return encodePng(surface)
   else:
     if data.len < 24 or not data.startsWith(PngMagic) or data[12 ..< 16] != "IHDR":
       raise newException(ValueError, "Icon dimensions must be between 1 and 4096 pixels.")
@@ -549,33 +576,36 @@ proc normaliseIcon*(data: string): string =
     discard closeIO(pngIo)
     if surface == nil:
       raise newException(ValueError, "The icon image could not be read.")
-    if surface.w <= 0 or surface.h <= 0 or max(int(surface.w), int(surface.h)) > MaxIconDimension:
-      raise newException(ValueError, "Icon dimensions must be between 1 and 4096 pixels.")
-    # Raster icons are only ever shrunk, never enlarged.
-    if max(int(surface.w), int(surface.h)) > TargetIconSize:
-      let (tw, th) = fitSize(int(surface.w), int(surface.h), TargetIconSize)
-      if surface.format != PIXELFORMAT_RGBA32:
-        let rgba = convertSurface(surface, PIXELFORMAT_RGBA32)
-        if rgba == nil:
-          raise newException(ValueError, "The icon image could not be read.")
-        destroySurface(surface)
-        surface = rgba
-      # Halve first, then one final linear step: a single bilinear step over more than
-      # 2x skips source pixels and aliases, where Qt's smooth scaling averages them.
-      while int(surface.w) div 2 >= tw and int(surface.h) div 2 >= th:
-        let half = scaleSurface(surface, surface.w div 2, surface.h div 2, SCALEMODE_LINEAR)
-        if half == nil:
-          raise newException(ValueError, "The icon image could not be read.")
-        destroySurface(surface)
-        surface = half
-      if int(surface.w) != tw or int(surface.h) != th:
-        let scaled = scaleSurface(surface, cint(tw), cint(th), SCALEMODE_LINEAR)
-        if scaled == nil:
-          raise newException(ValueError, "The icon image could not be read.")
-        destroySurface(surface)
-        surface = scaled
+    return shrinkAndEncode(surface)
 
-  encodePng(surface)
+proc normaliseUserIcon*(data: string): string =
+  ## Normalises a locally chosen user icon (PNG, SVG, JPG, BMP, ICO, GIF, WebP) to PNG.
+  if data.len == 0 or data.len > MaxIconBytes:
+    raise newException(ValueError, "Choose an image smaller than 2 MiB.")
+  let probeIo = ioFromConstMem(unsafeAddr data[0], csize_t(data.len))
+  if probeIo == nil:
+    raise newException(ValueError, "The icon image could not be read.")
+  let isPng = img.isPNG(probeIo)
+  var isSvg = false
+  if not isPng:
+    discard seekIO(probeIo, 0, IO_SEEK_SET)
+    isSvg = img.isSVG(probeIo)
+  discard closeIO(probeIo)
+  if isPng or isSvg:
+    return normaliseIcon(data)
+
+  var surface: ptr Surface = nil
+  defer:
+    if surface != nil:
+      destroySurface(surface)
+  let io = ioFromConstMem(unsafeAddr data[0], csize_t(data.len))
+  if io == nil:
+    raise newException(ValueError, "The icon image could not be read.")
+  surface = img.load_IO(io, false)
+  discard closeIO(io)
+  if surface == nil:
+    raise newException(ValueError, "Choose a valid PNG, SVG, JPG, BMP, or ICO image.")
+  shrinkAndEncode(surface)
 
 # ------------------------------------------------------- path & word rules
 

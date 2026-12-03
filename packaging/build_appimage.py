@@ -177,6 +177,34 @@ def main() -> None:
             link_path.symlink_to(soname)
             print(f"Bundled {soname} ({dst_lib.stat().st_size / 1024:.0f} KB)")
 
+        # Bundle unsquashfs (if present on the build host) plus any non-core compression libs
+        # so embedded AppImage icon & metadata extraction works without host squashfs-tools.
+        unsquashfs = shutil.which("unsquashfs")
+        if unsquashfs:
+            dst_unsquash = bindir / "unsquashfs"
+            shutil.copy2(Path(unsquashfs).resolve(), dst_unsquash)
+            dst_unsquash.chmod(0o755)
+            strip_if_available(dst_unsquash)
+            print(f"Bundled unsquashfs ({dst_unsquash.stat().st_size / 1024:.0f} KB)")
+            ldd_out = subprocess.check_output(["ldd", str(dst_unsquash)], text=True)
+            core_prefixes = ("libc.so", "libm.so", "libpthread.so", "libdl.so", "librt.so",
+                             "libgcc_s.so", "ld-linux", "libz.so", "liblzma.so", "libzstd.so")
+            for line in ldd_out.splitlines():
+                if "=>" not in line:
+                    continue
+                soname = line.split("=>", 1)[0].strip()
+                rest = line.split("=>", 1)[1].strip().split()
+                if not rest or not rest[0].startswith("/"):
+                    continue
+                if soname.startswith(core_prefixes):
+                    continue
+                dst_dep = libdir / soname
+                if not dst_dep.exists():
+                    shutil.copy2(Path(rest[0]).resolve(), dst_dep)
+                    dst_dep.chmod(0o755)
+                    strip_if_available(dst_dep)
+                    print(f"Bundled {soname} for unsquashfs ({dst_dep.stat().st_size / 1024:.0f} KB)")
+
         output = ROOT / "dist"
         output.mkdir(exist_ok=True)
         image = output / f"AppGlider-{version}-x86_64.AppImage"

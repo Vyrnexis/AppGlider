@@ -2114,6 +2114,9 @@ suite "icons (test_icons)":
     expect ValueError:
       again.setIcon(item, some("not an image"))
     check readFile(path) == original
+    lib.setIcon(item, none(string))
+    check not fileExists(path)
+    check lib.iconPath(item) == lib.defaultIcon
     lib.removeRepository(item.id)
     check not fileExists(path)
 
@@ -2128,6 +2131,24 @@ suite "icons (test_icons)":
       lib.setIcon(item, some(svg))
     check lib.iconPath(item) == lib.defaultIcon
     check listed(e.root / "outside", "").len == 0
+
+  test "changing or resetting an icon refreshes an installed app's menu shortcut":
+    let e2 = newLibEnv(fake)
+    defer: e2.close()
+    let lib2 = e2.lib
+    discard e2.install("1.0.0")
+    let shortcut = lib2.desktopDir / ("appglider-" & app.id & ".desktop")
+    check fileExists(shortcut)
+    lib2.setIcon(app, some(svg), refreshDatabase = false)
+    let customPath = lib2.iconPath(app)
+    let customBytes = readFile(customPath)
+    check ("Icon=" & customPath) in readFile(shortcut)
+    check not lib2.usesDefaultIcon(app)
+    lib2.setIcon(app, none(string), refreshDatabase = false)
+    check ("Icon=" & customPath) in readFile(shortcut)
+    check readFile(customPath) != customBytes
+    check readFile(customPath) == readFile(lib2.defaultIcon)
+    check lib2.usesDefaultIcon(app)
 
 suite "review regressions":
   test "lazy client is created on demand over cacheDir and freed cleanly":
