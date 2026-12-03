@@ -13,7 +13,8 @@
 ## handshake, and each read. Plain http exists only in test builds.
 
 import std/[httpcore, monotimes, nativesockets, net, os, posix, strutils, tables, times]
-from std/openssl import SSL_pending
+from std/openssl import DLLUtilName, ERR_peek_last_error, ErrClearError,
+  SSL_get_verify_result, SSL_in_init, SSL_pending, X509_V_OK
 
 when defined(nimDisableCertificateValidation):
   {.error: "AppGlider must not be built without certificate validation.".}
@@ -93,6 +94,39 @@ proc threadSslContext(): SslContext =
 
 proc elapsedMs(since: MonoTime): int = int((getMonoTime() - since).inMilliseconds)
 
+# --------------------------------------------------------------- tls errors
+
+# std/net words an SslError with ERR_error_string(code, nil), which writes into
+# one buffer shared by the whole process, so the text can come out torn when
+# several threads fail at once. The texts here come from OpenSSL's constant
+# strings or are written into a buffer of the caller's own.
+proc X509_verify_cert_error_string(code: clong): cstring
+  {.cdecl, dynlib: DLLUtilName, importc.}
+proc ERR_error_string_n(code: culong, buf: cstring, len: csize_t)
+  {.cdecl, dynlib: DLLUtilName, importc.}
+
+proc queuedTlsError(fallback = "The secure connection could not be set up."): string =
+  ## The newest entry of this thread's OpenSSL error queue (std/net only looks at
+  ## it, so it is still there), or `fallback` when there is none.
+  let code = ERR_peek_last_error()
+  if code == 0: return fallback
+  var buf: array[256, char]
+  let text = cast[cstring](addr buf[0])
+  ERR_error_string_n(code, text, csize_t(buf.len))
+  $text
+
+proc handshakeError(socket: Socket): string =
+  ## Why setting up TLS on `socket` failed. Must be called before it is closed.
+  if socket.isSsl and socket.sslHandle != nil:
+    let verdict = SSL_get_verify_result(socket.sslHandle)
+    if verdict != X509_V_OK:
+      return "certificate verify failed: " &
+             $X509_verify_cert_error_string(clong(verdict))
+    if SSL_in_init(socket.sslHandle) == 0:
+      # The handshake finished, so std/net's check of the host name failed.
+      return "the server's certificate does not match the host name."
+  queuedTlsError()
+
 # --------------------------------------------------------------- connecting
 
 proc setTimeouts(fd: SocketHandle, ms: int) =
@@ -167,10 +201,12 @@ proc open(req: Request): Conn =
     if secure:
       # SNI is sent and the certificate chain and host name are checked here;
       # any failure raises before a byte of the request is sent.
+      ErrClearError()  # nothing left over may explain this connection's failure
       threadSslContext().wrapConnectedSocket(result.socket, handshakeAsClient, req.host)
-  except CatchableError as e:
+  except CatchableError:
+    let reason = handshakeError(result.socket)
     result.socket.close()
-    raise fail("TLS to " & req.host & " failed: " & e.msg,
+    raise fail("TLS to " & req.host & " failed: " & reason,
                elapsedMs(start) >= req.ioTimeoutMs)
 
 proc close(c: var Conn) =
@@ -366,6 +402,9 @@ proc stream*(req: Request, onHead: HeadCallback, onChunk: ChunkCallback): Respon
   defer: conn.close()
   try:
     conn.socket.send(text)
+  except SslError:
+    raise fail("Sending the request failed: " &
+               queuedTlsError("The secure connection was closed."))
   except CatchableError as e:
     raise fail("Sending the request failed: " & e.msg)
   result = conn.readHead()

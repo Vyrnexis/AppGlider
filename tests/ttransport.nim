@@ -3,7 +3,8 @@
 ## (plain http, test builds only) and raw local sockets.
 
 import std/[atomics, httpcore, nativesockets, net, os, posix, strutils, unittest]
-from std/openssl import ERR_clear_error, SSL_accept, SSL_free, SSL_new, SSL_set_fd
+from std/openssl import ERR_clear_error, SSL_accept, SSL_CTX_load_verify_locations,
+  SSL_free, SSL_new, SSL_set_fd
 import appglider/github/transport
 import ./[fakegithub, helpers]
 
@@ -303,16 +304,25 @@ proc tcpAbortOnOverflow(): bool =
     false
 
 proc plainHttpOnce(listenerFd: SocketHandle) {.thread.} =
-  ## Accepts one connection and replies with plain HTTP right away, without
-  ## waiting for a request line (a TLS ClientHello is binary and has no CRLF).
+  ## Accepts one connection and replies with plain HTTP to the first bytes,
+  ## without waiting for a request line (a TLS ClientHello is binary and has no
+  ## CRLF), then waits for the client to hang up so it reads the answer rather
+  ## than a reset.
   var p = TPollfd(fd: cint(listenerFd), events: POLLIN)
   if poll(addr p, 1, 2000) <= 0: return
   var addrBuf: Sockaddr_in
   var addrLen = SockLen(sizeof(addrBuf))
   let client = posix.accept(listenerFd, cast[ptr SockAddr](addr addrBuf), addr addrLen)
   if client != osInvalidSocket:
-    let response = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nplain"
-    discard posix.send(client, response.cstring, response.len, MSG_NOSIGNAL)
+    client.setBlocking(true)
+    var tv = Timeval(tv_sec: posix.Time(10), tv_usec: Suseconds(0))
+    discard setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, addr tv, SockLen(sizeof(tv)))
+    var buf: array[4096, char]
+    if posix.recv(client, addr buf[0], buf.len, 0) > 0:
+      let response = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nplain"
+      discard posix.send(client, response.cstring, response.len, MSG_NOSIGNAL)
+      discard posix.shutdown(client, SHUT_WR)
+      while posix.recv(client, addr buf[0], buf.len, 0) > 0: discard
     client.close()
 
 suite "timeouts":
@@ -390,6 +400,7 @@ suite "timeouts":
     let error = failure(req)
     check error of TransportError
     check TransportError(error[]).timedOut
+    check error.msg == "TLS to 127.0.0.1 failed: The secure connection could not be set up."
     check monoNow() - started < 3
 
   test "TLS to a plain http server fails":
@@ -407,7 +418,7 @@ suite "timeouts":
     let took = monoNow() - started
     require error != nil
     require error of TransportError
-    check "TLS" in error.msg
+    check error.msg.startsWith("TLS to 127.0.0.1 failed: error:")
     check not TransportError(error[]).timedOut
     check took < 0.5
 
@@ -495,6 +506,12 @@ type
     iters: int
     ok: ptr Atomic[int]
     bad: ptr Atomic[int]
+    messages: ptr seq[string]  ## one slot per client thread
+
+  TrustingClientArg = object
+    port: int
+    certPath: cstring
+    hostname: ptr string       ## in: the name to ask for; out: the error message
 
 proc tlsStubServer(arg: TlsStubArg) {.thread.} =
   let ctx = newContext(verifyMode = CVerifyNone,
@@ -523,20 +540,87 @@ proc tlsStubServer(arg: TlsStubArg) {.thread.} =
       SSL_free(ssl)
     fd.close()
 
+proc plainStubServer(arg: TlsStubArg) {.thread.} =
+  ## Answers every ClientHello in plain HTTP, then waits for the client to hang
+  ## up, so that the client always reads the answer rather than a reset.
+  while not arg.stop[].load():
+    var p = TPollfd(fd: cint(arg.listenerFd), events: POLLIN)
+    if poll(addr p, 1, 20) <= 0: continue
+    var addrBuf: Sockaddr_in
+    var addrLen = SockLen(sizeof(addrBuf))
+    let fd = posix.accept(arg.listenerFd, cast[ptr SockAddr](addr addrBuf), addr addrLen)
+    if fd == osInvalidSocket: continue
+    fd.setBlocking(true)
+    var tv = Timeval(tv_sec: posix.Time(10), tv_usec: Suseconds(0))
+    discard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, addr tv, SockLen(sizeof(tv)))
+    var buf: array[4096, char]
+    if posix.recv(fd, addr buf[0], buf.len, 0) > 0:
+      let response = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nplain"
+      discard posix.send(fd, response.cstring, response.len, MSG_NOSIGNAL)
+      discard posix.shutdown(fd, SHUT_WR)
+      while posix.recv(fd, addr buf[0], buf.len, 0) > 0: discard
+    fd.close()
+
+proc tlsRequest(port: int, host = "127.0.0.1"): Request =
+  Request(secure: true, host: host, port: port, target: "/x", meth: "GET",
+          connectTimeoutMs: 10_000, ioTimeoutMs: 10_000, maxBody: -1)  # generous: the suite runs in parallel
+
 proc tlsHandshakeClient(arg: TlsClientArg) {.thread.} =
   for _ in 0 ..< arg.iters:
-    let req = Request(secure: true, host: "127.0.0.1", port: arg.port, target: "/x",
-                      meth: "GET", connectTimeoutMs: 10_000, ioTimeoutMs: 10_000, maxBody: -1)  # generous: the suite runs in parallel
     try:
-      discard stream(req, nil, nil)
+      discard stream(tlsRequest(arg.port), nil, nil)
       discard arg.bad[].fetchAdd(1)
     except TransportError as e:
-      if not e.timedOut and "TLS" in e.msg and "certificate" in e.msg.toLowerAscii:
+      if arg.messages != nil: arg.messages[].add e.msg
+      if not e.timedOut and "TLS" in e.msg:
         discard arg.ok[].fetchAdd(1)
       else:
         discard arg.bad[].fetchAdd(1)
     except CatchableError:
       discard arg.bad[].fetchAdd(1)
+
+proc trustingClient(arg: TrustingClientArg) {.thread.} =
+  ## Trusts the test certificate in this thread's own TLS context, so that only
+  ## the host name check is left to fail.
+  let host = arg.hostname[]
+  try:
+    if SSL_CTX_load_verify_locations(testSslContext().context, arg.certPath, nil) != 1:
+      arg.hostname[] = "the test certificate could not be loaded"
+      return
+    discard stream(tlsRequest(arg.port, host), nil, nil)
+    arg.hostname[] = "no error"
+  except CatchableError as e:
+    arg.hostname[] = e.msg
+
+template withTlsStubs(certVar, portVar: untyped, server: proc, body: untyped) =
+  ## Runs `body` with two stub server threads listening on port `portVar`.
+  withTempRoot dir:
+    let certVar {.inject.} = dir / "cert.pem"
+    let keyPath = dir / "key.pem"
+    writeFile(certVar, TestSelfSignedCert)
+    writeFile(keyPath, TestSelfSignedKey)
+    let listener = newSocket()
+    defer: listener.close()
+    listener.setSockOpt(OptReuseAddr, true)
+    listener.bindAddr(Port(0), "127.0.0.1")
+    listener.listen()
+    listener.getFd().setBlocking(false)
+    let portVar {.inject.} = int(listener.getLocalAddr()[1])
+    var stop: Atomic[bool]
+    var stubs: array[2, Thread[TlsStubArg]]
+    for i in 0 ..< stubs.len:
+      createThread(stubs[i], server, TlsStubArg(
+        listenerFd: listener.getFd(), certPath: certVar.cstring,
+        keyPath: keyPath.cstring, stop: addr stop))
+    defer:
+      stop.store(true)
+      for i in 0 ..< stubs.len:
+        joinThread(stubs[i])
+    body
+
+const SelfSignedMessages = [
+  "TLS to 127.0.0.1 failed: certificate verify failed: self-signed certificate",
+  "TLS to 127.0.0.1 failed: certificate verify failed: self signed certificate"]  # OpenSSL 1.1
 
 suite "sockets and tls":
   test "IPv6 connections preserve the AF_INET6 socket domain":
@@ -577,35 +661,56 @@ suite "sockets and tls":
       seen.add firstCtxs[i]
 
   test "concurrent TLS handshakes across threads verify peers cleanly":
-    withTempRoot dir:
-      let certPath = dir / "cert.pem"
-      let keyPath = dir / "key.pem"
-      writeFile(certPath, TestSelfSignedCert)
-      writeFile(keyPath, TestSelfSignedKey)
-      let server = newSocket()
-      defer: server.close()
-      server.setSockOpt(OptReuseAddr, true)
-      server.bindAddr(Port(0), "127.0.0.1")
-      server.listen()
-      server.getFd().setBlocking(false)
-      let port = int(server.getLocalAddr()[1])
-      var stop: Atomic[bool]
-      var stubs: array[2, Thread[TlsStubArg]]
-      for i in 0 ..< stubs.len:
-        createThread(stubs[i], tlsStubServer, TlsStubArg(
-          listenerFd: server.getFd(), certPath: certPath.cstring,
-          keyPath: keyPath.cstring, stop: addr stop))
+    withTlsStubs(certPath, port, tlsStubServer):
       var ok, bad: Atomic[int]
+      var messages: array[4, seq[string]]
       var workers: array[4, Thread[TlsClientArg]]
       for i in 0 ..< workers.len:
         createThread(workers[i], tlsHandshakeClient, TlsClientArg(
-          port: port, iters: 5, ok: addr ok, bad: addr bad))
+          port: port, iters: 25, ok: addr ok, bad: addr bad, messages: addr messages[i]))
       for i in 0 ..< workers.len:
         joinThread(workers[i])
-      stop.store(true)
-      for i in 0 ..< stubs.len:
-        joinThread(stubs[i])
-      check ok.load() == 20
+      check ok.load() == 100
       check bad.load() == 0
+      for seen in messages:
+        check seen.len == 25
+        for message in seen:
+          check message in SelfSignedMessages
+
+  test "different TLS failures at the same time keep their own clean texts":
+    # Two kinds of failure with texts of different lengths: if they shared a
+    # buffer, one would show up cut or mixed into the other.
+    withTlsStubs(certPath, tlsPort, tlsStubServer):
+      withTlsStubs(plainCertPath, plainPort, plainStubServer):
+        let alone = failure(tlsRequest(plainPort))
+        require alone != nil
+        let plainMessage = alone.msg
+        check plainMessage.startsWith("TLS to 127.0.0.1 failed: error:")
+        check plainMessage.endsWith("wrong version number")
+        var ok, bad: Atomic[int]
+        var messages: array[4, seq[string]]
+        var workers: array[4, Thread[TlsClientArg]]
+        for i in 0 ..< workers.len:
+          createThread(workers[i], tlsHandshakeClient, TlsClientArg(
+            port: (if i mod 2 == 0: tlsPort else: plainPort), iters: 100,
+            ok: addr ok, bad: addr bad, messages: addr messages[i]))
+        for i in 0 ..< workers.len:
+          joinThread(workers[i])
+        check ok.load() == 400
+        check bad.load() == 0
+        for i, seen in messages:
+          check seen.len == 100
+          for message in seen:
+            if i mod 2 == 0: check message in SelfSignedMessages
+            else: check message == plainMessage
+
+  test "a trusted certificate for another host name is refused":
+    withTlsStubs(certPath, port, tlsStubServer):
+      var host = "localhost"  # the certificate lists only 127.0.0.1
+      var client: Thread[TrustingClientArg]
+      createThread(client, trustingClient, TrustingClientArg(
+        port: port, certPath: certPath.cstring, hostname: addr host))
+      joinThread(client)
+      check host == "TLS to localhost failed: the server's certificate does not match the host name."
 
 fake.stopFake()
