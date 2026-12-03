@@ -1289,7 +1289,7 @@ proc commitActive*(lib: Library, app: App, records: var OrderedTable[string, Ins
         if it.id == app.id: (var changed = it; changed.file = nameOf(installed.path); changed)
         else: it))
     lib.saveRecords(records)
-  except Exception:
+  except CatchableError:
     lib.undoMoves(moved)
     if renamed: lib.saveRepositories(known)
     raise
@@ -1387,7 +1387,7 @@ proc prepareInstall(lib: Library, app: App, release: Release): InstallPlan =
       raise newException(ValueError, "The installed file is a symbolic link.")
     result = InstallPlan(root: root, old: old, destination: destination,
                          exists: exists(destination), madeRoot: madeRoot)
-  except Exception:
+  except CatchableError:
     if madeRoot: lib.removeEmptyRoot(root)
     raise
 
@@ -1532,8 +1532,9 @@ proc install*(lib: Library, app: App, release: Release, cancel: CancelToken,
   var warnings: seq[string]
   lib.install(app, release, cancel, progress, warnings)
 
-proc rollback*(lib: Library, app: App) =
+proc rollback*(lib: Library, app: App, cancel: CancelToken = nil) =
   ## Brings back the previous version, which becomes the one a later update can reuse.
+  ## `cancel` only skips or stops the final desktop database refresh; the roll back stays.
   var read = none(DesktopRead)
   try:
     let records = lib.records
@@ -1566,7 +1567,7 @@ proc rollback*(lib: Library, app: App) =
     discard lib.retireFiles(app, installed, retired, addr records)
     lib.shortcuts.saveDesktopMetadata(app, read)
     discard lib.writeMenuEntry(app, old.previous)
-  lib.updateDesktopDatabase()
+  lib.updateDesktopDatabase(cancel)
 
 # --- uninstall ---------------------------------------------------------------------------
 

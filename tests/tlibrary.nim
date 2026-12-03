@@ -1546,6 +1546,21 @@ suite "menu details and launch options (deferred from tshortcuts)":
     withEnv("PATH", e.root / "none"):
       lib.updateDesktopDatabase()  # nothing to run, nothing raised
 
+  test "a cancelled roll back refresh leaves the roll back done":
+    let first = e.install("1.0.0")
+    discard e.install("1.1.0")
+    let tools = e.root / "tools"
+    createDir(tools)
+    let log = e.root / "database.log"
+    discard script(tools, "update-desktop-database", "echo run >> " & quoteShell(log) & "\n")
+    let token = newCancelToken()
+    defer: free(token)
+    token.cancel()
+    withEnv("PATH", tools):
+      lib.rollback(app, token)
+    check lib.records[app.id].path == first.path
+    check not fileExists(log)
+
   test "options persist per app and clear cleanly":
     let path = lib.dataDir / "launch-options.json"
     check lib.launchOptions(app.id) == LaunchOptions()

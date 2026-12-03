@@ -439,6 +439,29 @@ suite "AddFileCommitTests":
       discard env.lib.addFile(app, src, "1.2.0", none(string))
       check fileExists(env.lib.records[app.id].path)
 
+  test "cancelling after the saves only skips the database refresh":
+    withManualEnv true, env:
+      let src = env.source("Sketchpad-1.2.0.AppImage")
+      let app = manualApp("Sketchpad", extractFilename(src))
+      let tools = env.root / "tools"
+      createDir(tools)
+      let log = env.root / "database.log"
+      let tool = tools / "update-desktop-database"
+      writeFile(tool, "#!/bin/sh\necho run >> " & quoteShell(log) & "\n")
+      setFilePermissions(tool, {fpUserRead, fpUserWrite, fpUserExec})
+      let token = newCancelToken()
+      defer: free(token)
+      testWriteMenuEntry = proc (lib: Library, a: App, path: string): string =
+        token.cancel()  # the app is already saved here
+        "Sketchpad"
+      let path = getEnv("PATH")
+      putEnv("PATH", tools)
+      defer: putEnv("PATH", path)
+      check env.lib.addFile(app, src, "1.2.0", none(string), token) == ""
+      check fileExists(env.lib.records[app.id].path)
+      check app in env.lib.apps
+      check not fileExists(log)
+
   test "a failure before the saves leaves nothing":
     withManualEnv true, env:
       let src = env.source("Sketchpad-1.2.0.AppImage")

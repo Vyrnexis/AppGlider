@@ -1416,6 +1416,9 @@ form MainWindow:
   var activeView: ActiveView = avLibrary
   var activeFilter: LibraryFilter = lfAll
   var openAppId: string
+  var notesKey: string  ## app id and source of the notes last parsed for the app page
+  var notesDoc: RichDocument
+  var notesTrunc: bool
   var allApps: seq[App]
   var allRows: seq[RowItem]
   var pinnedIds: HashSet[string]
@@ -1436,6 +1439,7 @@ form MainWindow:
   var selfUpdateVersion: string
   var selfUpdateUrl: string
   var selfUpdateReadyPath: string
+  var selfUpdateReadyVersion: string
   var selfUpdateDismissed: bool = false
   var selfUpdateState: SelfUpdate
   var selfUpdateHint: string = "Not checked yet"
@@ -1695,7 +1699,18 @@ form MainWindow:
       let ch = inp.info.get.choice(app.includePrereleases)
       if ch.isSome and ch.get.release.isSome:
         markdown = ch.get.release.get.notes
-    let (notesDoc, notesTrunc) = releaseNotesDoc(markdown, expanded = false)
+    # The page clips the full notes itself; "more" means more lines than the preview has.
+    # They are parsed again only when they change, not on every refresh or progress tick.
+    let notesKey = app.id & "\0" & markdown
+    let notesChanged = notesKey != self.notesKey
+    if notesChanged:
+      let (doc, capped) = releaseNotesDoc(markdown, expanded = true)
+      self.notesKey = notesKey
+      self.notesDoc = doc
+      self.notesTrunc = capped or
+        (doc.blocks.len > 0 and doc.plainText.countLines > NotesPreviewLines)
+    let notesDoc = self.notesDoc
+    let notesTrunc = self.notesTrunc
     var launchOpts = LaunchOptions()
     if self.lib != nil:
       try:
@@ -1722,6 +1737,7 @@ form MainWindow:
       backLabel = backLabel,
       prevVersion = prevVer,
       latestVersion = latestVer,
+      notesChanged = notesChanged,
     )
 
   proc launchApp(self: MainWindow, row: RowItem)
@@ -2399,7 +2415,9 @@ proc onSelfUpdateResult(msg: SelfUpdateResultMsg) {.nimcall.} =
     tag: msg.tag,
     failed: msg.failed,
   )
-  win.selfUpdateHint = win.selfUpdateState.hint(selfupdate.runningImage())
+  win.selfUpdateHint = win.selfUpdateState.hint(
+    selfupdate.runningImage(),
+    ready = if win.selfUpdateReadyPath.len > 0: win.selfUpdateReadyVersion else: "")
   let newer = win.selfUpdateState.version()
   if newer.len > 0:
     win.selfUpdateVersion = newer
@@ -2568,6 +2586,7 @@ proc startSelfUpdateDownload*(win: MainWindow) =
   win.selfDownloadThreadStarted = true
 
 proc startAppInstall*(win: MainWindow, app: App, isUpdate: bool)
+proc showPage*(win: MainWindow, page: string, settingsSection = 0)
 proc applyAppIconPng(win: MainWindow, app: App, png: Option[string])
 proc startIconDiscovery(win: MainWindow, app: App, interactive = false)
 proc openBuildChoicePicker(win: MainWindow, app: App,
@@ -3060,7 +3079,7 @@ proc workWorker(job: WorkJob) {.thread.} =
       try:
         case job.kind
         of wkRollback:
-          job.lib.rollback(job.app)
+          job.lib.rollback(job.app, job.cancel)
         of wkUninstall:
           msg.note =
             if job.app.manual: manual.removeFileApp(job.lib, job.app)
@@ -3591,6 +3610,7 @@ proc iconFetchWorker(job: IconFetchJob) {.thread.} =
   {.cast(gcsafe).}:
     if job.batch:
       var foundCount = 0
+      var checkedCount = 0
       let client = if job.lib != nil: job.lib.client() else: nil
       if client != nil:
         for app in job.apps:
@@ -3598,6 +3618,7 @@ proc iconFetchWorker(job: IconFetchJob) {.thread.} =
           if client.status.quotaLow(): break
           try:
             let found = icons.discoverIcons(client, app, job.cancel)
+            inc checkedCount
             if found.len > 0:
               inc foundCount
               runOnUi(IconFetchResultMsg(
@@ -3607,10 +3628,10 @@ proc iconFetchWorker(job: IconFetchJob) {.thread.} =
           except Cancelled:
             break
           except CatchableError:
-            discard
+            inc checkedCount
       runOnUi(IconFetchResultMsg(
         batch: true, batchDone: true,
-        batchFound: foundCount, batchTotal: job.apps.len,
+        batchFound: foundCount, batchTotal: checkedCount,
       ), onIconFetchResult)
       return
     try:
@@ -3699,17 +3720,16 @@ proc importEntries(win: MainWindow, parsed: ParsedCatalog, source: string) =
 
 proc confirmCatalogImport(win: MainWindow, parsed: ParsedCatalog, source: string) =
   ## Shows a preview summary of a parsed catalog before adding its new entries.
-  var existing = initHashSet[string]()
-  for app in win.allApps:
-    if not app.manual and app.repo.len > 0:
-      existing.incl app.repo.toLowerAscii()
-  var newEntries: seq[CatalogEntry]
-  var already = 0
-  for entry in parsed.entries:
-    if entry.repo.toLowerAscii() in existing:
-      inc already
-    else:
-      newEntries.add entry
+  if win.lib == nil: return
+  var plan: ImportPlan
+  try:
+    plan = win.lib.planImport(parsed.entries)
+  except CatchableError as e:
+    win.settingsPage.showCatalogNote(
+      "Cannot import " & source & ": " & e.msg, isError = true)
+    return
+  let newEntries = plan.new
+  let already = plan.existing.len
 
   let title = if parsed.name.len > 0: parsed.name else: source
   if newEntries.len == 0:
@@ -3998,11 +4018,9 @@ proc wirePageCallbacks(win: MainWindow) =
       try:
         let args = parseArguments(argsText)
         let env = parseEnvironment(envText)
-        win.lib.setLaunchOptions(
-          app.id,
-          LaunchOptions(arguments: args, environment: env),
-          refreshDatabase = false,
-        )
+        let options = LaunchOptions(arguments: args, environment: env)
+        win.lib.setLaunchOptions(app.id, options, refreshDatabase = false)
+        win.appPage.launchOptionsSaved(options)
         win.showNotice("Saved launch options for " & app.name & ".")
       except CatchableError as e:
         win.showNotice(e.msg),
@@ -4052,9 +4070,7 @@ proc wirePageCallbacks(win: MainWindow) =
       let fname = extractFilename(path)
       if not validFileName(fname):
         continue
-      win.activePage = npAddApp
-      win.addPage.reset()
-      win.setActiveView(avAdd)
+      win.showPage("add")
       win.bringToFront()
       let updInfo = readUpdateInfo(path)
       let repoOpt = githubRepoFromUpdateInfo(updInfo)
@@ -4390,6 +4406,7 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
   let ready = selfupdate.readyUpdate(win.settings, settingsFile = win.settingsPath)
   if ready.isSome:
     win.selfUpdateReadyPath = ready.get.path
+    win.selfUpdateReadyVersion = ready.get.version
     win.selfUpdateVersion = ready.get.version
     win.syncSelfUpdateBanner()
 

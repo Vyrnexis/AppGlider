@@ -66,6 +66,9 @@ type
     danger: bool
     dividers: seq[float32]
 
+  NotesView = ref object of RichView
+    ## Release notes. Its height is set by the page, so the wheel always scrolls the page.
+
   FadeOverlay = ref object of Control
     appTheme: AppTheme
 
@@ -103,7 +106,7 @@ type
     # Left column (hidden for manual apps)
     notesCard: CardPanel
     notesTitle: Label
-    notesView: RichView
+    notesView: NotesView
     notesEmptyLbl: Label
     notesFade: FadeOverlay
     notesToggleLink: LinkControl
@@ -132,6 +135,7 @@ type
     launchOptsLbl, launchOptsHint: Label
     argsLbl, envLbl: Label
     argsEdit, envEdit: Edit
+    loadedArgs, loadedEnv: string  ## the saved launch options the edits were filled from
     saveOptsBtn: AppButton
 
     manageCard: CardPanel
@@ -142,6 +146,10 @@ type
     manualRollbackBtn: AppButton
     removeLbl, removeHint: Label
     removeBtn: AppButton
+
+method doMouseWheel*(r: NotesView, shift: ShiftState, dx, dy: float32,
+                     handled: var bool) =
+  procCall doMouseWheel(Control(r), shift, dx, dy, handled)
 
 # --------------------------------------------------------- small draw helpers
 
@@ -596,7 +604,9 @@ proc initAppPageView*(v: AppPageView, owner: Component = nil) =
   # Left column: WHAT'S NEW
   v.notesCard = newCardPanel(v)
   v.notesTitle = makeSectionLabel(v.notesCard, "WHAT'S NEW")
-  v.notesView = newRichView(v.notesCard)
+  new v.notesView
+  v.notesView.initRichView(v.notesCard)
+  v.notesView.placeControl(v.notesCard, 0, 0, -1, -1)
   v.notesView.hScrollMode = sbmNever
   v.notesView.vScrollMode = sbmNever
   v.notesView.padding = 0'f32
@@ -832,7 +842,8 @@ proc layoutNotesCard(v: AppPageView, colW: float32): float32 =
   v.notesView.setBounds(CardPad, y, innerW, max(v.notesView.height, 40'f32))
   v.notesView.ensureLayout()
   let fullH = max(24'f32, float32(v.notesView.contentH) + 4'f32)
-  let canCollapse = v.notesTruncated or fullH > CollapsedNotesHeight + 8'f32
+  # Only notes taller than the collapsed card can be expanded; anything shorter is shown whole.
+  let canCollapse = fullH > CollapsedNotesHeight + 8'f32
 
   let viewH =
     if canCollapse and not v.notesExpanded: min(fullH, CollapsedNotesHeight)
@@ -1168,12 +1179,20 @@ method doResize*(v: AppPageView) =
 
 # -------------------------------------------------------------------- showApp
 
+proc launchOptionsSaved*(v: AppPageView, options: LaunchOptions) =
+  ## Fills the launch option edits with what was just saved.
+  v.loadedArgs = formatArguments(options)
+  v.loadedEnv = formatEnvironment(options)
+  v.argsEdit.text = v.loadedArgs
+  v.envEdit.text = v.loadedEnv
+
 proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
               notesTruncated: bool, launchOpts: LaunchOptions,
               iconPath: string, backLabel = "Library",
-              prevVersion = "", latestVersion = "") =
+              prevVersion = "", latestVersion = "", notesChanged = true) =
   ## Populates the App details page for `item` and updates visibility and state
-  ## of every section according to `docs/design.md`.
+  ## of every section according to `docs/design.md`. With `notesChanged` false the
+  ## notes already shown are kept, so a refresh does not lay them out again.
   let sameApp = v.hasApp and v.currentItem.app.id == item.app.id
   v.currentItem = item
   v.hasApp = true
@@ -1223,7 +1242,8 @@ proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
 
   # What's new
   v.hasNotes = notesDoc.blocks.len > 0
-  v.notesView.document = notesDoc
+  if notesChanged or not sameApp:
+    v.notesView.document = notesDoc
 
   # Versions
   if isInstalled:
@@ -1258,9 +1278,16 @@ proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
     v.pinSwitch.checked = item.pinned
     v.pinSwitch.enabled = not busy
     v.replaceBtn.enabled = not busy
-    v.argsEdit.text = formatArguments(launchOpts)
+    # Text typed but not saved is kept while the app and its saved value stay the same.
+    let savedArgs = formatArguments(launchOpts)
+    if not sameApp or savedArgs != v.loadedArgs:
+      v.loadedArgs = savedArgs
+      v.argsEdit.text = savedArgs
     v.argsEdit.enabled = not busy
-    v.envEdit.text = formatEnvironment(launchOpts)
+    let savedEnv = formatEnvironment(launchOpts)
+    if not sameApp or savedEnv != v.loadedEnv:
+      v.loadedEnv = savedEnv
+      v.envEdit.text = savedEnv
     v.envEdit.enabled = not busy
     v.saveOptsBtn.enabled = not busy
   finally:

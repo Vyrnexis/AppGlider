@@ -72,12 +72,13 @@ proc writeShortcut(lib: Library, app: App, path: string): string =
       return testWriteMenuEntry(lib, app, path)
   lib.writeMenuEntry(app, path)
 
-proc updateDatabase(lib: Library) =
+proc updateDatabase(lib: Library, cancel: CancelToken) =
+  ## The last, optional step: cancelling skips or stops it and undoes nothing.
   when defined(appgliderTesting):
     if testUpdateDesktopDatabase != nil:
       testUpdateDesktopDatabase(lib)
       return
-  lib.updateDesktopDatabase()
+  lib.updateDesktopDatabase(cancel)
 
 # --- validation, hashing and folder naming ------------------------------------------------
 
@@ -282,7 +283,7 @@ proc addFile*(
       )
       try:
         lib.saveRecords(records)
-      except Exception:
+      except CatchableError:
         lib.saveRepositories(apps)
         raise
       committed = true  # from here the app is in the library; nothing is undone
@@ -300,7 +301,7 @@ proc addFile*(
       except OSError, IOError, ValueError:
         warning.add " Its menu shortcut could not be saved: " & getCurrentExceptionMsg()
     try:
-      updateDatabase(lib)
+      updateDatabase(lib, cancel)
     except OSError, IOError:
       discard
     let hookWarning = runAfter(
@@ -315,7 +316,7 @@ proc addFile*(
     )
     if hookWarning.len > 0 and warnings != nil:
       warnings[].add hookWarning
-  except Exception:
+  except CatchableError:
     if committed:
       raise
     if folder != root:
@@ -438,7 +439,7 @@ proc replaceFile*(
         raise newException(ValueError,
           current.name & " was replaced, but its shortcut could not be saved: " &
           getCurrentExceptionMsg())
-    updateDatabase(lib)
+    updateDatabase(lib, cancel)
     let hookWarning = runAfter(
       lib.installCommands,
       current,
@@ -451,7 +452,7 @@ proc replaceFile*(
     )
     if hookWarning.len > 0 and warnings != nil:
       warnings[].add hookWarning
-  except Exception:
+  except CatchableError:
     if not activated:
       if placed.len > 0:
         discard tryRemoveFile(placed)
