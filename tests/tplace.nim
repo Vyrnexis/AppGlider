@@ -793,6 +793,9 @@ suite "describeAppImage and unsquashfs":
       check errno == ESRCH
       if fileExists(subPidFile):
         let subPid = parseInt(readFile(subPidFile).strip())
+        for _ in 0 ..< 25:
+          if posix.kill(Pid(subPid), 0) != 0: break
+          sleep(20)
         check posix.kill(Pid(subPid), 0) != 0
 
   test "describeAppImage refuses symlinks, directories, missing and non-AppImage files":
