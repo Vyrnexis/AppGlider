@@ -403,6 +403,12 @@ suite "library view model helpers":
     check instRows.len == 5  # installed + missing, excludes appAvail
     check filterRows(rows, lfUpdates, "").len == 2  # appUpd + appBuild
 
+    # An installed app currently updating stays visible in the Updates tab until done
+    var busyUpdRow = rows[0]
+    busyUpdRow.installed = some(Installed(path: "/tmp/a.AppImage", version: some("1.0")))
+    busyUpdRow.status = AppStatus(mode: "cancel", state: "busy", text: "Updating… 42%")
+    check filterRows([busyUpdRow], lfUpdates, "").len == 1
+
     # Query matching by name, description, repo, file (case-insensitive)
     check filterRows(rows, lfAll, "  NOTEPAD ").len == 1
     check filterRows(rows, lfAll, "acme/UPDATER").len == 1

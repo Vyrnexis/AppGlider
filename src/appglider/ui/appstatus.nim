@@ -311,7 +311,9 @@ proc filterRows*(rows: openArray[RowItem], filter: LibraryFilter,
       if row.installed.isNone and row.status.state != "missing":
         continue
     of lfUpdates:
-      if row.status.mode notin ["update", "build"] and row.status.state != "update":
+      let isUpdating = row.status.state == "busy" and row.installed.isSome
+      if row.status.mode notin ["update", "build"] and
+          row.status.state != "update" and not isUpdating:
         continue
     if needle.len > 0:
       if needle notin row.app.name.toLowerAscii and

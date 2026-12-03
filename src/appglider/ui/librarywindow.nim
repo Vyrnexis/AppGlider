@@ -291,6 +291,48 @@ method doMouseUp*(s: SidebarView, button: MouseButton, shift: ShiftState, x, y: 
       s.onGithubStatusClick(s)
   procCall doMouseUp(Control(s), button, shift, x, y)
 
+proc drawSidebarIcon(c: Canvas, idx: int, cx, cy: float32, col: Color) =
+  ## Draws crisp 14x14 geometric vector icons mathematically centered on (cx, cy).
+  const sw = 1.6'f32
+  case idx
+  of 0:
+    # Library: 2x2 rounded grid
+    const s = 5.2'f32
+    const g = 2.4'f32
+    let x0 = cx - s - g / 2
+    let y0 = cy - s - g / 2
+    let x1 = cx + g / 2
+    let y1 = cy + g / 2
+    c.strokeRoundRect(rectF(x0, y0, s, s), 1.5'f32, col, sw)
+    c.strokeRoundRect(rectF(x1, y0, s, s), 1.5'f32, col, sw)
+    c.strokeRoundRect(rectF(x0, y1, s, s), 1.5'f32, col, sw)
+    c.strokeRoundRect(rectF(x1, y1, s, s), 1.5'f32, col, sw)
+  of 1:
+    # Updates: downward arrow into a clean tray bar
+    c.line(cx, cy - 6.0'f32, cx, cy + 2.4'f32, col, sw)
+    c.line(cx - 3.6'f32, cy - 1.0'f32, cx, cy + 2.6'f32, col, sw)
+    c.line(cx + 3.6'f32, cy - 1.0'f32, cx, cy + 2.6'f32, col, sw)
+    c.line(cx - 5.5'f32, cy + 5.8'f32, cx + 5.5'f32, cy + 5.8'f32, col, sw)
+  of 2:
+    # Add app: rounded square with centered '+'
+    c.strokeRoundRect(rectF(cx - 6.5'f32, cy - 6.5'f32, 13.0'f32, 13.0'f32), 3.2'f32, col, sw)
+    c.line(cx - 3.2'f32, cy, cx + 3.2'f32, cy, col, sw)
+    c.line(cx, cy - 3.2'f32, cx, cy + 3.2'f32, col, sw)
+  else:
+    # Settings: centered 8-tooth geometric gear
+    const rRing = 4.6'f32
+    const rInner = 2.1'f32
+    const rToothIn = 4.9'f32
+    const rToothOut = 6.9'f32
+    for i in 0 .. 7:
+      let ang = float32(i) * (PI.float32 / 4.0'f32)
+      let dx = cos(ang)
+      let dy = sin(ang)
+      c.line(cx + dx * rToothIn, cy + dy * rToothIn,
+             cx + dx * rToothOut, cy + dy * rToothOut, col, 2.0'f32)
+    c.strokeEllipse(rectF(cx - rRing, cy - rRing, rRing * 2, rRing * 2), col, 1.8'f32)
+    c.strokeEllipse(rectF(cx - rInner, cy - rInner, rInner * 2, rInner * 2), col, 1.3'f32)
+
 method paint*(s: SidebarView, c: Canvas) =
   let at = s.appTheme
   let r = s.clientRect
@@ -322,10 +364,10 @@ method paint*(s: SidebarView, c: Canvas) =
   let badgeFont = font(DefaultFamily, 12'f32, {fsBold})
 
   let items = [
-    (idx: 0, page: npLibrary, glyph: "▣", label: "Library"),
-    (idx: 1, page: npUpdates, glyph: "↓", label: "Updates"),
-    (idx: 2, page: npAddApp, glyph: "+", label: "Add app"),
-    (idx: 3, page: npSettings, glyph: "⚙", label: "Settings"),
+    (idx: 0, page: npLibrary, label: "Library"),
+    (idx: 1, page: npUpdates, label: "Updates"),
+    (idx: 2, page: npAddApp, label: "Add app"),
+    (idx: 3, page: npSettings, label: "Settings"),
   ]
 
   for it in items:
@@ -339,10 +381,10 @@ method paint*(s: SidebarView, c: Canvas) =
       c.fillRoundRect(ir, ButtonRadius, at.surface2)
 
     let fg = if active: at.accentText else: at.text
-    let glyphCol = if active: at.accentText else: at.muted
-    c.textRect(it.glyph, navFont, rectF(ir.x + 10, ir.y, 18, ir.h), glyphCol, taCenter, vaCenter)
+    let iconCol = if active: at.accentText else: at.muted
+    drawSidebarIcon(c, it.idx, ir.x + 19'f32, ir.y + ir.h / 2'f32, iconCol)
     c.textRect(it.label, if active: navBold else: navFont,
-               rectF(ir.x + 34, ir.y, ir.w - 72, ir.h), fg, taLeft, vaCenter)
+               rectF(ir.x + 36, ir.y, ir.w - 74, ir.h), fg, taLeft, vaCenter)
 
     if it.idx == 0 and s.totalCount > 0:
       let cCol = if active: at.accentText else: at.faint
@@ -380,6 +422,8 @@ type
     title*: string
     showPills*: bool
     filter*: LibraryFilter
+    allCount*: int
+    installedCount*: int
     hotPill: int  # -1 none, 0 All, 1 Installed
     onFilterChange*: FilterChangeEvent
 
@@ -389,7 +433,7 @@ proc initFilterHeader*(h: FilterHeader, owner: Component = nil) =
   h.showPills = true
   h.filter = lfAll
   h.hotPill = -1
-  h.setBounds(0, 0, 260, 40)
+  h.setBounds(0, 0, 290, 40)
 
 proc newFilterHeader*(parent: Container = nil, left = 0'f32, top = 0'f32,
                       width = -1'f32, height = -1'f32): FilterHeader {.discardable.} =
@@ -397,13 +441,21 @@ proc newFilterHeader*(parent: Container = nil, left = 0'f32, top = 0'f32,
   result.initFilterHeader(parent)
   result.placeControl(parent, left, top, width, height)
 
+proc pillLabels(h: FilterHeader): tuple[allLbl, instLbl: string] =
+  let a = if h.allCount > 0: "All " & $h.allCount else: "All"
+  let i = if h.installedCount > 0: "Installed " & $h.installedCount else: "Installed"
+  (a, i)
+
 proc pillRects(h: FilterHeader): tuple[track, allR, instR: RectF] =
+  let (allLbl, instLbl) = h.pillLabels()
   let x0 = 96'f32
   let y0 = 4'f32
   let ph = 32'f32
-  let track = rectF(x0, y0, 128, ph)
-  let allR = rectF(x0 + 3, y0 + 3, 46, ph - 6)
-  let instR = rectF(x0 + 51, y0 + 3, 74, ph - 6)
+  let allW = max(46'f32, ceil(float32(allLbl.len) * 7.6'f32) + 20'f32)
+  let instW = max(74'f32, ceil(float32(instLbl.len) * 7.6'f32) + 20'f32)
+  let track = rectF(x0, y0, allW + instW + 8'f32, ph)
+  let allR = rectF(x0 + 3, y0 + 3, allW, ph - 6)
+  let instR = rectF(x0 + 5 + allW, y0 + 3, instW, ph - 6)
   (track, allR, instR)
 
 method doMouseMove*(h: FilterHeader, shift: ShiftState, x, y: float32) =
@@ -446,11 +498,12 @@ method paint*(h: FilterHeader, c: Canvas) =
   c.textRect(h.title, titleFont, rectF(0, 0, 94, h.height), at.text, taLeft, vaCenter)
   if h.showPills:
     let (track, allR, instR) = h.pillRects()
+    let (allLbl, instLbl) = h.pillLabels()
     c.fillRoundRect(track, ButtonRadius, at.surface)
     c.strokeRoundRect(track, ButtonRadius, at.line, 1)
     let pillFont = font(DefaultFamily, 13'f32)
     let pillBold = font(DefaultFamily, 13'f32, {fsBold})
-    for (idx, lf, rect, lbl) in [(0, lfAll, allR, "All"), (1, lfInstalled, instR, "Installed")]:
+    for (idx, lf, rect, lbl) in [(0, lfAll, allR, allLbl), (1, lfInstalled, instR, instLbl)]:
       let active = h.filter == lf
       if active:
         c.fillRoundRect(rect, 6'f32, at.raised)
@@ -1427,12 +1480,12 @@ form MainWindow:
     let rightEnd = max(tw, 360'f32)
     let refX = rightEnd - refW
     let sortX = refX - gap - sortW
-    let searchW = clamp(rightEnd - 244'f32 - sortW - refW - gap * 3, 140'f32, 240'f32)
+    let searchW = clamp(rightEnd - 296'f32 - sortW - refW - gap * 3, 130'f32, 240'f32)
     let searchX = sortX - gap - searchW
     self.refreshBtn.setBounds(refX, y, refW, 34)
     self.sortBtn.setBounds(sortX, y, sortW, 34)
     self.searchEdit.setBounds(searchX, y, searchW, 34)
-    self.headerBar.setBounds(0, 0, max(searchX - gap, 180'f32), 40)
+    self.headerBar.setBounds(0, 0, max(searchX - gap, 280'f32), 40)
 
   proc showNotice(self: MainWindow, msg: string) =
     self.noticeBanner.message = msg
@@ -1666,9 +1719,15 @@ form MainWindow:
     self.syncTrayMenu()
 
     let onUpdates = self.activePage == npUpdates
+    var instCount = 0
+    for r in self.allRows:
+      if r.installed.isSome or r.status.state == "missing":
+        inc instCount
     self.headerBar.title = if onUpdates: "Updates" else: "Library"
     self.headerBar.showPills = not onUpdates
     self.headerBar.filter = self.activeFilter
+    self.headerBar.allCount = self.allRows.len
+    self.headerBar.installedCount = instCount
     self.headerBar.invalidate()
 
     self.syncSelfUpdateBanner()
