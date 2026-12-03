@@ -1,6 +1,6 @@
 ## Discover bounded repository artwork and turn it into a local PNG icon.
 
-import std/[algorithm, json, math, monotimes, options, os, parsexml, sets,
+import std/[algorithm, heapqueue, json, math, monotimes, options, os, parsexml, sets,
             streams, strutils, tables, unicode]
 import sdl3
 import sdl3_image as img
@@ -297,7 +297,7 @@ proc hasExternalUrl(text: string): bool =
     if j < lower.len and lower[j] == '(':
       let close = lower.find(')', j + 1)
       if close < 0:
-        break
+        return true
       let inner = text[j + 1 ..< close].strip(chars = {' ', '\t', '\r', '\n', '"', '\''})
       if not inner.startsWith("#"):
         return true
@@ -460,11 +460,227 @@ proc checkSvgDimensions(root: SvgNode) =
 
 # ------------------------------------------------------- PNG / SVG decode
 
+const
+  DimError = "Icon dimensions must be between 1 and 4096 pixels."
+  UserImageError = "Choose a valid PNG, SVG, JPG, BMP, or ICO image."
+
+type
+  IconFormat = enum
+    ifUnknown
+    ifPng
+    ifSvg
+    ifJpg
+    ifBmp
+    ifGif
+    ifWebp
+    ifIco
+
+func readBeUint16(data: string, offset: int): uint16 {.inline.} =
+  (uint16(ord(data[offset])) shl 8) or uint16(ord(data[offset + 1]))
+
 func readBeUint32(data: string, offset: int): uint32 {.inline.} =
   (uint32(ord(data[offset])) shl 24) or
   (uint32(ord(data[offset + 1])) shl 16) or
   (uint32(ord(data[offset + 2])) shl 8) or
   uint32(ord(data[offset + 3]))
+
+func readLeUint16(data: string, offset: int): uint16 {.inline.} =
+  uint16(ord(data[offset])) or (uint16(ord(data[offset + 1])) shl 8)
+
+func readLeUint32(data: string, offset: int): uint32 {.inline.} =
+  uint32(ord(data[offset])) or
+  (uint32(ord(data[offset + 1])) shl 8) or
+  (uint32(ord(data[offset + 2])) shl 16) or
+  (uint32(ord(data[offset + 3])) shl 24)
+
+func readLeInt32(data: string, offset: int): int32 {.inline.} =
+  cast[int32](readLeUint32(data, offset))
+
+proc checkBoundedDimensions(w, h: uint32) =
+  if w == 0 or h == 0 or w > uint32(MaxIconDimension) or h > uint32(MaxIconDimension):
+    raise newException(ValueError, DimError)
+
+proc checkSignedDimensions(w, h: int32, absHeight = false) =
+  if w <= 0 or h == 0 or h == low(int32):
+    raise newException(ValueError, DimError)
+  let effectiveH = if absHeight and h < 0: -h else: h
+  if effectiveH <= 0 or w > int32(MaxIconDimension) or effectiveH > int32(MaxIconDimension):
+    raise newException(ValueError, DimError)
+
+proc checkPngDimensions(data: string, offset = 0, limit = -1) =
+  let endPos = if limit < 0: data.len else: offset + limit
+  if offset + 24 > endPos or data[offset ..< offset + 8] != PngMagic or
+      data[offset + 12 ..< offset + 16] != "IHDR":
+    raise newException(ValueError, DimError)
+  checkBoundedDimensions(readBeUint32(data, offset + 16), readBeUint32(data, offset + 20))
+
+proc checkGifDimensions(data: string) =
+  if data.len < 10 or (data[0 ..< 6] != "GIF87a" and data[0 ..< 6] != "GIF89a"):
+    raise newException(ValueError, UserImageError)
+  checkBoundedDimensions(uint32(readLeUint16(data, 6)), uint32(readLeUint16(data, 8)))
+  if data.len < 13:
+    return
+  var pos = 13
+  if (ord(data[10]) and 0x80) != 0:
+    pos += 3 * (1 shl ((ord(data[10]) and 0x07) + 1))
+  while pos < data.len:
+    let blockId = ord(data[pos])
+    inc pos
+    case blockId
+    of 0x3B:
+      break
+    of 0x21:
+      if pos >= data.len: break
+      inc pos
+      while pos < data.len:
+        let subLen = ord(data[pos])
+        inc pos
+        if subLen == 0: break
+        pos += subLen
+    of 0x2C:
+      if pos + 9 > data.len: break
+      let imgW = uint32(readLeUint16(data, pos + 4))
+      let imgH = uint32(readLeUint16(data, pos + 6))
+      checkBoundedDimensions(imgW, imgH)
+      pos += 9
+      if (ord(data[pos - 1]) and 0x80) != 0:
+        pos += 3 * (1 shl ((ord(data[pos - 1]) and 0x07) + 1))
+      if pos >= data.len: break
+      inc pos
+      while pos < data.len:
+        let subLen = ord(data[pos])
+        inc pos
+        if subLen == 0: break
+        pos += subLen
+    else:
+      break
+
+proc checkBmpDimensions(data: string) =
+  if data.len < 22 or data[0] != 'B' or data[1] != 'M':
+    raise newException(ValueError, UserImageError)
+  let dibSize = readLeUint32(data, 14)
+  if dibSize == 12'u32:
+    checkBoundedDimensions(uint32(readLeUint16(data, 18)), uint32(readLeUint16(data, 20)))
+  elif dibSize >= 40'u32 and data.len >= 26:
+    checkSignedDimensions(readLeInt32(data, 18), readLeInt32(data, 22), absHeight = true)
+  else:
+    raise newException(ValueError, UserImageError)
+
+proc checkJpegDimensions(data: string) =
+  if data.len < 4 or ord(data[0]) != 0xFF or ord(data[1]) != 0xD8:
+    raise newException(ValueError, UserImageError)
+  var pos = 2
+  while pos < data.len:
+    if ord(data[pos]) != 0xFF:
+      break
+    while pos < data.len and ord(data[pos]) == 0xFF:
+      inc pos
+    if pos >= data.len:
+      break
+    let marker = ord(data[pos])
+    inc pos
+    if marker == 0x01 or (marker >= 0xD0 and marker <= 0xD8):
+      continue
+    if marker == 0xD9 or marker == 0xDA:
+      break
+    if pos + 2 > data.len:
+      break
+    let segLen = int(readBeUint16(data, pos))
+    if segLen < 2 or pos + segLen > data.len:
+      break
+    if marker in {0xC0..0xC3, 0xC5..0xC7, 0xC9..0xCB, 0xCD..0xCF}:
+      if segLen < 7:
+        break
+      let h = uint32(readBeUint16(data, pos + 3))
+      let w = uint32(readBeUint16(data, pos + 5))
+      checkBoundedDimensions(w, h)
+      return
+    pos += segLen
+  raise newException(ValueError, UserImageError)
+
+proc checkWebpDimensions(data: string) =
+  if data.len < 20 or data[0 ..< 4] != "RIFF" or data[8 ..< 12] != "WEBP":
+    raise newException(ValueError, UserImageError)
+  let chunk = data[12 ..< 16]
+  let chunkSize = readLeUint32(data, 16)
+  case chunk
+  of "VP8 ":
+    if data.len < 30 or chunkSize < 10'u32 or
+        ord(data[23]) != 0x9D or ord(data[24]) != 0x01 or ord(data[25]) != 0x2A:
+      raise newException(ValueError, UserImageError)
+    let w = uint32(readLeUint16(data, 26) and 0x3FFF'u16)
+    let h = uint32(readLeUint16(data, 28) and 0x3FFF'u16)
+    checkBoundedDimensions(w, h)
+  of "VP8L":
+    if data.len < 25 or chunkSize < 5'u32 or ord(data[20]) != 0x2F:
+      raise newException(ValueError, UserImageError)
+    let bits = readLeUint32(data, 21)
+    let w = (bits and 0x3FFF'u32) + 1'u32
+    let h = ((bits shr 14) and 0x3FFF'u32) + 1'u32
+    checkBoundedDimensions(w, h)
+  of "VP8X":
+    if data.len < 30 or chunkSize < 10'u32:
+      raise newException(ValueError, UserImageError)
+    let w = (uint32(ord(data[24])) or (uint32(ord(data[25])) shl 8) or
+      (uint32(ord(data[26])) shl 16)) + 1'u32
+    let h = (uint32(ord(data[27])) or (uint32(ord(data[28])) shl 8) or
+      (uint32(ord(data[29])) shl 16)) + 1'u32
+    checkBoundedDimensions(w, h)
+  else:
+    raise newException(ValueError, UserImageError)
+
+proc checkIcoDimensions(data: string) =
+  if data.len < 6:
+    raise newException(ValueError, UserImageError)
+  let reserved = readLeUint16(data, 0)
+  let resType = readLeUint16(data, 2)
+  let count = int(readLeUint16(data, 4))
+  if reserved != 0'u16 or resType != 1'u16 or count == 0:
+    raise newException(ValueError, UserImageError)
+  let dirEnd = 6 + count * 16
+  if dirEnd > data.len:
+    raise newException(ValueError, UserImageError)
+  for idx in 0 ..< count:
+    let entryOff = 6 + idx * 16
+    let bytesInRes = uint64(readLeUint32(data, entryOff + 8))
+    let imgOff = uint64(readLeUint32(data, entryOff + 12))
+    if bytesInRes == 0'u64 or imgOff < uint64(dirEnd) or
+        imgOff + bytesInRes > uint64(data.len):
+      raise newException(ValueError, UserImageError)
+    let off = int(imgOff)
+    let sz = int(bytesInRes)
+    if sz >= 8 and data[off ..< off + 8] == PngMagic:
+      checkPngDimensions(data, off, sz)
+    elif sz >= 40:
+      let dibSize = readLeUint32(data, off)
+      if dibSize < 40'u32:
+        raise newException(ValueError, UserImageError)
+      let w = readLeInt32(data, off + 4)
+      let hRaw = readLeInt32(data, off + 8)
+      if w <= 0 or hRaw == 0 or hRaw == low(int32):
+        raise newException(ValueError, DimError)
+      let hAbs = if hRaw < 0: -hRaw else: hRaw
+      if hAbs < 2:
+        raise newException(ValueError, DimError)
+      checkSignedDimensions(w, (hAbs + 1) div 2)
+    else:
+      raise newException(ValueError, UserImageError)
+
+proc probeIconFormat(data: string, allowOtherFormats: bool): IconFormat =
+  let io = ioFromConstMem(unsafeAddr data[0], csize_t(data.len))
+  if io == nil:
+    raise newException(ValueError, "The icon image could not be read.")
+  defer: discard closeIO(io)
+  if img.isPNG(io): return ifPng
+  if seekIO(io, 0, IO_SEEK_SET) >= 0 and img.isSVG(io): return ifSvg
+  if not allowOtherFormats:
+    return ifUnknown
+  if seekIO(io, 0, IO_SEEK_SET) >= 0 and img.isJPG(io): return ifJpg
+  if seekIO(io, 0, IO_SEEK_SET) >= 0 and img.isBMP(io): return ifBmp
+  if seekIO(io, 0, IO_SEEK_SET) >= 0 and img.isGIF(io): return ifGif
+  if seekIO(io, 0, IO_SEEK_SET) >= 0 and img.isWEBP(io): return ifWebp
+  if seekIO(io, 0, IO_SEEK_SET) >= 0 and img.isICO(io): return ifIco
+  ifUnknown
 
 proc encodePng(surface: ptr Surface): string =
   let mem = ioFromDynamicMem()
@@ -513,30 +729,14 @@ proc shrinkAndEncode(surface: var ptr Surface): string =
       surface = scaled
   encodePng(surface)
 
-proc normaliseIcon*(data: string): string =
-  ## Validates a PNG or SVG icon and converts it into a bounded PNG.
-  ## SVGs scale losslessly to 512 px; raster PNGs are only shrunk, never enlarged.
-  if data.len == 0 or data.len > MaxIconBytes:
-    raise newException(ValueError, "Choose a PNG or SVG icon smaller than 2 MiB.")
-  let probeIo = ioFromConstMem(unsafeAddr data[0], csize_t(data.len))
-  if probeIo == nil:
-    raise newException(ValueError, "The icon image could not be read.")
-  let isPng = img.isPNG(probeIo)
-  var isSvg = false
-  if not isPng:
-    discard seekIO(probeIo, 0, IO_SEEK_SET)
-    isSvg = img.isSVG(probeIo)
-  discard closeIO(probeIo)
-
-  if not isPng and not isSvg:
-    raise newException(ValueError, "The icon must be a valid PNG or SVG image.")
-
+proc normaliseKnownIcon(data: string, format: IconFormat): string =
   var surface: ptr Surface = nil
   defer:
     if surface != nil:
       destroySurface(surface)
 
-  if isSvg:
+  case format
+  of ifSvg:
     # Rasterise self-contained artwork; never resolve links into local files or the network.
     if validateUtf8(data) != -1:
       raise newException(ValueError, "SVG icons must use UTF-8 encoding.")
@@ -559,16 +759,10 @@ proc normaliseIcon*(data: string): string =
     if surface == nil:
       raise newException(ValueError, "The icon image could not be read.")
     if surface.w <= 0 or surface.h <= 0:
-      raise newException(ValueError, "Icon dimensions must be between 1 and 4096 pixels.")
+      raise newException(ValueError, DimError)
     return encodePng(surface)
-  else:
-    if data.len < 24 or not data.startsWith(PngMagic) or data[12 ..< 16] != "IHDR":
-      raise newException(ValueError, "Icon dimensions must be between 1 and 4096 pixels.")
-    let headerW = readBeUint32(data, 16)
-    let headerH = readBeUint32(data, 20)
-    if headerW == 0 or headerH == 0 or headerW > uint32(MaxIconDimension) or
-        headerH > uint32(MaxIconDimension):
-      raise newException(ValueError, "Icon dimensions must be between 1 and 4096 pixels.")
+  of ifPng:
+    checkPngDimensions(data)
     let pngIo = ioFromConstMem(unsafeAddr data[0], csize_t(data.len))
     if pngIo == nil:
       raise newException(ValueError, "The icon image could not be read.")
@@ -577,35 +771,50 @@ proc normaliseIcon*(data: string): string =
     if surface == nil:
       raise newException(ValueError, "The icon image could not be read.")
     return shrinkAndEncode(surface)
+  of ifJpg, ifBmp, ifGif, ifWebp, ifIco:
+    case format
+    of ifJpg: checkJpegDimensions(data)
+    of ifBmp: checkBmpDimensions(data)
+    of ifGif: checkGifDimensions(data)
+    of ifWebp: checkWebpDimensions(data)
+    of ifIco: checkIcoDimensions(data)
+    else: discard
+    let io = ioFromConstMem(unsafeAddr data[0], csize_t(data.len))
+    if io == nil:
+      raise newException(ValueError, "The icon image could not be read.")
+    surface =
+      case format
+      of ifJpg: img.loadJPG_IO(io)
+      of ifBmp: img.loadBMP_IO(io)
+      of ifGif: img.loadGIF_IO(io)
+      of ifWebp: img.loadWEBP_IO(io)
+      of ifIco: img.loadICO_IO(io)
+      else: nil
+    discard closeIO(io)
+    if surface == nil:
+      raise newException(ValueError, UserImageError)
+    return shrinkAndEncode(surface)
+  of ifUnknown:
+    raise newException(ValueError, UserImageError)
+
+proc normaliseIcon*(data: string): string =
+  ## Validates a PNG or SVG icon and converts it into a bounded PNG.
+  ## SVGs scale losslessly to 512 px; raster PNGs are only shrunk, never enlarged.
+  if data.len == 0 or data.len > MaxIconBytes:
+    raise newException(ValueError, "Choose a PNG or SVG icon smaller than 2 MiB.")
+  let format = probeIconFormat(data, allowOtherFormats = false)
+  if format notin {ifPng, ifSvg}:
+    raise newException(ValueError, "The icon must be a valid PNG or SVG image.")
+  normaliseKnownIcon(data, format)
 
 proc normaliseUserIcon*(data: string): string =
   ## Normalises a locally chosen user icon (PNG, SVG, JPG, BMP, ICO, GIF, WebP) to PNG.
   if data.len == 0 or data.len > MaxIconBytes:
     raise newException(ValueError, "Choose an image smaller than 2 MiB.")
-  let probeIo = ioFromConstMem(unsafeAddr data[0], csize_t(data.len))
-  if probeIo == nil:
-    raise newException(ValueError, "The icon image could not be read.")
-  let isPng = img.isPNG(probeIo)
-  var isSvg = false
-  if not isPng:
-    discard seekIO(probeIo, 0, IO_SEEK_SET)
-    isSvg = img.isSVG(probeIo)
-  discard closeIO(probeIo)
-  if isPng or isSvg:
-    return normaliseIcon(data)
-
-  var surface: ptr Surface = nil
-  defer:
-    if surface != nil:
-      destroySurface(surface)
-  let io = ioFromConstMem(unsafeAddr data[0], csize_t(data.len))
-  if io == nil:
-    raise newException(ValueError, "The icon image could not be read.")
-  surface = img.load_IO(io, false)
-  discard closeIO(io)
-  if surface == nil:
-    raise newException(ValueError, "Choose a valid PNG, SVG, JPG, BMP, or ICO image.")
-  shrinkAndEncode(surface)
+  let format = probeIconFormat(data, allowOtherFormats = true)
+  if format == ifUnknown:
+    raise newException(ValueError, UserImageError)
+  normaliseKnownIcon(data, format)
 
 # ------------------------------------------------------- path & word rules
 
@@ -781,7 +990,11 @@ proc webFiles*(client: GitHubClient, app: App, cancel: CancelToken = nil,
   let slug = repoSlug(app.repo)
   var strongAt = none(int)
   var files = initOrderedTable[string, Option[int]]()
-  var queue: seq[tuple[path: string, depth: int]] = @[("", 0)]
+  type WebQueueItem = tuple[negPriority: int, depth: int, order: int, path: string]
+  var queue = initHeapQueue[WebQueueItem]()
+  var nextOrder = 0
+  queue.push((0, 0, nextOrder, ""))
+  inc nextOrder
   let started = monoNow()
   var opened = 0
   let maxListings = currentMaxListings()
@@ -792,11 +1005,7 @@ proc webFiles*(client: GitHubClient, app: App, cancel: CancelToken = nil,
     if strongAt.isSome and opened >= strongAt.get + max(extraPages, strongAt.get):
       break
     checkCancel(cancel)
-    queue.sort(proc (a, b: tuple[path: string, depth: int]): int =
-      result = cmp(-folderPriority(a.path), -folderPriority(b.path))
-      if result == 0: result = cmp(a.depth, b.depth))
-    let (path, depth) = queue[0]
-    queue.delete(0)
+    let (_, depth, _, path) = queue.pop()
     var items: seq[tuple[name, path, contentType: string]]
     try:
       let listed = client.webListing(repo, path, cancel)
@@ -829,7 +1038,8 @@ proc webFiles*(client: GitHubClient, app: App, cancel: CancelToken = nil,
           strongAt = some(opened)
       elif depth < 8 and worthOpening(item.path, depth) and
           (not sizeFolderValue(item.name).ok or item.name in biggest):
-        queue.add (item.path, depth + 1)
+        queue.push((-folderPriority(item.path), depth + 1, nextOrder, item.path))
+        inc nextOrder
     waitCancelable(listingPause, cancel)
   (files, repo)
 
@@ -999,11 +1209,16 @@ proc discoverIcons*(client: GitHubClient, app: App, cancel: CancelToken = nil,
       lower,
     )
 
-  candidates.sort(proc (x, y: string): int = cmp(rankKey(x), rankKey(y)))
+  type RankEntry = tuple[key: tuple[a, b, c, d, e, f: int, g: string], path: string]
+  var ranked = newSeqOfCap[RankEntry](candidates.len)
+  for path in candidates:
+    ranked.add (rankKey(path), path)
+  ranked.sort(proc (x, y: RankEntry): int = cmp(x.key, y.key))
 
   var seen = initHashSet[string]()
   var attempts = 0
-  for path in candidates:
+  for entry in ranked:
+    let path = entry.path
     let stem = posixSplit(path).stem.toLowerAscii
     if stem in seen: continue
     if attempts >= 8: break

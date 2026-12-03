@@ -256,6 +256,7 @@ suite "normalisation and SVG security":
       "<!DOCTYPE svg PUBLIC \"a\" \"b\"><!DOCTYPE svg [<!ENTITY x \"y\">]>" & Svg,
       Svg.replace("<path", "<style>@import \"https://example.com/a.css\";</style><path"),
       Svg.replace("fill=\"#39b3d7\"", "fill=\"url(file:///tmp/image)\""),
+      Svg.replace("fill=\"#39b3d7\"", "fill=\"url(http://x\""),
       Svg.replace("<path", "<style><x/>@import url(\"/tmp/evil.css\");</style><path"),
       Svg.replace("<path", "<style>@\\69mport \"/tmp/evil.css\";</style><path"),
       Svg.replace("<path", "<path style=\"fill: u\\72l(/tmp/image)\"/><path"),
@@ -713,5 +714,147 @@ suite "web folder walk":
     check png.startsWith("\x89PNG\r\n\x1a\n")
     expect ValueError:
       discard normaliseUserIcon("not an image")
+    # Unsized raster formats (such as PNM/PPM) are refused rather than decoded blind.
+    expect ValueError:
+      discard normaliseUserIcon("P6\n1 1\n255\n\x00\x00\x00")
+    # Valid tiny GIF89a (1x1) is accepted by normaliseUserIcon.
+    let tinyGifBytes = @[
+      0x47'u8, 0x49, 0x46, 0x38, 0x39, 0x61,  # GIF89a
+      0x01, 0x00, 0x01, 0x00,                 # 1x1
+      0x80, 0x00, 0x00,                       # GCT flag (2 colours)
+      0x39, 0xb3, 0xd7, 0x00, 0x00, 0x00,     # colour 0, colour 1
+      0x2c, 0x00, 0x00, 0x00, 0x00,           # Image descriptor
+      0x01, 0x00, 0x01, 0x00, 0x00,           # 1x1
+      0x02, 0x02, 0x44, 0x01, 0x00,           # LZW image data
+      0x3b,                                   # Trailer
+    ]
+    var tinyGif = newString(tinyGifBytes.len)
+    for i, b in tinyGifBytes: tinyGif[i] = char(b)
+    let gifPng = normaliseUserIcon(tinyGif)
+    check gifPng.startsWith(PngMagic)
+
+  test "oversize raster headers are rejected before decoding":
+    const expectedMsg = "Icon dimensions must be between 1 and 4096 pixels."
+    # Hand-made GIF89a declaring 30000x30000 (0x7530 LE) with a tiny body.
+    let hugeGif = "GIF89a\x30\x75\x30\x75\x00\x00\x00;"
+    # GIF with 16x16 logical screen but 30000x30000 image descriptor.
+    let hugeGifFrame =
+      "GIF89a\x10\x00\x10\x00\x00\x00\x00" &
+      "\x2c\x00\x00\x00\x00\x30\x75\x30\x75\x00;"
+    # Hand-made BMP declaring 30000x30000 in BITMAPINFOHEADER.
+    let hugeBmpBytes = @[
+      0x42'u8, 0x4D, 0x3A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x36, 0x00, 0x00, 0x00,
+      0x28, 0x00, 0x00, 0x00, 0x30, 0x75, 0x00, 0x00, 0x30, 0x75, 0x00, 0x00, 0x01, 0x00,
+      0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x13, 0x0B, 0x00, 0x00,
+      0x13, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0xFF, 0x00, 0x00, 0x00,
+    ]
+    var hugeBmp = newString(hugeBmpBytes.len)
+    for i, b in hugeBmpBytes: hugeBmp[i] = char(b)
+    # Hand-made JPEG with SOI + APP0 + SOF0 declaring 30000x30000.
+    let hugeJpg =
+      "\xFF\xD8" &
+      "\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00" &
+      "\xFF\xC0\x00\x0B\x08\x75\x30\x75\x30\x01\x01\x11\x00" &
+      "\xFF\xD9"
+    # Hand-made WebP VP8X declaring 30000x30000 (29999 = 0x00752F LE).
+    let hugeWebp =
+      "RIFF\x16\x00\x00\x00WEBP" &
+      "VP8X\x0A\x00\x00\x00" &
+      "\x00\x00\x00\x00" &
+      "\x2F\x75\x00" &
+      "\x2F\x75\x00"
+    # Hand-made ICO with a single PNG entry declaring 30000x30000 in IHDR.
+    var tinyPngHdr = makePng(8, 8, 1, 2, 3, 255)
+    tinyPngHdr[16] = '\x00'; tinyPngHdr[17] = '\x00'
+    tinyPngHdr[18] = '\x75'; tinyPngHdr[19] = '\x30'
+    tinyPngHdr[20] = '\x00'; tinyPngHdr[21] = '\x00'
+    tinyPngHdr[22] = '\x75'; tinyPngHdr[23] = '\x30'
+    let sz = uint32(tinyPngHdr.len)
+    let hugeIco =
+      "\x00\x00\x01\x00\x01\x00" &
+      "\x00\x00\x00\x00\x01\x00\x20\x00" &
+      char(sz and 0xFF'u32) & char((sz shr 8) and 0xFF'u32) &
+      char((sz shr 16) and 0xFF'u32) & char((sz shr 24) and 0xFF'u32) &
+      "\x16\x00\x00\x00" &
+      tinyPngHdr
+
+    for sample in [hugeGif, hugeGifFrame, hugeBmp, hugeJpg, hugeWebp, hugeIco]:
+      let started = getMonoTime()
+      try:
+        discard normaliseUserIcon(sample)
+        fail()
+      except ValueError as e:
+        check e.msg == expectedMsg
+      check (getMonoTime() - started).inMilliseconds < 1000
+
+  test "mixed repository paths follow the deterministic ranking order":
+    withIconClient(c):
+      let files = {
+        "app.desktop": "[Desktop Entry]\nIcon=declared-icon\n",
+        "assets/icons/z-plain-icon.svg": Svg,
+        "assets/icons/a-plain-icon.png": Svg,
+        "assets/icons/example-app-32.png": Svg,
+        "assets/icons/example-app-128.png": Svg,
+        "assets/linux/example-app.svg": Svg,
+        "assets/linux/example-app-256.png": Svg,
+        "assets/insider/declared-icon.svg": Svg,
+        "assets/declared-icon-2.png": Svg,
+        "assets/declared-icon.svg": Svg,
+      }.toOrderedTable
+      setupRepo(files)
+      let result = discoverIcons(c, custom)
+      check result.mapIt(it.name) == [
+        "assets/declared-icon.svg",
+        "assets/linux/example-app-256.png",
+        "assets/linux/example-app.svg",
+        "assets/icons/example-app-128.png",
+      ]
+
+  test "web walk expands mixed folders in priority, depth, and insertion order":
+    withIconClient(c):
+      testExtraPages = 1000
+      let tree = {
+        "": @["zeta", "icons", "assets", "alpha"],
+        "zeta": @["sub"],
+        "zeta/sub": @[],
+        "icons": @["deep", "logo"],
+        "icons/deep": @[],
+        "icons/logo": @[],
+        "assets": @["icons", "other"],
+        "assets/icons": @[],
+        "assets/other": @[],
+        "alpha": @[],
+      }.toTable
+      for path, children in tree:
+        var items: seq[tuple[name, path, contentType: string]]
+        for name in children:
+          let full = if path.len == 0: name else: path & "/" & name
+          items.add (name, full, "directory")
+        let key =
+          if path.len == 0: "github.com/owner/example-app/tree/HEAD"
+          else: "github.com/owner/example-app/tree/HEAD/" & quotePathLocal(path)
+        fake.route(key, reply(200, listingJson(items)))
+
+      discard webFiles(c, custom)
+      var opened: seq[string]
+      const prefix = "/owner/example-app/tree/HEAD"
+      for req in fake.requests:
+        if req.host == "github.com" and req.target.startsWith(prefix):
+          var p = req.target[prefix.len .. ^1]
+          if p.startsWith("/"): p = p[1 .. ^1]
+          opened.add p
+      check opened == [
+        "",
+        "icons",
+        "icons/logo",
+        "icons/deep",
+        "assets",
+        "assets/icons",
+        "assets/other",
+        "zeta",
+        "alpha",
+        "zeta/sub",
+      ]
 
 stopFake(fake)
