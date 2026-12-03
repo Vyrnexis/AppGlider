@@ -196,3 +196,5 @@ suite "over a real library":
     free(token)
     check result.cancelled
     check lib.scan()[app.id].version == some("1.0.0")
+
+fake.stopFake()

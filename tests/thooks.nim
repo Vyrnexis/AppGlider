@@ -41,23 +41,6 @@ proc cancelWatcher(watch: CancelWatch) {.thread.} =
     sleep(20)
   cancel(watch.token)
 
-template withEnvOverrides(pairs: openArray[(string, Option[string])], body: untyped) =
-  var saved: seq[(string, bool, string)]
-  for (key, val) in pairs:
-    saved.add((key, existsEnv(key), getEnv(key)))
-    if val.isSome:
-      putEnv(key, val.get)
-    else:
-      delEnv(key)
-  try:
-    body
-  finally:
-    for (key, existed, oldVal) in saved:
-      if existed:
-        putEnv(key, oldVal)
-      else:
-        delEnv(key)
-
 proc waitProcessGone(pid: Pid, timeoutSec = 5.0): bool =
   let deadline = getMonoTime() + initDuration(nanoseconds = int64(timeoutSec * 1e9))
   while getMonoTime() < deadline:
@@ -104,7 +87,7 @@ suite "placeholders and environment":
       check lines == @["one", image]
 
   test "a program under home is expanded":
-    withEnvOverrides([("HOME", some("/home/someone"))]):
+    withEnv([("HOME", some("/home/someone"))]):
       let args = commandArguments("~/bin/scan --quiet", "/apps/x.AppImage")
       check args == @["/home/someone/bin/scan", "--quiet", "/apps/x.AppImage"]
 
@@ -129,7 +112,7 @@ suite "placeholders and environment":
       let token = newCancelToken()
       defer: free(token)
 
-      withEnvOverrides([
+      withEnv([
         ("APPIMAGE", some("/x.AppImage")),
         ("APPDIR", some("/mnt")),
         ("LD_LIBRARY_PATH", some("/mnt/lib")),

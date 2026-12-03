@@ -127,10 +127,17 @@ suite "launchoptions":
       # Exactly 1 MiB valid JSON loads cleanly.
       var bigObj = newJObject()
       var idx = 0
-      while len(pretty(bigObj, 2)) < MaxFileBytes - 2048:
-        bigObj["app_" & $idx] = %*{"args": [repeat('x', 500)], "env": {"K": repeat('y', 500)}}
+      var size = len("{}")  # of pretty(bigObj, 2), added up one entry at a time
+      while size < MaxFileBytes - 2048:
+        let key = "app_" & $idx
+        let entry = %*{"args": [repeat('x', 500)], "env": {"K": repeat('y', 500)}}
+        var alone = newJObject()
+        alone[key] = entry
+        size += len(pretty(alone, 2)) - len("{}")
+        bigObj[key] = entry
         inc idx
       let baseText = pretty(bigObj, 2)
+      check baseText.len == size
       let exactText = baseText & repeat(' ', MaxFileBytes - baseText.len)
       check exactText.len == MaxFileBytes
       writeFile(path, exactText)

@@ -153,11 +153,8 @@ proc detailsOf(c: GitHubClient): string = c.requestStatus.details
 
 proc deadClient(dir: string): GitHubClient =
   ## A client whose server is gone: every request fails like a lost connection.
-  let gone = startFake()
-  let port = gone.port
-  stopFake(gone)
   result = newGitHubClient(dir)
-  result.setTestOrigin(port)
+  result.setTestOrigin(deadPort())
   result.setRetryDelays(@[0.01, 0.02])
 
 # ----------------------------------------------------------- public pages
@@ -1095,3 +1092,5 @@ suite "status through discovery":
       discard c.discoverRaw(dir, force = true)
       check "Source: Public GitHub pages." in c.detailsOf
       check c.requestStatus.limited
+
+fake.stopFake()

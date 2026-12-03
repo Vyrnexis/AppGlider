@@ -25,7 +25,7 @@
 import std/[algorithm, json, options, os, osproc, posix, sequtils, sets, streams, strtabs, strutils,
             tables, times, typedthreads, unittest]
 import appglider/core/[cancel, catalog, catalogfile, storage]
-import appglider/github/[assets, http, icons, versions]
+import appglider/github/[assets, versions]
 import appglider/core/shlex
 import appglider/install/[appimage, desktopentry, hooks, launchoptions, library, processes, records,
                           shortcuts]
@@ -49,22 +49,6 @@ template raisesWith(exc: typedesc, part: string, body: untyped) =
     raised = true
     check part in err.msg
   check raised
-
-template withEnv(name, value: string, body: untyped) =
-  let had = existsEnv(name)
-  let saved = getEnv(name)
-  putEnv(name, value)
-  try: body
-  finally:
-    if had: putEnv(name, saved) else: delEnv(name)
-
-template withoutEnv(name: string, body: untyped) =
-  let had = existsEnv(name)
-  let saved = getEnv(name)
-  delEnv(name)
-  try: body
-  finally:
-    if had: putEnv(name, saved)
 
 proc write(path, text: string) =
   createDir(parentDir(path))
@@ -860,7 +844,7 @@ suite "launch":
     proc launch() =
       lib.forgetProcess(app.id)
       discard lib.launch(app, installed)
-    withoutEnv("NIX_LD"):
+    withEnv([("NIX_LD", none(string))]):
       var message = ""
       try: launch()
       except ValueError: message = getCurrentExceptionMsg()
@@ -2326,3 +2310,5 @@ suite "review regressions":
     let shortcut = lib.desktopDir / ("appglider-" & app.id & ".desktop")
     check ("Icon=" & lib.iconPath(old)) in readFile(shortcut)
     check not lib.usesDefaultIcon(old)
+
+fake.stopFake()

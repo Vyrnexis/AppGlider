@@ -132,11 +132,8 @@ proc limitsOf(dir: string): JsonNode = parseJson(readFile(dir / "limits.json"))
 
 proc deadClient(dir: string): GitHubClient =
   ## A client whose server is gone: every request fails like a lost connection.
-  let gone = startFake()
-  let port = gone.port
-  stopFake(gone)
   result = newGitHubClient(dir)
-  result.setTestOrigin(port)
+  result.setTestOrigin(deadPort())
   result.setRetryDelays(@[0.01, 0.02])
 
 proc assertReleasePaths(c: GitHubClient, dir: string, who: App, data: JsonNode,
@@ -796,3 +793,5 @@ suite "status through download":
       check c.latestRelease(app, cacheDir = dir, arch = arch) == release
       check c.requestStatus.label == "GitHub: cached"
       check fake.hits(apiLatest) == 1
+
+fake.stopFake()

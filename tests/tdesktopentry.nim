@@ -167,9 +167,9 @@ case "$2" in
   *) cp """ & source & """/real.desktop squashfs-root/"$2" ;;
 esac
 """)
-    putEnv("APPIMAGE_EXTRACT_AND_RUN", "1")
-    let groups = extract(path)
-    delEnv("APPIMAGE_EXTRACT_AND_RUN")
+    var groups: typeof(extract(path))
+    withEnv("APPIMAGE_EXTRACT_AND_RUN", "1"):
+      groups = extract(path)
     check groups.isSome
     check groups.get["Desktop Entry"]["Comment"] == "Edit photos"
     let calls = readFile(log).splitLines.filterIt(it.len > 0).mapIt(it.split('|'))
@@ -290,12 +290,12 @@ esac
     check kill(Pid(pid), 0) != 0
 
   test "the runtime runs with the cleaned environment and no runtime variables":
-    putEnv("TARGET_APPIMAGE", "x")
     let path = fakeAppImage(root, "mkdir -p squashfs-root\n" &
       "printf '[Desktop Entry]\\nComment=%s\\n' \"$TARGET_APPIMAGE$NO_CLEANUP\" " &
       "> squashfs-root/a.desktop\n")
-    let groups = extract(path)
-    delEnv("TARGET_APPIMAGE")
+    var groups: typeof(extract(path))
+    withEnv("TARGET_APPIMAGE", "x"):
+      groups = extract(path)
     check groups.get["Desktop Entry"]["Comment"] == ""
 
 suite "desktopentry identity":

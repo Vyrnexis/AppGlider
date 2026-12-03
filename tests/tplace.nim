@@ -105,23 +105,6 @@ proc fileMode(path: string): uint32 =
   doAssert posix.lstat(path.cstring, st) == 0
   uint32(st.st_mode) and 0o777'u32
 
-template withEnvOverrides(pairs: openArray[(string, Option[string])], body: untyped) =
-  var saved: seq[(string, bool, string)]
-  for (key, val) in pairs:
-    saved.add((key, existsEnv(key), getEnv(key)))
-    if val.isSome:
-      putEnv(key, val.get)
-    else:
-      delEnv(key)
-  try:
-    body
-  finally:
-    for (key, existed, oldVal) in saved:
-      if existed:
-        putEnv(key, oldVal)
-      else:
-        delEnv(key)
-
 proc writeFakeUnsquashfs(binDir, body: string): string =
   createDir(binDir)
   result = binDir / "unsquashfs"
@@ -434,7 +417,7 @@ suite "describeAppImage and unsquashfs":
       writeFile(image, elfWithSquashfs())
       let tool = writeFakeUnsquashfs(fakeBin, ": > \"$0.started\"\nsleep 30\n")
       let currentPath = getEnv("PATH")
-      withEnvOverrides([("PATH", some(fakeBin & ":" & currentPath))]):
+      withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
         let token = newCancelToken()
         defer: token.free()
         let started = epochTime()
@@ -482,7 +465,7 @@ suite "describeAppImage and unsquashfs":
 
       let before = listDirNames(downloads)
       let currentPath = getEnv("PATH")
-      withEnvOverrides([("PATH", some(fakeBin & ":" & currentPath))]):
+      withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
         let info = describeAppImage(image)
         check info.name == "Fancy"
         check info.version == "3.4.5"
@@ -523,7 +506,7 @@ suite "describeAppImage and unsquashfs":
       )
 
       let currentPath = getEnv("PATH")
-      withEnvOverrides([("PATH", some(fakeBin & ":" & currentPath))]):
+      withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
         let info = describeAppImage(image)
         check info.name == "Vector"
         check info.version == "2.0.0" # from file name when desktop has no X-AppImage-Version
@@ -546,7 +529,7 @@ suite "describeAppImage and unsquashfs":
         "esac\n",
       )
 
-      withEnvOverrides([("PATH", some(fakeBin & ":" & currentPath))]):
+      withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
         let info = describeAppImage(image)
         check info.name == "Vector"
         check info.version == "2.0.0"
@@ -582,7 +565,7 @@ suite "describeAppImage and unsquashfs":
       )
 
       let currentPath = getEnv("PATH")
-      withEnvOverrides([("PATH", some(fakeBin & ":" & currentPath))]):
+      withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
         let info = describeAppImage(image)
         check info.name == "Linked"
         check info.icon.isSome
@@ -607,7 +590,7 @@ suite "describeAppImage and unsquashfs":
         "esac\n",
       )
 
-      withEnvOverrides([("PATH", some(fakeBin & ":" & currentPath))]):
+      withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
         let info = describeAppImage(image)
         check info.name == "TooDeep"
         check info.icon.isNone
@@ -641,7 +624,7 @@ suite "describeAppImage and unsquashfs":
       )
 
       let currentPath = getEnv("PATH")
-      withEnvOverrides([("PATH", some(fakeBin & ":" & currentPath))]):
+      withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
         let info = describeAppImage(image)
         check info.name == "Fancy"
         check info.icon.isNone
@@ -694,7 +677,7 @@ suite "describeAppImage and unsquashfs":
       let image = downloads / "Cool-App-1.2.0-x86_64.AppImage"
       writeFile(image, appimageBytes("one"))
 
-      withEnvOverrides([("PATH", some(emptyBin))]):
+      withEnv([("PATH", some(emptyBin))]):
         let info = describeAppImage(image)
         check (info.name, info.version, info.icon) == ("Cool App", "1.2.0", none(string))
         check info.note == NoReaderNote
@@ -712,7 +695,7 @@ suite "describeAppImage and unsquashfs":
       writeFile(noSquash, appimageBytes("plain"))
       discard writeFakeUnsquashfs(fakeBin, "exit 1\n")
 
-      withEnvOverrides([("PATH", some(fakeBin & ":" & currentPath))]):
+      withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
         let info = describeAppImage(noSquash)
         check (info.name, info.version, info.icon, info.note) ==
           ("NoSquash", "1.5.0", none(string), UnreadableNote)
@@ -720,7 +703,7 @@ suite "describeAppImage and unsquashfs":
       # Valid squashfs offset, but unsquashfs fails with exit code 2.
       let withSquash = downloads / "Broken-2.1.0-x86_64.AppImage"
       writeFile(withSquash, elfWithSquashfs())
-      withEnvOverrides([("PATH", some(fakeBin & ":" & currentPath))]):
+      withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
         let info = describeAppImage(withSquash)
         check (info.name, info.version, info.icon, info.note) ==
           ("Broken", "2.1.0", none(string), UnreadableNote)
@@ -743,7 +726,7 @@ suite "describeAppImage and unsquashfs":
       )
 
       let currentPath = getEnv("PATH")
-      withEnvOverrides([
+      withEnv([
         ("PATH", some(fakeBin & ":" & currentPath)),
         ("APPIMAGE", some("/fake/AppGlider.AppImage")),
         ("APPDIR", some("/tmp/.mount_fake")),
@@ -778,7 +761,7 @@ suite "describeAppImage and unsquashfs":
       )
 
       let currentPath = getEnv("PATH")
-      withEnvOverrides([("PATH", some(fakeBin & ":" & currentPath))]):
+      withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
         let info = describeAppImage(image)
         check info.name == "Fallback Name"
         check info.version == "9.8.7"
@@ -807,7 +790,7 @@ suite "describeAppImage and unsquashfs":
       defer: resetPlaceTestHooks()
       let started = epochTime()
       let currentPath = getEnv("PATH")
-      withEnvOverrides([("PATH", some(fakeBin & ":" & currentPath))]):
+      withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
         let info = describeAppImage(image)
         check info.name == "Slow"
         check info.version == "1.0.0"

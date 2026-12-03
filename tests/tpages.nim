@@ -569,3 +569,5 @@ suite "URL helpers":
     ("a%2Fb", "a/b")]:
       checkpoint text
       check unquoteText(text) == expected
+
+fake.stopFake()

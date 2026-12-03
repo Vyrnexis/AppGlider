@@ -1,4 +1,4 @@
-import std/[json, os, random, strutils, unittest]
+import std/[json, options, os, random, strutils, unittest]
 import appglider/core/qtini
 import ./helpers
 
@@ -342,11 +342,9 @@ pinned=[]
     check ini.toText == fx("pyside-app.conf").replace("[tray]\nhint-seen=true\n\n", "")
 
   test "settingsPath follows XDG_CONFIG_HOME":
-    let old = getEnv("XDG_CONFIG_HOME")
-    putEnv("XDG_CONFIG_HOME", "/x/cfg")
-    check settingsPath() == "/x/cfg/AppGlider/AppGlider.conf"
-    putEnv("XDG_CONFIG_HOME", "relative")
-    check settingsPath() == getHomeDir() / ".config" / "AppGlider" / "AppGlider.conf"
-    delEnv("XDG_CONFIG_HOME")
-    check settingsPath() == getHomeDir() / ".config" / "AppGlider" / "AppGlider.conf"
-    if old.len > 0: putEnv("XDG_CONFIG_HOME", old)
+    withEnv("XDG_CONFIG_HOME", "/x/cfg"):
+      check settingsPath() == "/x/cfg/AppGlider/AppGlider.conf"
+    withEnv("XDG_CONFIG_HOME", "relative"):
+      check settingsPath() == getHomeDir() / ".config" / "AppGlider" / "AppGlider.conf"
+    withEnv([("XDG_CONFIG_HOME", none(string))]):
+      check settingsPath() == getHomeDir() / ".config" / "AppGlider" / "AppGlider.conf"

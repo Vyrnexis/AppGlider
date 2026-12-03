@@ -141,39 +141,37 @@ suite "system theme detection":
       createDir(binDir)
       let busctlPath = binDir / "busctl"
       let gsettingsPath = binDir / "gsettings"
-      let oldPath = getEnv("PATH")
-      putEnv("PATH", binDir)
-      defer: putEnv("PATH", oldPath)
 
-      proc writeTool(path, body: string) =
-        writeFile(path, "#!/bin/sh\n" & body)
-        discard posix.chmod(path.cstring, 0o755)
+      withEnv("PATH", binDir):
+        proc writeTool(path, body: string) =
+          writeFile(path, "#!/bin/sh\n" & body)
+          discard posix.chmod(path.cstring, 0o755)
 
-      # Missing tools -> default dark
-      check detectSystemDark()
-      check buildAppTheme("System", "Blue").dark
+        # Missing tools -> default dark
+        check detectSystemDark()
+        check buildAppTheme("System", "Blue").dark
 
-      # Portal reports light (u 2) -> light, without needing gsettings
-      writeTool(busctlPath, "echo 'v u 2'\n")
-      check not detectSystemDark()
-      check not buildAppTheme("System", "Blue").dark
-      check buildAppTheme("Dark", "Blue").dark
+        # Portal reports light (u 2) -> light, without needing gsettings
+        writeTool(busctlPath, "echo 'v u 2'\n")
+        check not detectSystemDark()
+        check not buildAppTheme("System", "Blue").dark
+        check buildAppTheme("Dark", "Blue").dark
 
-      # Portal reports no preference (u 0), gsettings reports prefer-light -> light
-      writeTool(busctlPath, "echo 'v u 0'\n")
-      writeTool(gsettingsPath, "echo \"'prefer-light'\"\n")
-      check not detectSystemDark()
+        # Portal reports no preference (u 0), gsettings reports prefer-light -> light
+        writeTool(busctlPath, "echo 'v u 0'\n")
+        writeTool(gsettingsPath, "echo \"'prefer-light'\"\n")
+        check not detectSystemDark()
 
-      # Portal fails, gsettings reports prefer-dark -> dark
-      writeTool(busctlPath, "exit 1\n")
-      writeTool(gsettingsPath, "echo \"'prefer-dark'\"\n")
-      check detectSystemDark()
+        # Portal fails, gsettings reports prefer-dark -> dark
+        writeTool(busctlPath, "exit 1\n")
+        writeTool(gsettingsPath, "echo \"'prefer-dark'\"\n")
+        check detectSystemDark()
 
-      # Portal fails, gsettings reports default -> dark
-      writeTool(gsettingsPath, "echo \"'default'\"\n")
-      check detectSystemDark()
+        # Portal fails, gsettings reports default -> dark
+        writeTool(gsettingsPath, "echo \"'default'\"\n")
+        check detectSystemDark()
 
-      # Portal reports dark (u 1) -> dark even if gsettings says prefer-light
-      writeTool(busctlPath, "echo 'v u 1'\n")
-      writeTool(gsettingsPath, "echo \"'prefer-light'\"\n")
-      check detectSystemDark()
+        # Portal reports dark (u 1) -> dark even if gsettings says prefer-light
+        writeTool(busctlPath, "echo 'v u 1'\n")
+        writeTool(gsettingsPath, "echo \"'prefer-light'\"\n")
+        check detectSystemDark()

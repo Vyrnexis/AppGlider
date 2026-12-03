@@ -23,7 +23,7 @@
 
 import std/[json, options, os, posix, sets, sequtils, strutils, tables, times, unittest]
 import appglider/core/[cancel, catalog]
-import appglider/install/[appimage, desktopentry, launchoptions, records, shortcuts]
+import appglider/install/[desktopentry, launchoptions, records, shortcuts]
 import ./helpers
 
 const
@@ -124,18 +124,8 @@ proc script(dir, name, body: string): string =
   setFilePermissions(result, {fpUserRead, fpUserWrite, fpUserExec})
 
 template withPath(value: string, body: untyped) =
-  let saved = getEnv("PATH")
-  putEnv("PATH", value)
-  try: body
-  finally: putEnv("PATH", saved)
-
-template withEnv(name, value: string, body: untyped) =
-  let had = existsEnv(name)
-  let saved = getEnv(name)
-  putEnv(name, value)
-  try: body
-  finally:
-    if had: putEnv(name, saved) else: delEnv(name)
+  withEnv("PATH", value):
+    body
 
 template raisesWith(exc: typedesc, part: string, body: untyped) =
   var raised = false

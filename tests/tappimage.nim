@@ -28,23 +28,6 @@ proc appimageBytes(extra = "test payload", machineOverride = none(uint16)): stri
   header[19] = char((machine shr 8) and 0xff'u16)
   header & extra
 
-template withEnvOverrides(pairs: openArray[(string, Option[string])], body: untyped) =
-  var saved: seq[(string, bool, string)]
-  for (key, val) in pairs:
-    saved.add((key, existsEnv(key), getEnv(key)))
-    if val.isSome:
-      putEnv(key, val.get)
-    else:
-      delEnv(key)
-  try:
-    body
-  finally:
-    for (key, existed, oldVal) in saved:
-      if existed:
-        putEnv(key, oldVal)
-      else:
-        delEnv(key)
-
 suite "logTail":
   test "a missing file or a directory gives nothing":
     withTempRoot root:
@@ -201,7 +184,7 @@ suite "binfmt, AppImageLauncher and NixOS":
       createDir(fakeBin)
       writeFile(binfmt / "status", "enabled\n")
 
-      withEnvOverrides([
+      withEnv([
         ("HOME", some(root)),
         ("XDG_CONFIG_HOME", some(config)),
         ("PATH", some(fakeBin)),
@@ -238,14 +221,14 @@ suite "binfmt, AppImageLauncher and NixOS":
       check "programs.appimage.binfmt = true" in NixosAppImageHelp
       check "nixos-rebuild switch" in NixosAppImageHelp
 
-      withEnvOverrides([("NIX_LD", none(string))]):
+      withEnv([("NIX_LD", none(string))]):
         check appimagesRegistered(binfmt) == some(false)
         check nixosCannotStart(marker, binfmt)
 
-      withEnvOverrides([("NIX_LD", some("/run/current-system/sw/share/nix-ld/lib/ld.so"))]):
+      withEnv([("NIX_LD", some("/run/current-system/sw/share/nix-ld/lib/ld.so"))]):
         check not nixosCannotStart(marker, binfmt)
 
-      withEnvOverrides([("NIX_LD", none(string))]):
+      withEnv([("NIX_LD", none(string))]):
         writeFile(
           binfmt / "appimage-type2",
           "enabled\ninterpreter /nix/store/x-appimage-run\nflags: \noffset 0\n" &

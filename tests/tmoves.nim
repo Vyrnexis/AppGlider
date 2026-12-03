@@ -123,3 +123,5 @@ suite "library moves":
         discard loadApps(path)
     writeFile(path, $(%*[{"repo": newRepo, "name": "X", "id": "photocraft"}]))
     check loadApps(path)[0].id == "photocraft"
+
+fake.stopFake()

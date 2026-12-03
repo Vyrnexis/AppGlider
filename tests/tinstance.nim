@@ -2,18 +2,6 @@ import std/[options, os, posix, unittest]
 import appglider/instance
 import ./helpers
 
-template withEnvVar(name, value: string, body: untyped) =
-  let hadEnv = existsEnv(name)
-  let oldEnv = if hadEnv: getEnv(name) else: ""
-  putEnv(name, value)
-  try:
-    body
-  finally:
-    if hadEnv:
-      putEnv(name, oldEnv)
-    else:
-      delEnv(name)
-
 proc fileMode(path: string): cint =
   var info: Stat
   doAssert stat(path.cstring, info) == 0
@@ -27,7 +15,7 @@ proc acquireHeld(dataDir: string): Instance =
 suite "instance":
   test "socket path matches Python sha256 prefix for data dir":
     withTempRoot runtimeDir:
-      withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
+      withEnv("XDG_RUNTIME_DIR", runtimeDir):
         # python3 -I -c "import hashlib; print(hashlib.sha256('/home/someone/.local/share/appglider'.encode()).hexdigest()[:16])"
         # -> 998907d0d19abf5c
         let expected = runtimeDir / "appglider-998907d0d19abf5c.sock"
@@ -39,7 +27,7 @@ suite "instance":
       let dataDir = root / "data"
       let runtimeDir = root / "run"
       createDir(runtimeDir)
-      withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
+      withEnv("XDG_RUNTIME_DIR", runtimeDir):
         var first = acquireHeld(dataDir)
         defer: first.release()
 
@@ -70,7 +58,7 @@ suite "instance":
       let dataDir = root / "data"
       let runtimeDir = root / "run"
       createDir(runtimeDir)
-      withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
+      withEnv("XDG_RUNTIME_DIR", runtimeDir):
         var first = acquireHeld(dataDir)
         defer: first.release()
         check acquire(dataDir).isNone
@@ -81,7 +69,7 @@ suite "instance":
       let dataDir = root / "data"
       let runtimeDir = root / "run"
       createDir(runtimeDir)
-      withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
+      withEnv("XDG_RUNTIME_DIR", runtimeDir):
         var first = acquireHeld(dataDir)
         defer: first.release()
         check acquire(dataDir).isNone
@@ -94,7 +82,7 @@ suite "instance":
       let dataDir = root / "data"
       let runtimeDir = root / "run"
       createDir(runtimeDir)
-      withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
+      withEnv("XDG_RUNTIME_DIR", runtimeDir):
         var first = acquireHeld(dataDir)
         defer: first.release()
 
@@ -115,8 +103,8 @@ suite "instance":
       let dataDir = root / "data"
       let shared = root / "shared"
       createDir(shared)
-      withEnvVar("XDG_RUNTIME_DIR", ""):
-        withEnvVar("TMPDIR", shared):
+      withEnv("XDG_RUNTIME_DIR", ""):
+        withEnv("TMPDIR", shared):
           let folder = shared / ("appglider-" & $getuid())
           check parentDir(socketPath(dataDir)) == folder
           var first = acquireHeld(dataDir)
@@ -146,7 +134,7 @@ suite "instance":
       let two = root / "two"
       let runtimeDir = root / "run"
       createDir(runtimeDir)
-      withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
+      withEnv("XDG_RUNTIME_DIR", runtimeDir):
         var first = acquireHeld(one)
         var other = acquireHeld(two)
         check acquire(one).isNone
@@ -162,7 +150,7 @@ suite "instance":
       let dataDir = root / "data"
       let runtimeDir = root / "run"
       createDir(runtimeDir)
-      withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
+      withEnv("XDG_RUNTIME_DIR", runtimeDir):
         let stale = socketPath(dataDir)
         writeFile(stale, "stale")
         var inst = acquireHeld(dataDir)
@@ -176,7 +164,7 @@ suite "instance":
       let dataDir = root / "data"
       let runtimeDir = root / "run"
       createDir(runtimeDir)
-      withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
+      withEnv("XDG_RUNTIME_DIR", runtimeDir):
         var sock = ""
         block:
           var inst = acquireHeld(dataDir)
@@ -196,12 +184,10 @@ suite "instance after update":
     withTempRoot root:
       let runtime = root / "run"
       createDir(runtime)
-      let saved = getEnv("XDG_RUNTIME_DIR")
-      putEnv("XDG_RUNTIME_DIR", runtime)
-      defer: putEnv("XDG_RUNTIME_DIR", saved)
-      var first = acquireHeld(root / "data")
-      check acquireAfterUpdate(root / "data", waitMs = 300).isNone
-      first.release()
-      var second = acquireAfterUpdate(root / "data", waitMs = 300)
-      check second.isSome
-      second.get.release()
+      withEnv("XDG_RUNTIME_DIR", runtime):
+        var first = acquireHeld(root / "data")
+        check acquireAfterUpdate(root / "data", waitMs = 300).isNone
+        first.release()
+        var second = acquireAfterUpdate(root / "data", waitMs = 300)
+        check second.isSome
+        second.get.release()

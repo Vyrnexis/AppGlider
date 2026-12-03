@@ -30,13 +30,6 @@ proc clock(): float {.nimcall, gcsafe.} =
   {.cast(gcsafe).}:
     fakeNow
 
-proc deadPort(): int =
-  ## A local port nothing listens on.
-  let s = newSocket()
-  s.bindAddr(Port(0), "127.0.0.1")
-  result = int(s.getLocalAddr()[1])
-  s.close()
-
 proc refused(cacheDir = ""): GitHubClient =
   ## A client whose server is not there.
   result = newGitHubClient(cacheDir)
@@ -333,89 +326,83 @@ suite "redirects":
       check fake.hits("github.com/loop") == 11
 
   test "redirects to another host drop credentials and validators":
-    putEnv("APPGLIDER_GITHUB_TOKEN", "secret")
-    defer: delEnv("APPGLIDER_GITHUB_TOKEN")
-    fake.clearRoutes()
-    withTempRoot dir:
-      let c = fake.newTestClient(dir, useToken = true)
-      defer: free(c)
-      fake.route(latestKey, reply(302, "", {"Location": "https://github.com/owner/app"}))
-      fake.route("github.com/owner/app", reply(200, "page"))
-      discard c.request(latestUrl, etag = "\"e\"")
-      let first = fake.requests[0]
-      check first.header("authorization") == "Bearer secret"
-      check first.header("if-none-match") == "\"e\""
-      let moved = fake.requests[1]
-      check moved.host == "github.com"
-      check moved.header("authorization") == ""
-      check moved.header("if-none-match") == ""
-      check moved.header("user-agent") == "AppGlider/" & appVersion
-      # the same host keeps both
+    withEnv("APPGLIDER_GITHUB_TOKEN", "secret"):
       fake.clearRoutes()
-      fake.route(latestKey, reply(301, "", {"Location": "https://api.github.com/repositories/1"}))
-      fake.route("api.github.com/repositories/1", reply(200, v1))
-      discard c.request(latestUrl, etag = "\"e\"")
-      let same = fake.requests[1]
-      check same.header("authorization") == "Bearer secret"
-      check same.header("if-none-match") == "\"e\""
+      withTempRoot dir:
+        let c = fake.newTestClient(dir, useToken = true)
+        defer: free(c)
+        fake.route(latestKey, reply(302, "", {"Location": "https://github.com/owner/app"}))
+        fake.route("github.com/owner/app", reply(200, "page"))
+        discard c.request(latestUrl, etag = "\"e\"")
+        let first = fake.requests[0]
+        check first.header("authorization") == "Bearer secret"
+        check first.header("if-none-match") == "\"e\""
+        let moved = fake.requests[1]
+        check moved.host == "github.com"
+        check moved.header("authorization") == ""
+        check moved.header("if-none-match") == ""
+        check moved.header("user-agent") == "AppGlider/" & appVersion
+        # the same host keeps both
+        fake.clearRoutes()
+        fake.route(latestKey, reply(301, "", {"Location": "https://api.github.com/repositories/1"}))
+        fake.route("api.github.com/repositories/1", reply(200, v1))
+        discard c.request(latestUrl, etag = "\"e\"")
+        let same = fake.requests[1]
+        check same.header("authorization") == "Bearer secret"
+        check same.header("if-none-match") == "\"e\""
 
 suite "token":
   test "a token goes only to the API":
-    putEnv("APPGLIDER_GITHUB_TOKEN", "secret")
-    defer: delEnv("APPGLIDER_GITHUB_TOKEN")
-    fake.clearRoutes()
-    withTempRoot dir:
-      let c = fake.newTestClient(dir, useToken = true)
-      defer: free(c)
-      check c.hasToken
-      fake.route("api.github.com/x", reply(200, "{}"))
-      fake.route("github.com/x", reply(200, "page"))
-      fake.route("raw.githubusercontent.com/o/r/HEAD/x", reply(200, "raw"))
-      discard c.request("https://api.github.com/x")
-      discard c.request("https://github.com/x")
-      discard c.rawBytes("o/r", "x", 100)
-      let seen = fake.requests
-      check seen[0].header("authorization") == "Bearer secret"
-      for other in seen[1 .. ^1]:
-        check other.header("authorization") == ""
+    withEnv("APPGLIDER_GITHUB_TOKEN", "secret"):
+      fake.clearRoutes()
+      withTempRoot dir:
+        let c = fake.newTestClient(dir, useToken = true)
+        defer: free(c)
+        check c.hasToken
+        fake.route("api.github.com/x", reply(200, "{}"))
+        fake.route("github.com/x", reply(200, "page"))
+        fake.route("raw.githubusercontent.com/o/r/HEAD/x", reply(200, "raw"))
+        discard c.request("https://api.github.com/x")
+        discard c.request("https://github.com/x")
+        discard c.rawBytes("o/r", "x", 100)
+        let seen = fake.requests
+        check seen[0].header("authorization") == "Bearer secret"
+        for other in seen[1 .. ^1]:
+          check other.header("authorization") == ""
 
   test "the token is off by default and needs a value":
-    putEnv("APPGLIDER_GITHUB_TOKEN", "secret")
-    defer: delEnv("APPGLIDER_GITHUB_TOKEN")
-    fake.clearRoutes()
-    fake.route("api.github.com/x", reply(200, "{}"))
-    let off = fake.newTestClient()
-    defer: free(off)
-    check not off.hasToken
-    discard off.request("https://api.github.com/x")
-    check fake.requests[0].header("authorization") == ""
-    delEnv("APPGLIDER_GITHUB_TOKEN")
-    let none = newGitHubClient("", useToken = true)
-    defer: free(none)
-    check not none.hasToken
+    withEnv([("APPGLIDER_GITHUB_TOKEN", some("secret")), ("GITHUB_TOKEN", none(string))]):
+      fake.clearRoutes()
+      fake.route("api.github.com/x", reply(200, "{}"))
+      let off = fake.newTestClient()
+      defer: free(off)
+      check not off.hasToken
+      discard off.request("https://api.github.com/x")
+      check fake.requests[0].header("authorization") == ""
+      withEnv([("APPGLIDER_GITHUB_TOKEN", none(string))]):
+        let bare = newGitHubClient("", useToken = true)
+        defer: free(bare)
+        check not bare.hasToken
 
   test "GITHUB_TOKEN is the fallback and APPGLIDER_GITHUB_TOKEN wins":
-    putEnv("GITHUB_TOKEN", "fallback")
-    defer: delEnv("GITHUB_TOKEN")
-    fake.clearRoutes()
-    fake.route("api.github.com/x", reply(200, "{}"))
-    let a = fake.newTestClient("", useToken = true)
-    defer: free(a)
-    discard a.request("https://api.github.com/x")
-    check fake.requests[0].header("authorization") == "Bearer fallback"
-    putEnv("APPGLIDER_GITHUB_TOKEN", "primary")
-    defer: delEnv("APPGLIDER_GITHUB_TOKEN")
-    let b = fake.newTestClient("", useToken = true)
-    defer: free(b)
-    discard b.request("https://api.github.com/x")
-    check fake.requests[1].header("authorization") == "Bearer primary"
+    withEnv([("GITHUB_TOKEN", some("fallback")), ("APPGLIDER_GITHUB_TOKEN", none(string))]):
+      fake.clearRoutes()
+      fake.route("api.github.com/x", reply(200, "{}"))
+      let a = fake.newTestClient("", useToken = true)
+      defer: free(a)
+      discard a.request("https://api.github.com/x")
+      check fake.requests[0].header("authorization") == "Bearer fallback"
+      withEnv("APPGLIDER_GITHUB_TOKEN", "primary"):
+        let b = fake.newTestClient("", useToken = true)
+        defer: free(b)
+        discard b.request("https://api.github.com/x")
+        check fake.requests[1].header("authorization") == "Bearer primary"
 
   test "a token with control characters is ignored":
-    putEnv("APPGLIDER_GITHUB_TOKEN", "bad token")
-    defer: delEnv("APPGLIDER_GITHUB_TOKEN")
-    let c = newGitHubClient("", useToken = true)
-    defer: free(c)
-    check not c.hasToken
+    withEnv([("APPGLIDER_GITHUB_TOKEN", some("bad token")), ("GITHUB_TOKEN", none(string))]):
+      let c = newGitHubClient("", useToken = true)
+      defer: free(c)
+      check not c.hasToken
 
 suite "metadata and the ETag cache":
   test "API ETags make repeat requests conditional":
@@ -1038,20 +1025,19 @@ suite "download":
       check fake.requests.len == 1
 
   test "credentials do not follow the redirect to the CDN":
-    putEnv("APPGLIDER_GITHUB_TOKEN", "secret")
-    defer: delEnv("APPGLIDER_GITHUB_TOKEN")
-    fake.clearRoutes()
-    let c = fake.newTestClient("", useToken = true)
-    defer: free(c)
-    fake.route("api.github.com/repos/o/r/releases/assets/1", reply(302, "",
-      {"Location": "https://objects.githubusercontent.com/blob/2"}))
-    fake.route("objects.githubusercontent.com/blob/2", reply(200, "data"))
-    var got = 0
-    discard c.download("https://api.github.com/repos/o/r/releases/assets/1",
-                       proc (d: openArray[char]) = got += d.len)
-    check got == 4
-    check fake.requests[0].header("authorization") == "Bearer secret"
-    check fake.requests[1].header("authorization") == ""
+    withEnv("APPGLIDER_GITHUB_TOKEN", "secret"):
+      fake.clearRoutes()
+      let c = fake.newTestClient("", useToken = true)
+      defer: free(c)
+      fake.route("api.github.com/repos/o/r/releases/assets/1", reply(302, "",
+        {"Location": "https://objects.githubusercontent.com/blob/2"}))
+      fake.route("objects.githubusercontent.com/blob/2", reply(200, "data"))
+      var got = 0
+      discard c.download("https://api.github.com/repos/o/r/releases/assets/1",
+                         proc (d: openArray[char]) = got += d.len)
+      check got == 4
+      check fake.requests[0].header("authorization") == "Bearer secret"
+      check fake.requests[1].header("authorization") == ""
 
   test "a cut connection after some bytes is an interrupted download":
     withClient(c, dir):

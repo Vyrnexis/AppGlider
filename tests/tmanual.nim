@@ -454,13 +454,11 @@ suite "AddFileCommitTests":
       testWriteMenuEntry = proc (lib: Library, a: App, path: string): string =
         token.cancel()  # the app is already saved here
         "Sketchpad"
-      let path = getEnv("PATH")
-      putEnv("PATH", tools)
-      defer: putEnv("PATH", path)
-      check env.lib.addFile(app, src, "1.2.0", none(string), token) == ""
-      check fileExists(env.lib.records[app.id].path)
-      check app in env.lib.apps
-      check not fileExists(log)
+      withEnv("PATH", tools):
+        check env.lib.addFile(app, src, "1.2.0", none(string), token) == ""
+        check fileExists(env.lib.records[app.id].path)
+        check app in env.lib.apps
+        check not fileExists(log)
 
   test "a failure before the saves leaves nothing":
     withManualEnv true, env:

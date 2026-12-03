@@ -4,7 +4,7 @@
 
 import std/[httpcore, nativesockets, net, os, posix, strutils, times, unittest]
 import appglider/github/transport
-import ./fakegithub
+import ./[fakegithub, helpers]
 
 var fake = startFake()
 
@@ -245,10 +245,7 @@ suite "timeouts":
     check epochTime() - started < 1.5
 
   test "a connection that is refused fails at once and is not a timeout":
-    let s = newSocket()
-    s.bindAddr(Port(0), "127.0.0.1")
-    let dead = int(s.getLocalAddr()[1])
-    s.close()
+    let dead = deadPort()
     let started = epochTime()
     let error = failure(request("h/x", port = dead))
     check error of TransportError
