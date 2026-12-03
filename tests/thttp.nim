@@ -526,6 +526,13 @@ suite "metadata and the ETag cache":
       discard c.readMetadata(latestUrl)
       check latestUrl notin parseJson(readFile(dir / "etags.json"))
 
+  test "etags.json entries missing required fields are ignored":
+    withClient(c, dir):
+      writeFile(dir / "etags.json", $(%*{latestUrl: {"etag": "\"only\""}}))
+      fake.route(latestKey, etagReply(v1, "\"fresh\""))
+      check c.readMetadata(latestUrl) == v1
+      check fake.requests[^1].header("if-none-match") == ""
+
   test "an oversized answer is reported as too large":
     withClient(c, dir):
       fake.route(latestKey, reply(200, repeat(' ', maxMetadata + 1), {"ETag": "\"tag\""}))
@@ -707,6 +714,17 @@ suite "web resources":
       discard c.webListing("owner/repo", "")
       check fake.requests[^1].target == "/owner/repo/tree/HEAD"
 
+  test "listing items missing required fields are ignored":
+    withClient(c, dir):
+      let good = """{"name": "icon.png", "path": "assets/icon.png", "contentType": "file"}"""
+      let missingType = """{"name": "x", "path": "a/b"}"""
+      let missingPath = """{"name": "x", "contentType": "file"}"""
+      let missingName = """{"path": "a/b", "contentType": "file"}"""
+      fake.route("github.com/owner/repo/tree/HEAD/assets",
+                 reply(200, listingPage("[" & good & "," & missingType & "," & missingPath & "," & missingName & "]")))
+      let (items, _) = c.webListing("owner/repo", "assets")
+      check items == @[(name: "icon.png", path: "assets/icon.png", contentType: "file")]
+
   test "a moved repository reports its current name":
     withClient(c, dir):
       for (final, expected) in [
@@ -872,6 +890,15 @@ suite "release feed":
       writeFile(file, """{"etag": "e", "tags": [1]}""")
       check c.feedTags("app", "owner/repo") == some(newSeq[string]())
       check fake.requests[^1].header("if-none-match") == ""
+
+  test "a feed cache missing etag or tags is ignored":
+    withClient(c, dir):
+      let file = dir / "app-feed.json"
+      for bad in ["{}", """{"etag": "e"}""", """{"tags": []}"""]:
+        writeFile(file, bad)
+        fake.route(key, reply(200, "<feed/>", {"ETag": "e"}))
+        check c.feedTags("app", "owner/repo") == some(newSeq[string]())
+        check fake.requests[^1].header("if-none-match") == ""
 
   test "at most fifty distinct tags are kept":
     withClient(c, dir):

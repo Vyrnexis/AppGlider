@@ -29,6 +29,9 @@ type
     sockPath: string
 
 proc flock(fd: cint, operation: cint): cint {.importc: "flock", header: "<sys/file.h>".}
+proc accept4(fd: SocketHandle, address: ptr SockAddr,
+             addressLen: ptr SockLen, flags: cint): SocketHandle
+  {.importc: "accept4", header: "<sys/socket.h>".}
 
 proc cleanPathForHash(dataDir: string): string =
   result = dataDir
@@ -153,8 +156,8 @@ proc acquireAfterUpdate*(dataDir: string, waitMs = AfterUpdateWaitMs): Option[In
   ## Like `acquire`, but first waits for the previous AppGlider to finish quitting:
   ## a restart after an update starts while the old instance is still closing.
   ## When the lock never frees, the caller treats it as an ordinary second launch.
-  let deadline = epochTime() + waitMs / 1000
-  while epochTime() < deadline:
+  let deadline = getMonoTime() + initDuration(milliseconds = max(0, waitMs))
+  while getMonoTime() < deadline:
     result = acquire(dataDir)
     if result.isSome: return
     sleep(AfterUpdateIntervalMs)
@@ -194,14 +197,13 @@ proc acceptWakeForUid*(i: Instance, expectedUid: Uid): bool =
     return false
   var conn: SocketHandle
   while true:
-    conn = posix.accept(SocketHandle(i.sockFd), nil, nil)
+    conn = accept4(SocketHandle(i.sockFd), nil, nil, SOCK_CLOEXEC)
     if conn != INVALID_SOCKET:
       break
     if errno == EINTR:
       continue
     return false
   defer: discard posix.close(conn)
-  discard fcntl(cint(conn), F_SETFD, FD_CLOEXEC)
   if not sameUser(cint(conn), expectedUid):
     return false
   setSocketSendTimeout(conn, ConnectTimeoutMs)

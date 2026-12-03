@@ -561,6 +561,8 @@ proc entrySize(e: EtagEntry): int = e.entryJson.len + 2
 
 proc etagPath(c: GitHubClient): string = c.cacheDir / "etags.json"
 
+func isKind(n: JsonNode, k: JsonNodeKind): bool = n != nil and n.kind == k
+
 proc loadEtags(c: GitHubClient) =
   ## Makes `c.etags` match etags.json; call with the lock held. The file is
   ## parsed again only when its size, time or inode changed.
@@ -583,8 +585,8 @@ proc loadEtags(c: GitHubClient) =
     let data = parseJson(text)
     if data.kind != JObject: return
     for url, value in data:
-      if value.kind == JObject and value.getOrDefault("etag").kind == JString and
-          value.getOrDefault("body").kind == JString:
+      if value.isKind(JObject) and value.getOrDefault("etag").isKind(JString) and
+          value.getOrDefault("body").isKind(JString):
         var e = EtagEntry(url: url, etag: value["etag"].getStr, body: value["body"].getStr)
         e.size = e.entrySize
         c.etags.add e
@@ -763,11 +765,13 @@ proc webListing*(c: GitHubClient, repo, path: string, cancel: CancelToken = nil)
     raise newException(ValueError, "GitHub's file listing was not in the expected form.")
   if items.kind != JArray: return
   for item in items:
-    if item.kind != JObject: continue
+    if not item.isKind(JObject): continue
     let name = item.getOrDefault("name")
     let itemPath = item.getOrDefault("path")
     let kind = item.getOrDefault("contentType")
-    if name.kind != JString or itemPath.kind != JString or kind.kind != JString: continue
+    if not name.isKind(JString) or not itemPath.isKind(JString) or
+        not kind.isKind(JString):
+      continue
     if kind.getStr notin ["file", "directory"]: continue
     let p = itemPath.getStr
     if p.runeLen > 512: continue
@@ -840,8 +844,8 @@ proc feedTags*(c: GitHubClient, appId, repo: string, cancel: CancelToken = nil):
   try:
     if c.cacheDir.len > 0 and getFileSize(path) <= c.metadataLimit:
       let data = parseJson(readFile(path))
-      if data.kind == JObject and data.getOrDefault("etag").kind == JString and
-          data.getOrDefault("tags").kind == JArray:
+      if data.isKind(JObject) and data.getOrDefault("etag").isKind(JString) and
+          data.getOrDefault("tags").isKind(JArray):
         var tags: seq[string]
         var ok = true
         for tag in data["tags"]:

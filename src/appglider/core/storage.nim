@@ -6,12 +6,14 @@
 
 import std/[json, os, posix]
 
+let O_DIRECTORY {.importc: "O_DIRECTORY", header: "<fcntl.h>".}: cint
+
 proc atomicBytes*(path: string, data: string) =
   ## Writes `data` to `path` atomically, creating the parent folder.
   let dir = parentDir(path)
   createDir(dir)
   var tmpl = dir / ("." & extractFilename(path) & "-XXXXXX")
-  let fd = mkstemp(tmpl.cstring)
+  var fd = mkstemp(tmpl.cstring)
   if fd < 0:
     raiseOSError(osLastError(), path)
   let stage = tmpl
@@ -27,11 +29,18 @@ proc atomicBytes*(path: string, data: string) =
     if fsync(fd) != 0:
       raiseOSError(osLastError(), path)
     discard posix.close(fd)
+    fd = -1
     moveFile(stage, path)
     renamed = true
+    let syncDir = if dir.len > 0: dir else: "."
+    let dirFd = posix.open(syncDir.cstring, O_RDONLY or O_DIRECTORY or O_CLOEXEC)
+    if dirFd >= 0:
+      discard fsync(dirFd)
+      discard posix.close(dirFd)
   finally:
-    if not renamed:
+    if fd >= 0:
       discard posix.close(fd)
+    if not renamed:
       discard tryRemoveFile(stage)
 
 proc atomicJson*(path: string, data: JsonNode) =
