@@ -265,7 +265,7 @@ proc wirePageCallbacks(win: MainWindow) =
       if isSafeWebUrl(url):
         discard openURL(url.cstring),
     onCheckSelfUpdate: proc() =
-      win.startSelfUpdateCheck(),
+      win.startSelfUpdateCheck(explicit = true),
   )
 
 proc showPage*(win: MainWindow, page: string, settingsSection = 0) =

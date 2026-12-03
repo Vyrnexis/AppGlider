@@ -5,7 +5,7 @@ proc startRefresh*(win: MainWindow, force = true) =
   ## lookups) and delivers results via `runOnUi`.
   if win.checking or win.lib == nil: return
   if force:
-    win.startSelfUpdateCheck()
+    win.startSelfUpdateCheck(explicit = true)
   # Only installs whose file is there: a missing or foreign copy has nothing to update.
   let installedRecs =
     try: win.lib.scan(win.lib.records())
@@ -13,6 +13,7 @@ proc startRefresh*(win: MainWindow, force = true) =
   let toCheck = refreshTargets(win.allApps, installedRecs)
   if toCheck.len == 0:
     win.lastCheckTime = epochTime()
+    win.announceWaiting()  # nothing waits any more, so nothing stays announced
     if force:
       let checkedTxt = "Checked " & fromUnixFloat(win.lastCheckTime).local.format("HH:mm")
       win.setSidebarStatus(checkedTxt, win.sidebar.githubText)
@@ -100,6 +101,7 @@ proc stopBackgroundWork*(win: MainWindow) =
     free(win.selfDownloadCancel)
     win.selfDownloadCancel = nil
   win.selfUpdating = false
+  win.selfCheck.running = false
   win.inspectPending = ""
   if win.inspectStarted:
     joinThread(win.inspectThread)

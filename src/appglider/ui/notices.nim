@@ -3,9 +3,9 @@
 ## Pure Nim with no SDL or nimvcl dependencies so it can be tested headless.
 
 import std/[options, strutils, tables]
-import ../core/catalogfile
+import ../core/[catalogfile, preferences, qtini]
 import ../github/assets
-import ../install/librarycatalog
+import ../install/[librarycatalog, selfupdate]
 import ./appstatus
 
 # -------------------------------------------------------- installs and runs
@@ -62,15 +62,29 @@ proc joinNotes*(message, moved: string): string =
 
 # ------------------------------------------------------------ notifications
 
-proc waitingUpdates*(rows: openArray[RowItem],
-                     inputs: Table[string, StatusInputs]): OrderedTable[string, string] =
-  ## The version waiting for each app that shows an update, by app id.
+proc waitingVersions*(rows: openArray[RowItem],
+                      inputs: Table[string, StatusInputs]): OrderedTable[string, string] =
+  ## The newest version waiting for each app that has an update, by app id, including
+  ## those that need a build choice. An app being updated still counts.
   result = initOrderedTable[string, string]()
   for r in rows:
-    if r.status.mode == "update":
-      let inp = inputs.getOrDefault(r.app.id)
-      let wv = waitingVersion(r.app, r.installed, inp.release, inp.info)
-      result[r.app.id] = wv.get("update")
+    if r.app.holdUpdates or r.installed.isNone:
+      continue
+    let known = inputs.getOrDefault(r.app.id)
+    # A known release settles it; only without one does a build still to be chosen count.
+    if known.release.isSome and not known.release.get.newerThan(r.installed.get.version):
+      continue
+    let version = waitingVersion(r.app, r.installed, known.release, known.info)
+    if version.isSome:
+      result[r.app.id] = version.get
+
+proc waitingUpdates*(rows: openArray[RowItem],
+                     inputs: Table[string, StatusInputs]): OrderedTable[string, string] =
+  ## The versions a notification may name: those waiting with a known release.
+  result = initOrderedTable[string, string]()
+  for id, version in waitingVersions(rows, inputs):
+    if inputs.getOrDefault(id).release.isSome:
+      result[id] = version
 
 proc updateAnnouncement*(waiting, announced: OrderedTable[string, string]): Option[string] =
   ## The notification's summary when some waiting version was not announced yet.
@@ -82,6 +96,47 @@ proc updateAnnouncement*(waiting, announced: OrderedTable[string, string]): Opti
         if waiting.len == 1: "1 AppImage update available"
         else: $waiting.len & " AppImage updates available")
   none(string)
+
+proc takeAnnouncement*(settings: var QtIni, waiting: OrderedTable[string, string],
+                       own: SelfUpdate): tuple[summary: Option[string], changed: bool] =
+  ## Records what waits now as announced, so a version that goes away and comes back is
+  ## announced again. `summary` is the notification to send, when notifications are on and
+  ## something waiting is new; `changed` says the settings need saving.
+  let announced = notifiedVersions(settings)
+  if notifyUpdates(settings):
+    result.summary = updateAnnouncement(waiting, announced)
+  var record = waiting
+  # AppGlider's own entry stays until a check this session finds nothing newer.
+  if NotifyKey in announced and (own.checkedAt == 0.0 or own.version.len > 0):
+    record[NotifyKey] = announced[NotifyKey]
+  var same = record.len == announced.len
+  for id, version in record:
+    if announced.getOrDefault(id) != version: same = false
+  if not same:
+    setNotifiedVersions(settings, record)
+    result.changed = true
+
+# ----------------------------------------------------------- updates banner
+
+proc updatesBannerShown*(count: int, onUpdates: bool, waiting: OrderedTable[string, string],
+                         settings: QtIni): bool =
+  ## Whether the "updates ready" banner shows. Updates always keeps it; elsewhere a closed
+  ## one returns only when an update waits that was not on it when it was closed.
+  if count <= 0: return false
+  if onUpdates: return true
+  let dismissed = dismissedVersions(settings)
+  for id, version in waiting:
+    if dismissed.getOrDefault(id) != version:
+      return true
+  false
+
+proc dismissUpdatesBanner*(settings: var QtIni, waiting: OrderedTable[string, string]) =
+  ## Closes the banner for the versions waiting now; AppGlider's own closed version stays.
+  var dismissed = waiting
+  let own = dismissedVersions(settings).getOrDefault(NotifyKey)
+  if own.len > 0:
+    dismissed[NotifyKey] = own
+  setDismissedVersions(settings, dismissed)
 
 # ----------------------------------------------------------------- catalogs
 

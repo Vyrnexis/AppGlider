@@ -3,20 +3,10 @@
 proc onSelfUpdateResult(msg: SelfUpdateResultMsg) {.nimcall.} =
   let win = gActiveWindow
   if win == nil: return
-  win.selfUpdateState = SelfUpdate(
-    checkedAt: msg.checkedAt,
-    tag: msg.tag,
-    failed: msg.failed,
-  )
-  win.selfUpdateHint = win.selfUpdateState.hint(
-    selfupdate.runningImage(),
-    ready = if win.selfUpdateReadyPath.len > 0: win.selfUpdateReadyVersion else: "")
-  let newer = win.selfUpdateState.version()
-  if newer.len > 0:
-    win.selfUpdateVersion = newer
-    win.selfUpdateUrl = win.selfUpdateState.url()
-    win.selfUpdateDismissed = false
+  endSelfCheck(win.selfCheck, msg.tag, msg.failed, msg.checkedAt)
+  win.syncSelfUpdateHint()
   win.syncSelfUpdateBanner()
+  win.syncTrayMenu()  # the badge follows the offered version
   if win.activeView == avSettings:
     win.refreshSettingsPage()
 
@@ -39,22 +29,25 @@ proc selfUpdateWorker(job: SelfUpdateJob) {.thread.} =
         checkedAt: now,
       ), onSelfUpdateResult)
 
-proc startSelfUpdateCheck(win: MainWindow) =
-  if win.lib == nil: return
-  if win.selfCheckCancel != nil:
-    win.selfCheckCancel.cancel()
-  if win.selfCheckThreadStarted:
-    joinThread(win.selfCheckThread)
-    win.selfCheckThreadStarted = false
-  if win.selfCheckCancel != nil:
-    free(win.selfCheckCancel)
-  win.selfCheckCancel = newCancelToken()
+proc startSelfUpdateCheck(win: MainWindow, explicit = false) =
+  ## Asks about a newer AppGlider; `explicit` is a check the user asked for.
+  if win.lib == nil or win.quitting: return
+  let (start, reopened) = beginSelfCheck(win.selfCheck, win.settings, explicit)
+  if reopened:
+    win.saveSettingsSafe()
+  if start:
+    if win.selfCheckThreadStarted:
+      joinThread(win.selfCheckThread)  # it has posted its answer
+      win.selfCheckThreadStarted = false
+    if win.selfCheckCancel != nil:
+      free(win.selfCheckCancel)
+    win.selfCheckCancel = newCancelToken()
+    createThread(win.selfCheckThread, selfUpdateWorker,
+                 SelfUpdateJob(lib: win.lib, cancel: win.selfCheckCancel))
+    win.selfCheckThreadStarted = true
   win.selfUpdateHint = "Checking for updates…"
   if win.activeView == avSettings:
     win.refreshSettingsPage()
-  createThread(win.selfCheckThread, selfUpdateWorker,
-               SelfUpdateJob(lib: win.lib, cancel: win.selfCheckCancel))
-  win.selfCheckThreadStarted = true
 
 proc startSelfUpdateDownload*(win: MainWindow)
 proc stopBackgroundWork*(win: MainWindow)
@@ -88,11 +81,30 @@ proc onSelfDownloadResult(msg: SelfDownloadResultMsg) {.nimcall.} =
     return
   if msg.downloaded.isSome and win.lib != nil:
     let done = msg.downloaded.get
-    selfupdate.record(win.settings, done, win.settingsPath)
-    discard updateSelfShortcuts(win.lib.shortcuts, done.new)
+    let problem = takeDownloadedSelf(win.lib.shortcuts, win.settings, win.settingsPath, done)
+    if problem.len > 0:
+      # Restarting now would take the sentence with it; the banner's button restarts.
+      win.selfUpdateReadyPath = done.new
+      win.selfUpdateReadyVersion = done.version
+      win.syncSelfUpdateHint()
+      win.syncSelfUpdateBanner()
+      win.syncTrayMenu()
+      if win.activeView == avSettings:
+        win.refreshSettingsPage()
+      win.showNotice(problem)
+      return
     try:
       win.restartIntoImage(done.new)
     except CatchableError as e:
+      # Keep the download offered, so the banner's button retries the restart
+      # instead of downloading again.
+      win.selfUpdateReadyPath = done.new
+      win.selfUpdateReadyVersion = done.version
+      win.syncSelfUpdateHint()
+      win.syncSelfUpdateBanner()
+      win.syncTrayMenu()
+      if win.activeView == avSettings:
+        win.refreshSettingsPage()
       win.showNotice("Downloaded AppGlider " & done.version &
                      ", but could not restart: " & e.msg)
 
@@ -133,8 +145,9 @@ proc startSelfUpdateDownload*(win: MainWindow) =
       win.showNotice("Could not restart into updated AppGlider: " & e.msg)
     return
   let img = selfupdate.runningImage()
-  if img.isNone or not selfupdate.canReplace(img.get) or win.selfUpdateState.tag.len == 0:
-    let target = releasesPage(win.selfUpdateUrl)
+  let tag = win.selfCheck.found.tag
+  if img.isNone or not selfupdate.canReplace(img.get) or tag.len == 0:
+    let target = releasesPage(if tag.len > 0: win.selfCheck.found.url else: "")
     if isSafeWebUrl(target):
       discard openURL(target.cstring)
     return
@@ -153,7 +166,7 @@ proc startSelfUpdateDownload*(win: MainWindow) =
   createThread(win.selfDownloadThread, selfDownloadWorker, SelfDownloadJob(
     lib: win.lib,
     image: img.get,
-    tag: win.selfUpdateState.tag,
+    tag: tag,
     cancel: win.selfDownloadCancel,
   ))
   win.selfDownloadThreadStarted = true

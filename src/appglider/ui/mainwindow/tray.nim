@@ -118,8 +118,9 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
   if ready.isSome:
     win.selfUpdateReadyPath = ready.get.path
     win.selfUpdateReadyVersion = ready.get.version
-    win.selfUpdateVersion = ready.get.version
+    win.syncSelfUpdateHint()
     win.syncSelfUpdateBanner()
+    win.syncTrayMenu()
 
   Application.stayAliveWhenHidden = closeToTray(win.settings) and tray.available
   win.refreshSettingsPage()

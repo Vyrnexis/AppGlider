@@ -70,13 +70,9 @@ form MainWindow:
   var progressMap: Table[string, Option[int]]
   var transferMap: Table[string, string]
   var buildChoicesCache: Table[string, seq[tuple[pattern, name: string]]]
-  var bannerDismissed: bool = false
-  var selfUpdateVersion: string
-  var selfUpdateUrl: string
   var selfUpdateReadyPath: string
   var selfUpdateReadyVersion: string
-  var selfUpdateDismissed: bool = false
-  var selfUpdateState: SelfUpdate
+  var selfCheck: SelfCheck
   var selfUpdateHint: string = "Not checked yet"
   var checking: bool = false
   var checkCancel: CancelToken = nil
@@ -271,12 +267,19 @@ form MainWindow:
       except CatchableError:
         discard
 
+  proc selfVersionOffered(self: MainWindow): string =
+    selfBannerVersion(self.selfCheck, self.selfUpdateReadyVersion)
+
+  proc syncSelfUpdateHint(self: MainWindow) =
+    self.selfUpdateHint = self.selfCheck.found.hint(
+      selfupdate.runningImage(), ready = self.selfUpdateReadyVersion)
+
   proc syncSelfUpdateBanner(self: MainWindow) =
-    let showSelf = self.selfUpdateVersion.len > 0 and not self.selfUpdateDismissed
     let img = selfupdate.runningImage()
-    self.selfUpdateBanner.version = self.selfUpdateVersion
+    self.selfUpdateBanner.version = self.selfVersionOffered()
     self.selfUpdateBanner.canSelfUpdate = selfUpdateInPlace(self.selfUpdateReadyPath, img)
-    self.selfUpdateBanner.visible = showSelf
+    self.selfUpdateBanner.visible =
+      selfBannerShown(self.selfCheck, self.settings, self.selfUpdateReadyVersion)
     self.selfUpdateBanner.invalidate()
 
   proc refreshSettingsPage(self: MainWindow) =
@@ -371,7 +374,7 @@ form MainWindow:
     let updCount = updatesCount(self.allRows)
     self.trayIcon.setTooltip(trayTooltip(updCount))
 
-    let wantUpdIcon = trayWantsBadge(updCount, self.selfUpdateVersion)
+    let wantUpdIcon = trayWantsBadge(updCount, self.selfVersionOffered())
     if wantUpdIcon != self.trayHasUpdates:
       self.trayHasUpdates = wantUpdIcon
       if wantUpdIcon and self.trayUpdateIconPath.len > 0 and fileExists(self.trayUpdateIconPath):
@@ -466,7 +469,8 @@ form MainWindow:
 
     self.syncSelfUpdateBanner()
 
-    let showBanner = updCount > 0 and (onUpdates or not self.bannerDismissed)
+    let showBanner = updatesBannerShown(
+      updCount, onUpdates, waitingVersions(self.allRows, self.statusMap), self.settings)
     self.updatesBanner.updateCount = updCount
     self.updatesBanner.showDismiss = not onUpdates
     self.updatesBanner.visible = showBanner
@@ -575,10 +579,14 @@ form MainWindow:
     self.rebuildRows()
 
   proc moveApp(self: MainWindow, appId: string, delta: int) =
+    let filter = if self.activePage == npUpdates: lfUpdates else: self.activeFilter
+    let query = self.searchEdit.text
+    if not canReorder(filter, query): return
     let ordered = orderApps(self.allApps, self.pinnedIds, self.customOrderIds)
-    var ids: seq[string]
+    var ids, shown: seq[string]
     for a in ordered: ids.add a.id
-    let moved = movedOrder(ids, self.pinnedIds, appId, delta)
+    for r in filterRows(self.allRows, filter, query): shown.add r.app.id
+    let moved = movedOrder(ids, shown, self.pinnedIds, appId, delta)
     if moved.isNone: return
     self.customOrderIds = moved.get
     setCustomOrder(self.settings, self.customOrderIds)
@@ -653,11 +661,13 @@ form MainWindow:
       win.showNotice("Sorted library A–Z.")
 
     self.selfUpdateBanner.onDismiss = proc(_: Control) =
-      win.selfUpdateDismissed = true
+      dismissSelfBanner(win.selfCheck, win.settings, win.selfUpdateReadyVersion)
+      win.saveSettingsSafe()
       win.syncSelfUpdateBanner()
 
     self.updatesBanner.onDismiss = proc(_: Control) =
-      win.bannerDismissed = true
+      dismissUpdatesBanner(win.settings, waitingVersions(win.allRows, win.statusMap))
+      win.saveSettingsSafe()
       win.rebuildRows()
 
     self.noticeBanner.onDismiss = proc(_: Control) =

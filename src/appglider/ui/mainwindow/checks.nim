@@ -67,6 +67,19 @@ proc withMovesNote(win: MainWindow, message: string): string =
   ## `message`, followed by any repository move not reported yet.
   joinNotes(message, win.takeMovesNote())
 
+proc announceWaiting(win: MainWindow) =
+  ## Notifies about newly waiting updates and records what waits now.
+  let (summary, changed) = takeAnnouncement(
+    win.settings, waitingUpdates(win.allRows, win.statusMap), win.selfCheck.found)
+  if changed:
+    win.saveSettingsSafe()
+  if summary.isSome and win.notifier != nil:
+    discard win.notifier.notify(
+      summary.get,
+      "Open AppGlider to review and install updates.",
+      @[NotifyAction(id: "updates", label: "View updates")],
+    )
+
 proc onCheckResult(msg: CheckResultMsg) {.nimcall.} =
   let win = gActiveWindow
   if win == nil: return
@@ -90,17 +103,7 @@ proc onCheckResult(msg: CheckResultMsg) {.nimcall.} =
       win.showNotice(moved)
     else:
       win.rebuildRows()
-    if win.notifier != nil and notifyUpdates(win.settings):
-      let waiting = waitingUpdates(win.allRows, win.statusMap)
-      let summary = updateAnnouncement(waiting, notifiedVersions(win.settings))
-      if summary.isSome:
-        setNotifiedVersions(win.settings, waiting)
-        win.saveSettingsSafe()
-        discard win.notifier.notify(
-          summary.get,
-          "Open AppGlider to review and install updates.",
-          @[NotifyAction(id: "updates", label: "View updates")],
-        )
+    win.announceWaiting()
     return
 
   var inp = win.statusMap.getOrDefault(msg.appId)

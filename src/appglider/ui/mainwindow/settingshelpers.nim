@@ -4,7 +4,7 @@
 
 import std/[algorithm, options, os, strtabs, strutils, tables]
 from std/posix import nil
-import ../../core/[cancel, catalog, catalogfile, preferences, storage]
+import ../../core/[cancel, catalog, catalogfile, preferences, qtini, storage]
 import ../../install/[appimage, hooks, library, place, processes, records, selfupdate,
                       shortcuts]
 
@@ -165,6 +165,16 @@ proc updateSelfShortcuts*(entries: ShortcutContext, targetPath: string): seq[str
       discard entries.enableAutostart([targetPath])
   except CatchableError as e:
     result.add "The login entry was not updated: " & e.msg
+
+proc takeDownloadedSelf*(entries: ShortcutContext, settings: var QtIni, settingsPath: string,
+                         done: Downloaded): string =
+  ## Records a downloaded AppGlider and points the menu and login entries at it. When one
+  ## could not be updated, returns what to say, so it can be read before any restart;
+  ## else "".
+  selfupdate.record(settings, done, settingsPath)
+  let problems = updateSelfShortcuts(entries, done.new)
+  if problems.len > 0:
+    result = "AppGlider " & done.version & " is ready. " & problems.join(" ")
 
 proc startImage*(targetPath: string) =
   ## Spawns `targetPath` with `--after-update` in a clean environment. Raises on spawn

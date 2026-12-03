@@ -1,12 +1,13 @@
 ## The result sentences of tests/test_error_messages.py, test_gui.py,
 ## test_install_commands.py, test_moves.py, test_repositories.py,
-## test_catalog_address.py and test_window_ux.py, without a window. Test names are the
+## test_catalog_address.py and test_window_ux.py, and the updates banner and announced
+## versions of test_gui.py and test_self_update.py, without a window. Test names are the
 ## Python ones in words.
 
 import std/[options, os, sequtils, strutils, tables, unittest]
 import appglider/core/[cancel, catalog, catalogfile, preferences, qtini]
 import appglider/github/[assets, download, http, releaseinfo]
-import appglider/install/[hooks, library, records, updateall]
+import appglider/install/[hooks, library, records, selfupdate, updateall]
 import appglider/ui/[appstatus, notices]
 import ./[fakegithub, helpers, libfixture]
 
@@ -200,6 +201,100 @@ suite "update notifications":
     check waiting.len == 5
     check updateAnnouncement(waiting, initOrderedTable[string, string]()) ==
       some("5 AppImage updates available")
+
+suite "updates banner":
+  proc banner(settings: QtIni, rows: openArray[(RowItem, StatusInputs)],
+              onUpdates = false): bool =
+    var items: seq[RowItem]
+    var inputs: Table[string, StatusInputs]
+    var count = 0
+    for (row, known) in rows:
+      items.add row
+      inputs[row.app.id] = known
+      if row.status.mode == "update": inc count
+    updatesBannerShown(count, onUpdates, waitingVersions(items, inputs), settings)
+
+  proc close(settings: var QtIni, rows: openArray[(RowItem, StatusInputs)]) =
+    var items: seq[RowItem]
+    var inputs: Table[string, StatusInputs]
+    for (row, known) in rows:
+      items.add row
+      inputs[row.app.id] = known
+    dismissUpdatesBanner(settings, waitingVersions(items, inputs))
+
+  test "a closed updates banner returns only for something new":
+    withTempRoot dir:
+      var settings = initQtIni()
+      var rows = @[updateRow("solidcraft", "1.1.0"), updateRow("photocraft", "1.4.0")]
+      check banner(settings, rows)
+      close(settings, rows)
+      check not banner(settings, rows)
+      check banner(settings, rows, onUpdates = true)  # where Update all lives, it stays
+      rows.delete(1)  # one fewer update is nothing new
+      check not banner(settings, rows)
+      rows[0] = updateRow("solidcraft", "1.1.1")
+      check banner(settings, rows)
+      close(settings, rows)
+      rows.add updateRow("gridcraft", "1.2.0")
+      check banner(settings, rows)
+      check toSeq(dismissedVersions(settings).pairs) == @[("solidcraft", "1.1.1")]
+      rows.delete(1)
+      settings.save(dir / "settings.ini")
+      check not banner(loadQtIni(dir / "settings.ini"), rows)
+
+  test "an app being updated is not new when its update is waiting again":
+    var settings = initQtIni()
+    var busy = updateRow("one", "1.1.0")
+    busy[1].working = "Updating"
+    busy[0].status = busy[1].status(busy[0].app)
+    let other = updateRow("two", "1.1.0")
+    close(settings, [busy, other])
+    check not banner(settings, [updateRow("one", "1.1.0"), other])
+
+  test "closing it keeps AppGlider's own closed version":
+    var settings = initQtIni()
+    setDismissedVersions(settings, {NotifyKey: "9.0.0", "gone": "1.0.0"}.toOrderedTable)
+    close(settings, [updateRow("one", "1.1.0")])
+    check dismissedVersions(settings) == {"one": "1.1.0", NotifyKey: "9.0.0"}.toOrderedTable
+
+suite "announced versions":
+  proc told(settings: var QtIni, rows: openArray[(RowItem, StatusInputs)],
+            own = SelfUpdate()): Option[string] =
+    takeAnnouncement(settings, waitingFor(rows), own).summary
+
+  test "a version that goes away and comes back is announced again":
+    var settings = initQtIni()
+    setNotifyUpdates(settings, true)
+    check told(settings, [updateRow("one", "1.2.0")]).isSome
+    check told(settings, [updateRow("one", "1.2.0")]).isNone
+    check told(settings, [updateRow("one", "1.0.0")]).isNone  # no longer waiting
+    check notifiedVersions(settings).len == 0
+    check told(settings, [updateRow("one", "1.2.0")]).isSome
+
+  test "with notifications off the record still follows what waits":
+    var settings = initQtIni()
+    check told(settings, [updateRow("one", "1.2.0")]).isNone
+    check toSeq(notifiedVersions(settings).pairs) == @[("one", "1.2.0")]
+    check not takeAnnouncement(settings, waitingFor([updateRow("one", "1.2.0")]),
+                               SelfUpdate()).changed
+
+  test "an unchecked session keeps AppGlider's remembered announcement":
+    var settings = initQtIni()
+    setNotifiedVersions(settings, {NotifyKey: "9.0.0"}.toOrderedTable)
+    discard told(settings, [])
+    check toSeq(notifiedVersions(settings).pairs) == @[(NotifyKey, "9.0.0")]
+    discard told(settings, [], SelfUpdate(checkedAt: 1.0))  # checked: nothing waits
+    check notifiedVersions(settings).len == 0
+
+  test "an app being updated is still waiting":
+    var settings = initQtIni()
+    setNotifyUpdates(settings, true)
+    check told(settings, [updateRow("one", "1.2.0")]).isSome
+    var busy = updateRow("one", "1.2.0")
+    busy[1].working = "Updating"
+    busy[0].status = busy[1].status(busy[0].app)
+    check told(settings, [busy]).isNone
+    check told(settings, [updateRow("one", "1.2.0")]).isNone
 
 suite "catalog import":
   test "import previews then adds only the new entries":

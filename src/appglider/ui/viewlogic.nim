@@ -3,7 +3,8 @@
 ## Pure Nim with no SDL or nimvcl dependencies so it can be tested headless.
 
 import std/[options, os, sets, strutils, tables]
-import ../core/catalog
+import ../core/[catalog, preferences, qtini]
+import ../version
 import ../github/[assets, releaseinfo]
 import ../install/[place, records, selfupdate]
 import ./appstatus
@@ -83,17 +84,23 @@ proc rowVersionText*(item: RowItem): string =
   ## The installed version a row shows, or a dash for an app that is not installed.
   if item.installed.isSome: versionText(item.installed.get.version) else: "—"
 
-proc movedOrder*(ids: openArray[string], pinned: HashSet[string], appId: string,
+proc movedOrder*(ids, shown: openArray[string], pinned: HashSet[string], appId: string,
                  delta: int): Option[seq[string]] =
-  ## The order after Move up or Move down, or none when the app cannot move that way.
+  ## The order after Move up (`delta` -1) or Move down (+1) among the `shown` apps, or
+  ## none when the app cannot move that way. It goes directly before the shown app above
+  ## it, or directly after the one below; apps a filter hides keep their places.
+  let source = shown.find(appId)
+  let target = source + delta
+  if source < 0 or target notin 0 ..< shown.len: return none(seq[string])
+  let neighbour = shown[target]
+  # Keep pinned and unpinned sections separate
+  if (appId in pinned) != (neighbour in pinned): return none(seq[string])
   var moved = @ids
   let pos = moved.find(appId)
-  if pos < 0: return none(seq[string])
-  let target = pos + delta
-  if target notin 0 ..< moved.len: return none(seq[string])
-  # Keep pinned and unpinned sections separate
-  if (moved[pos] in pinned) != (moved[target] in pinned): return none(seq[string])
-  swap(moved[pos], moved[target])
+  if pos < 0 or neighbour notin moved: return none(seq[string])
+  moved.delete(pos)
+  let at = moved.find(neighbour)
+  moved.insert(appId, if delta > 0: at + 1 else: at)
   some(moved)
 
 proc reorderedOrder*(ids: openArray[string], pinned: HashSet[string],
@@ -386,6 +393,61 @@ proc windowSizeText*(width, height: float32): Option[string] =
     none(string)
 
 # ------------------------------------------------------- self-update banner
+
+type
+  SelfCheck* = object
+    ## The window's check of AppGlider itself: what the last answer left and what is asked.
+    found*: SelfUpdate
+    running*: bool
+    explicit*: bool  ## the user asked for the running check, so its failure is shown
+
+proc beginSelfCheck*(check: var SelfCheck, settings: var QtIni,
+                     explicit: bool): tuple[start, reopened: bool] =
+  ## Takes a request for a check. `start` says to run one: a running check is not
+  ## repeated, but an explicit request for it stays on record. `reopened` says an explicit
+  ## request forgot a closed banner, so the settings need saving.
+  if explicit:
+    check.explicit = true
+    var dismissed = dismissedVersions(settings)
+    if NotifyKey in dismissed:
+      dismissed.del(NotifyKey)
+      setDismissedVersions(settings, dismissed)
+      result.reopened = true
+  result.start = not check.running
+  check.running = true
+
+proc endSelfCheck*(check: var SelfCheck, tag: string, failed: bool, checkedAt: float) =
+  ## Takes a check's answer. A failure shows only when the user asked, and keeps what was
+  ## found before; a background failure changes nothing.
+  if not failed:
+    check.found = SelfUpdate(checkedAt: checkedAt, tag: tag)
+  elif check.explicit:
+    check.found.checkedAt = checkedAt
+    check.found.failed = true
+  check.running = false
+  check.explicit = false
+
+proc selfBannerVersion*(check: SelfCheck, readyVersion: string,
+                        currentVersion = appVersion): string =
+  ## The version the banner offers: a downloaded one, else the one the last check found,
+  ## or "" when there is none.
+  if readyVersion.len > 0: readyVersion
+  else: check.found.version(currentVersion)
+
+proc selfBannerShown*(check: SelfCheck, settings: QtIni, readyVersion: string,
+                      currentVersion = appVersion): bool =
+  ## Whether the banner shows: there is a version to offer and it was not closed for it.
+  let version = selfBannerVersion(check, readyVersion, currentVersion)
+  version.len > 0 and dismissedVersions(settings).getOrDefault(NotifyKey) != version
+
+proc dismissSelfBanner*(check: SelfCheck, settings: var QtIni, readyVersion: string,
+                        currentVersion = appVersion) =
+  ## Closes the banner until a different version is offered or the user checks again.
+  let version = selfBannerVersion(check, readyVersion, currentVersion)
+  if version.len > 0:
+    var dismissed = dismissedVersions(settings)
+    dismissed[NotifyKey] = version
+    setDismissedVersions(settings, dismissed)
 
 proc selfUpdateInPlace*(readyPath: string, image: Option[string]): bool =
   ## Whether the banner's button updates AppGlider itself rather than opening a page.

@@ -245,16 +245,16 @@ suite "library order":
     withTempRoot dir:
       let names = byName()
       let none = initHashSet[string]()
-      let up = movedOrder(names, none, names[2], -1).get
+      let up = movedOrder(names, names, none, names[2], -1).get
       check up == @[names[0], names[2], names[1]] & names[3 .. ^1]
-      let down = movedOrder(up, none, names[0], 1).get
+      let down = movedOrder(up, up, none, names[0], 1).get
       check down == @[names[2], names[0], names[1]] & names[3 .. ^1]
       var settings = initQtIni()
       setCustomOrder(settings, down)
       settings.save(dir / "settings.ini")
       check orderApps(starter, none, customOrder(loadQtIni(dir / "settings.ini"))).ids == down
-      check movedOrder(down, none, down[0], -1).isNone
-      check movedOrder(down, none, down[^1], 1).isNone
+      check movedOrder(down, down, none, down[0], -1).isNone
+      check movedOrder(down, down, none, down[^1], 1).isNone
 
   test "custom order keeps pinned apps above unpinned ones":
     let names = byName()
@@ -262,9 +262,9 @@ suite "library order":
     let rows = rowsFor(pinned = pinned)
     let before = rows.ids
     check before[0 .. 1].toHashSet == pinned
-    check movedOrder(before, pinned, before[2], -1).isNone
-    check movedOrder(before, pinned, before[0], 1).isSome
-    check movedOrder(before, pinned, before[1], 1).isNone
+    check movedOrder(before, before, pinned, before[2], -1).isNone
+    check movedOrder(before, before, pinned, before[0], 1).isSome
+    check movedOrder(before, before, pinned, before[1], 1).isNone
     # A drag past the boundary stops at it: the first unpinned row dragged to the top.
     check dragTarget(rows, 2, 0) == 2
     check reorderedOrder(before, pinned, before[2], before[0]).isNone
@@ -275,6 +275,30 @@ suite "library order":
     check swapped[2 .. ^1] == before[2 .. ^1]
     let bottom = reorderedOrder(before, pinned, before[^1], before[2]).get
     check bottom[2] == before[^1]
+
+  test "installed filter reorders and keeps hidden apps in place":
+    let names = byName()
+    let (a, b, c) = (names[1], names[4], names[7])
+    let none = initHashSet[string]()
+    var order = names
+    proc shown(order: seq[string]): seq[string] =
+      filterRows(rowsFor(installed = [a, b, c], order = order), lfInstalled, "").ids
+    check shown(order) == @[a, b, c]
+    let hidden = order.filterIt(it notin [a, b, c])
+    # Move down: directly after the next visible row, hidden apps between stay put.
+    order = movedOrder(order, shown(order), none, a, 1).get
+    check shown(order) == @[b, a, c]
+    check order.filterIt(it notin [a, b, c]) == hidden
+    check order.find(a) == order.find(b) + 1
+    # Move up: directly before the previous visible row.
+    order = movedOrder(order, shown(order), none, c, -1).get
+    check shown(order) == @[b, c, a]
+    check order.find(c) == order.find(a) - 1
+    check order.filterIt(it notin [a, b, c]) == hidden
+    # The ends of the shown list stay put, whatever hidden apps lie beyond them.
+    check movedOrder(order, shown(order), none, b, -1).isNone
+    check movedOrder(order, shown(order), none, a, 1).isNone
+    check movedOrder(order, shown(order), none, hidden[0], 1).isNone
 
   test "installed filter drop before a row and at the end":
     let names = byName()
@@ -303,7 +327,8 @@ suite "library order":
     let all = rowsFor(installed = [a, b, c], pinned = pinned)
     let rows = filterRows(all, lfInstalled, "")
     check rows[0].app.id == b
-    check movedOrder(all.ids, pinned, b, 1).isNone
+    check movedOrder(all.ids, rows.ids, pinned, b, 1).isNone
+    check movedOrder(all.ids, rows.ids, pinned, rows[1].app.id, -1).isNone
     check dragTarget(rows, 0, 2) == 0  # the pinned app cannot go below the unpinned ones
     check dragTarget(rows, 1, 0) == 1  # nor an unpinned one above it
     check reorderedOrder(all.ids, pinned, b, rows[2].app.id).isNone
@@ -802,3 +827,114 @@ suite "add page and self-update banner":
     check trayWantsBadge(0, "0.9.1")
     check not trayUpdateAllEnabled(0, busy = false)
     check not trayWantsBadge(0, "")
+
+suite "AppGlider's own banner":
+  const current = "0.8.1"
+
+  proc ask(check: var SelfCheck, settings: var QtIni, explicit = false): bool =
+    beginSelfCheck(check, settings, explicit).start
+
+  proc answer(check: var SelfCheck, settings: var QtIni, tag: string, explicit = false,
+              failed = false) =
+    discard ask(check, settings, explicit)
+    endSelfCheck(check, tag, failed, 1000.0)
+
+  proc shown(check: SelfCheck, settings: QtIni, ready = ""): bool =
+    selfBannerShown(check, settings, ready, current)
+
+  proc offered(check: SelfCheck, ready = ""): string =
+    selfBannerVersion(check, ready, current)
+
+  proc hint(check: SelfCheck): string =
+    check.found.hint(some("/apps/AppGlider.AppImage"), currentVersion = current)
+
+  test "a closed banner returns for a newer version or a check now":
+    withTempRoot dir:
+      var check: SelfCheck
+      var settings = initQtIni()
+      answer(check, settings, "v0.9.1")
+      check shown(check, settings)
+      dismissSelfBanner(check, settings, "", current)
+      check not shown(check, settings)
+      check hint(check) == "Version 0.9.1 is available"  # About still says so
+      answer(check, settings, "v0.9.1")  # a background check finds the same version
+      check not shown(check, settings)
+      settings.save(dir / "settings.ini")  # and it stays closed in the next session
+      var later = loadQtIni(dir / "settings.ini")
+      var fresh: SelfCheck
+      answer(fresh, later, "v0.9.1")
+      check not shown(fresh, later)
+      answer(check, settings, "v0.9.2")
+      check shown(check, settings)
+      check offered(check) == "0.9.2"
+      dismissSelfBanner(check, settings, "", current)
+      answer(check, settings, "v0.9.2", explicit = true)  # Check now
+      check shown(check, settings)
+
+  test "the banner goes away when no newer release remains":
+    var check: SelfCheck
+    var settings = initQtIni()
+    answer(check, settings, "v0.9.1")
+    answer(check, settings, "", explicit = true)
+    check not shown(check, settings)
+    check offered(check) == ""
+    check not trayWantsBadge(0, offered(check))
+    check hint(check).startsWith("Up to date")
+
+  test "a downloaded version stays on the banner whatever a check finds":
+    var check: SelfCheck
+    var settings = initQtIni()
+    answer(check, settings, "v0.9.2")
+    check offered(check, "0.9.1") == "0.9.1"
+    answer(check, settings, "")
+    check shown(check, settings, "0.9.1")
+    dismissSelfBanner(check, settings, "0.9.1", current)
+    check not shown(check, settings, "0.9.1")
+
+  test "hint states":
+    var check: SelfCheck
+    var settings = initQtIni()
+    check hint(check) == "Not checked yet"
+    answer(check, settings, "", explicit = true)
+    check hint(check).startsWith("Up to date")
+    answer(check, settings, "v0.9.1")
+    check hint(check) == "Version 0.9.1 is available"
+    answer(check, settings, "", explicit = true, failed = true)
+    check hint(check).startsWith("Couldn't check")
+    check shown(check, settings)  # what was found before is still offered
+    check offered(check) == "0.9.1"
+    answer(check, settings, "", explicit = true)
+    check hint(check).startsWith("Up to date")
+
+  test "background failures stay silent":
+    var check: SelfCheck
+    var settings = initQtIni()
+    answer(check, settings, "", failed = true)
+    check hint(check) == "Not checked yet"
+    check not shown(check, settings)
+    answer(check, settings, "v0.9.1")
+    answer(check, settings, "", failed = true)
+    check hint(check) == "Version 0.9.1 is available"
+    check shown(check, settings)
+
+  test "a check never runs twice and an explicit request during it still reports failure":
+    var check: SelfCheck
+    var settings = initQtIni()
+    check ask(check, settings)
+    check not ask(check, settings, explicit = true)
+    endSelfCheck(check, "", true, 1000.0)
+    check hint(check).startsWith("Couldn't check")
+    check ask(check, settings)  # the next one starts, and is a background one again
+    endSelfCheck(check, "v0.9.1", false, 2000.0)
+    check ask(check, settings)
+    endSelfCheck(check, "", true, 3000.0)
+    check hint(check) == "Version 0.9.1 is available"
+
+  test "only a request that forgets a closed banner asks for a save":
+    var check: SelfCheck
+    var settings = initQtIni()
+    check not beginSelfCheck(check, settings, explicit = true).reopened
+    endSelfCheck(check, "v0.9.1", false, 1000.0)
+    dismissSelfBanner(check, settings, "", current)
+    check not beginSelfCheck(check, settings, explicit = false).reopened
+    check beginSelfCheck(check, settings, explicit = true).reopened

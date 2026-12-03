@@ -344,6 +344,26 @@ suite "AppGlider's entries and restart":
       check "The menu shortcut was not updated" in problems[0]
       check readFile(entry) == "[Desktop Entry]\nExec=theirs\n"
 
+  test "a downloaded update with a foreign menu entry says what was not updated":
+    withLib e:
+      let entry = e.lib.desktopDir / "appglider.desktop"
+      write(entry, "[Desktop Entry]\nExec=theirs\n")
+      var settings = initQtIni()
+      let done = Downloaded(old: e.root / "AppGlider.AppImage",
+                            new: e.root / "AppGlider-0.9.1-x86_64.AppImage", version: "0.9.1")
+      let note = takeDownloadedSelf(e.lib.shortcuts, settings, "", done)
+      check note.startsWith("AppGlider 0.9.1 is ready. The menu shortcut was not updated: ")
+      check readFile(entry) == "[Desktop Entry]\nExec=theirs\n"
+      check selfReady(settings) == done.new
+
+  test "a downloaded update with nothing to report restarts at once":
+    withLib e:
+      var settings = initQtIni()
+      let done = Downloaded(old: e.root / "AppGlider.AppImage",
+                            new: e.root / "AppGlider-0.9.1-x86_64.AppImage", version: "0.9.1")
+      check takeDownloadedSelf(e.lib.shortcuts, settings, e.root / "settings.ini", done) == ""
+      check selfReplaced(loadQtIni(e.root / "settings.ini")) == done.old
+
   test "restart starts the new image in a clean environment":
     withTempRoot dir:
       let image = script(dir, "new.AppImage",
