@@ -9,6 +9,12 @@ proc applyAppIconPng(win: MainWindow, app: App, png: Option[string]) =
   win.rebuildRows()
   win.startDesktopDbRefresh()
 
+proc iconSaveFailed(win: MainWindow, e: ref Exception) =
+  ## The chosen icon could not be saved: the line, and a dialog.
+  let reason = describeError(e)
+  win.showNotice("Icon could not be saved: " & reason)
+  discard messageDlg(reason, mtWarning, {mbOK}, title = "Cannot save the icon")
+
 proc onIconFetchResult(msg: IconFetchResultMsg) {.nimcall.} =
   let win = gActiveWindow
   if win == nil or win.lib == nil: return
@@ -42,7 +48,7 @@ proc onIconFetchResult(msg: IconFetchResultMsg) {.nimcall.} =
       win.showNotice(note)
   except CatchableError as e:
     if msg.interactive:
-      win.showNotice("Could not save icon: " & e.msg)
+      win.iconSaveFailed(e)
 
 proc iconFetchWorker(job: IconFetchJob) {.thread.} =
   {.cast(gcsafe).}:
@@ -89,7 +95,7 @@ proc iconFetchWorker(job: IconFetchJob) {.thread.} =
     except CatchableError as e:
       runOnUi(IconFetchResultMsg(
         appId: job.app.id, appName: job.app.name, interactive: job.interactive,
-        error: e.msg,
+        error: describeError(e),
       ), onIconFetchResult)
 
 proc startBatchIconFetch(win: MainWindow) =
@@ -129,7 +135,7 @@ proc startIconDiscovery(win: MainWindow, app: App, interactive = false) =
         win.showNotice("Icon " & $(nextIdx + 1) & " of " & $list.len &
                        " (" & list[nextIdx].name & ") for " & app.name & ".")
       except CatchableError as e:
-        win.showNotice("Could not save icon: " & e.msg)
+        win.iconSaveFailed(e)
       return
   if interactive:
     win.showNotice("Looking for " & app.name & "'s icon on GitHub…")

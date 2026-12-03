@@ -34,7 +34,7 @@ proc applyInstallFolder(win: MainWindow, text: string): string =
   let (folder, problem) = checkedFolder(text)
   if problem.len > 0: return problem
   if folder != current:
-    let refusal = folderChangeProblem(folder, win.workBusy, win.checking, win.readersBusy)
+    let refusal = folderChangeProblem(folder, win.taskBusy, win.checking, win.readersBusy)
     if refusal.len > 0: return refusal
     setInstallFolder(win.settings, folder)
     win.saveSettingsSafe()
@@ -51,7 +51,7 @@ proc moveSelf(win: MainWindow) =
   ## which removes the old file.
   let running = selfupdate.runningImage()
   if running.isNone or win.lib == nil: return
-  if win.workBusy or win.checking:
+  if win.taskBusy or win.checking:
     showMessage("Wait for the current task to finish, then try again.")
     return
   let image = running.get
@@ -109,7 +109,7 @@ proc inspectWorker(job: InspectJob) {.thread.} =
     except Cancelled:
       return  # only quitting cancels a read, and `stopBackgroundWork` joins this thread
     except CatchableError as e:
-      msg.error = e.msg
+      msg.error = describeError(e)
   runOnUi(msg, onInspectResult)
 
 proc inspectLocalAppImage(win: MainWindow, path: string) =

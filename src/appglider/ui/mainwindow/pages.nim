@@ -20,22 +20,17 @@ proc wirePageCallbacks(win: MainWindow) =
         win.lib.setReleasePreference(app.id, includePrereleases)
         win.loadFromLibrary()
       except CatchableError as e:
-        win.showNotice(e.msg),
+        win.showNotice(describeError(e)),
     onSetHold: proc(app: App, held: bool) =
       if win.lib == nil: return
       try:
         win.lib.setUpdateHold(app.id, held)
         win.loadFromLibrary()
       except CatchableError as e:
-        win.showNotice(e.msg),
+        win.showNotice(describeError(e)),
     onSetPin: proc(app: App, pinned: bool) =
-      if pinned:
-        win.pinnedIds.incl app.id
-      else:
-        win.pinnedIds.excl app.id
-      setPinnedApps(win.settings, win.pinnedIds)
-      win.saveSettingsSafe()
-      win.rebuildRows(),
+      if (app.id in win.pinnedIds) != pinned and not win.togglePin(app.id):
+        win.appPage.showPinRefused(),
     onSetLaunchOptions: proc(app: App, argsText, envText: string) =
       if win.lib == nil: return
       try:
@@ -46,7 +41,7 @@ proc wirePageCallbacks(win: MainWindow) =
         win.appPage.launchOptionsSaved(options)
         win.showNotice("Saved launch options for " & app.name & ".")
       except CatchableError as e:
-        win.showNotice(e.msg),
+        win.showNotice(describeError(e)),
     onReplaceFile: proc(app: App) =
       win.promptReplaceFile(app),
     onRollback: proc(app: App) =
@@ -77,7 +72,7 @@ proc wirePageCallbacks(win: MainWindow) =
           win.applyAppIconPng(targetApp, some(png))
           win.showNotice("Updated icon for " & targetApp.name & ".")
         except CatchableError as e:
-          win.showNotice("Could not use that image: " & e.msg)),
+          win.showNotice("Could not use that image: " & describeError(e))),
     onResetIcon: proc(app: App) =
       try:
         win.iconCandidatesCache.del(app.id)
@@ -85,7 +80,7 @@ proc wirePageCallbacks(win: MainWindow) =
         win.applyAppIconPng(app, none(string))
         win.showNotice("Reset icon for " & app.name & ".")
       except CatchableError as e:
-        win.showNotice(e.msg),
+        win.showNotice(describeError(e)),
   )
 
   proc handleDroppedFiles(win: MainWindow, files: seq[string]) =
@@ -137,7 +132,7 @@ proc wirePageCallbacks(win: MainWindow) =
           if win.lib.usesDefaultIcon(app):
             win.startIconDiscovery(app, interactive = false)
       except CatchableError as e:
-        win.addPage.showRepoLookup("", "", "", "", error = e.msg),
+        win.addPage.showRepoLookup("", "", "", "", error = describeError(e)),
     onChooseRepoIcon: proc() =
       let dlg = newOpenDialog(win)
       dlg.title = "Choose icon"
@@ -148,7 +143,7 @@ proc wirePageCallbacks(win: MainWindow) =
           let png = icons.normaliseUserIcon(readFile(files[0]))
           win.addPage.setCustomRepoIcon(extractFilename(files[0]), png)
         except CatchableError as e:
-          win.showNotice("Could not use that image: " & e.msg)),
+          win.showNotice("Could not use that image: " & describeError(e))),
     onChooseLocalFile: proc() =
       let dlg = newOpenDialog(win)
       dlg.title = "Choose AppImage"
@@ -167,7 +162,7 @@ proc wirePageCallbacks(win: MainWindow) =
       try:
         app = manualApp(name, extractFilename(filePath))
       except CatchableError as e:
-        win.addPage.showPickedFile("", "", "", "", "", error = e.msg)
+        win.addPage.showPickedFile("", "", "", "", "", error = describeError(e))
         return
       if not win.prepareWorkSlot(): return
       win.actionRunning = true
@@ -202,7 +197,7 @@ proc wirePageCallbacks(win: MainWindow) =
         else:
           win.lib.shortcuts.disableAutostart()
       except CatchableError as e:
-        return e.msg,
+        return describeError(e),
     onNotifyUpdatesChanged: proc(on: bool) =
       setNotifyUpdates(win.settings, on)
       win.saveSettingsSafe(),
@@ -210,7 +205,7 @@ proc wirePageCallbacks(win: MainWindow) =
       setCheckIntervalHours(win.settings, hours)
       win.saveSettingsSafe()
       if win.checkTimer != nil:
-        win.checkTimer.enabled = hours > 0,
+        restartSchedule(win.checkTimer, hours),
     onApplyCommand: proc(kind: CommandKind, text: string): CommandResult =
       win.applyInstallCommand(kind, text),
     onImportCatalog: proc() =
@@ -224,7 +219,8 @@ proc wirePageCallbacks(win: MainWindow) =
         try:
           win.confirmCatalogImport(catalogfile.read(files[0]), name)
         except CatchableError as e:
-          win.settingsPage.showCatalogNote(cannotImportNote(name, e.msg), isError = true)),
+          win.settingsPage.showCatalogNote(
+            cannotImportNote(name, describeError(e)), isError = true)),
     onImportFromAddress: proc() =
       win.startImportFromAddress(),
     onExampleCatalog: proc() =
@@ -233,7 +229,8 @@ proc wirePageCallbacks(win: MainWindow) =
       try:
         win.confirmCatalogImport(catalogfile.parse(ExampleCatalogText), name)
       except CatchableError as e:
-        win.settingsPage.showCatalogNote(cannotImportNote(name, e.msg), isError = true),
+        win.settingsPage.showCatalogNote(
+          cannotImportNote(name, describeError(e)), isError = true),
     onFetchMissingIcons: proc() =
       win.startBatchIconFetch(),
     onExportCatalog: proc() =
@@ -248,7 +245,7 @@ proc wirePageCallbacks(win: MainWindow) =
           win.settingsPage.showCatalogNote(exportedNote(entries, extractFilename(dest)))
         except CatchableError as e:
           win.settingsPage.showCatalogNote(
-            "Cannot export the catalog: " & e.msg, isError = true)),
+            "Cannot export the catalog: " & describeError(e), isError = true)),
     onChooseInstallFolder: proc() =
       let dlg = newSelectFolderDialog(win)
       dlg.title = "Choose AppImage folder"

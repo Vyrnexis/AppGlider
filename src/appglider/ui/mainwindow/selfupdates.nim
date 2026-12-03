@@ -1,14 +1,38 @@
 # Included by librarywindow.nim; not a module.
 
-proc onSelfUpdateResult(msg: SelfUpdateResultMsg) {.nimcall.} =
-  let win = gActiveWindow
-  if win == nil: return
-  endSelfCheck(win.selfCheck, msg.tag, msg.failed, msg.checkedAt)
+proc showSelfState(win: MainWindow) =
+  ## Brings the hint, banner, tray and About page up to date.
   win.syncSelfUpdateHint()
   win.syncSelfUpdateBanner()
   win.syncTrayMenu()  # the badge follows the offered version
   if win.activeView == avSettings:
     win.refreshSettingsPage()
+
+proc hasInstalledApps(win: MainWindow): bool =
+  ## Whether any app is installed with its file in place.
+  for row in win.allRows:
+    if row.installed.isSome: return true
+  false
+
+proc onSelfUpdateResult(msg: SelfUpdateResultMsg) {.nimcall.} =
+  let win = gActiveWindow
+  if win == nil or win.quitting: return
+  let explicit = win.selfCheck.explicit
+  endSelfCheck(win.selfCheck, msg.tag, msg.failed, msg.checkedAt)
+  # Offline, the release page names no latest release, so any background failure retries.
+  gSelfRetry = msg.failed and not explicit
+  if explicit and not win.taskBusy and not win.checking:
+    # Background checks stay silent; only a check the user asked for reports failure.
+    if msg.failed:
+      win.showNotice("Couldn't check for a new AppGlider version.")
+    elif not win.hasInstalledApps:
+      let version = win.selfCheck.found.version
+      win.showNotice(if version.len > 0: "AppGlider " & version & " is available."
+                     else: "AppGlider is up to date.")
+  discard win.retryWhenOffline(offlineAppIds(win.allRows, win.statusMap).len)
+  win.showSelfState()
+  # AppGlider's own update joins the apps' in one notification.
+  win.notifyWhenIdle()
 
 proc selfUpdateWorker(job: SelfUpdateJob) {.thread.} =
   {.cast(gcsafe).}:
@@ -29,9 +53,11 @@ proc selfUpdateWorker(job: SelfUpdateJob) {.thread.} =
         checkedAt: now,
       ), onSelfUpdateResult)
 
-proc startSelfUpdateCheck(win: MainWindow, explicit = false) =
-  ## Asks about a newer AppGlider; `explicit` is a check the user asked for.
+proc startSelfUpdateCheck(win: MainWindow, explicit = false, notify = false) =
+  ## Asks about a newer AppGlider; `explicit` is a check the user asked for, `notify` a
+  ## scheduled one that may announce what it finds.
   if win.lib == nil or win.quitting: return
+  gSelfNotify = gSelfNotify or notify
   let (start, reopened) = beginSelfCheck(win.selfCheck, win.settings, explicit)
   if reopened:
     win.saveSettingsSafe()
@@ -51,62 +77,84 @@ proc startSelfUpdateCheck(win: MainWindow, explicit = false) =
 
 proc startSelfUpdateDownload*(win: MainWindow)
 proc stopBackgroundWork*(win: MainWindow)
-proc workBusy(win: MainWindow): bool
 
 proc restartIntoImage(win: MainWindow, targetPath: string) =
-  ## Starts `targetPath` and exits this instance. Raises on spawn failure so callers can
-  ## report context.
+  ## Starts `targetPath` and exits this instance. Raises when it is not an AppImage that
+  ## can run, or cannot be started, so callers can report it.
+  let problem = startProblem(targetPath)
+  if problem.len > 0:
+    raise newException(ValueError, problem)
   startImage(targetPath)
   win.quitting = true
   win.stopBackgroundWork()
   Application.terminate()
 
+proc failureDialog(win: MainWindow, title, text: string) =
+  ## A failure the user must act on: the notice, and a dialog.
+  win.showNotice(title & ": " & text)
+  discard messageDlg(text, mtWarning, {mbOK}, title = title)
+
+proc restartSelf(win: MainWindow) =
+  ## Starts the downloaded AppGlider, which waits for this one to quit, then quits.
+  let refusal = restartRefusal(win.taskBusy, win.checking)
+  if refusal.len > 0:
+    win.showNotice(refusal)
+    return
+  let version = win.selfUpdateReadyVersion
+  try:
+    win.restartIntoImage(win.selfUpdateReadyPath)
+  except CatchableError as e:
+    win.failureDialog("Couldn't start AppGlider " & version, describeError(e))
+
+proc openSelfRelease(win: MainWindow) =
+  let tag = win.selfCheck.found.tag
+  let target = releasesPage(if tag.len > 0: win.selfCheck.found.url else: "")
+  if isSafeWebUrl(target):
+    discard openURL(target.cstring)
+
+proc wireSelfBanner(win: MainWindow) =
+  win.selfUpdateBanner.activity = proc(): SelfActivity =
+    (ready: win.selfUpdateReadyPath.len > 0,
+     busy: win.taskBusy,
+     checking: win.checking)
+  win.selfUpdateBanner.onOpenNotes = proc(_: Control) =
+    win.openSelfRelease()
+
 proc onSelfDownloadResult(msg: SelfDownloadResultMsg) {.nimcall.} =
   let win = gActiveWindow
   if win == nil: return
   if not msg.done:
-    win.selfUpdateBanner.busyText =
-      if msg.progress.isSome: "Updating… " & $msg.progress.get & "%"
-      else: "Updating…"
-    win.selfUpdateBanner.invalidate()
+    if msg.progress.isSome:
+      win.showNotice("Downloading AppGlider " & win.selfCheck.found.version & "… " &
+                     $msg.progress.get & "%")
     return
   win.selfUpdating = false
-  win.selfUpdateBanner.busyText = ""
-  win.selfUpdateBanner.invalidate()
+  win.rebuildRows()  # the work slot is free again
+  defer:
+    if gActiveWindow == win:  # not closed while a dialog was up
+      win.notifyWhenIdle()
   if msg.cancelled:
     win.showNotice("AppGlider update cancelled.")
     return
   if msg.error.len > 0:
-    win.showNotice("AppGlider update failed: " & msg.error)
+    win.failureDialog("Couldn't update AppGlider", msg.error)
     return
   if msg.downloaded.isSome and win.lib != nil:
     let done = msg.downloaded.get
-    let problem = takeDownloadedSelf(win.lib.shortcuts, win.settings, win.settingsPath, done)
-    if problem.len > 0:
-      # Restarting now would take the sentence with it; the banner's button restarts.
-      win.selfUpdateReadyPath = done.new
-      win.selfUpdateReadyVersion = done.version
-      win.syncSelfUpdateHint()
-      win.syncSelfUpdateBanner()
-      win.syncTrayMenu()
-      if win.activeView == avSettings:
-        win.refreshSettingsPage()
-      win.showNotice(problem)
-      return
+    var problem = ""
     try:
-      win.restartIntoImage(done.new)
+      problem = takeDownloadedSelf(win.lib.shortcuts, win.settings, win.settingsPath, done)
     except CatchableError as e:
-      # Keep the download offered, so the banner's button retries the restart
-      # instead of downloading again.
-      win.selfUpdateReadyPath = done.new
-      win.selfUpdateReadyVersion = done.version
-      win.syncSelfUpdateHint()
-      win.syncSelfUpdateBanner()
-      win.syncTrayMenu()
-      if win.activeView == avSettings:
-        win.refreshSettingsPage()
-      win.showNotice("Downloaded AppGlider " & done.version &
-                     ", but could not restart: " & e.msg)
+      win.failureDialog("Couldn't update AppGlider", describeError(e))
+      return
+    # The restart is the user's to choose: the banner offers it.
+    win.selfUpdateReadyPath = done.new
+    win.selfUpdateReadyVersion = done.version
+    win.showSelfState()
+    let message = readyMessage(done.version, problem)
+    win.showNotice(message)
+    if not win.visible and win.notifier != nil:
+      discard win.notifier.notify("AppGlider", message, timeoutMs = TrayMessageMs)
 
 proc selfDownloadWorker(job: SelfDownloadJob) {.thread.} =
   {.cast(gcsafe).}:
@@ -134,25 +182,23 @@ proc selfDownloadWorker(job: SelfDownloadJob) {.thread.} =
     except Cancelled:
       runOnUi(SelfDownloadResultMsg(done: true, cancelled: true), onSelfDownloadResult)
     except CatchableError as e:
-      runOnUi(SelfDownloadResultMsg(done: true, error: e.msg), onSelfDownloadResult)
+      runOnUi(SelfDownloadResultMsg(done: true, error: describeError(e)),
+              onSelfDownloadResult)
 
 proc startSelfUpdateDownload*(win: MainWindow) =
-  if win.selfUpdating or win.lib == nil: return
-  if win.selfUpdateReadyPath.len > 0 and fileExists(win.selfUpdateReadyPath):
-    try:
-      win.restartIntoImage(win.selfUpdateReadyPath)
-    except CatchableError as e:
-      win.showNotice("Could not restart into updated AppGlider: " & e.msg)
+  ## The banner's button: restarts into a downloaded AppGlider, else downloads the one
+  ## found next to the running AppImage, else opens the release page.
+  if win.lib == nil: return
+  if win.selfUpdateReadyPath.len > 0:
+    win.restartSelf()
     return
   let img = selfupdate.runningImage()
   let tag = win.selfCheck.found.tag
   if img.isNone or not selfupdate.canReplace(img.get) or tag.len == 0:
-    let target = releasesPage(if tag.len > 0: win.selfCheck.found.url else: "")
-    if isSafeWebUrl(target):
-      discard openURL(target.cstring)
+    win.openSelfRelease()
     return
-  if win.workBusy:
-    win.showNotice("Wait for the current install or update to finish first.")
+  if win.taskBusy:
+    win.showNotice(WaitTip)
     return
   if win.selfDownloadThreadStarted:
     joinThread(win.selfDownloadThread)
@@ -161,8 +207,8 @@ proc startSelfUpdateDownload*(win: MainWindow) =
     free(win.selfDownloadCancel)
   win.selfDownloadCancel = newCancelToken()
   win.selfUpdating = true
-  win.selfUpdateBanner.busyText = "Updating…"
-  win.selfUpdateBanner.invalidate()
+  win.showNotice("Downloading AppGlider " & win.selfCheck.found.version & "…")
+  win.rebuildRows()  # other tasks wait for it
   createThread(win.selfDownloadThread, selfDownloadWorker, SelfDownloadJob(
     lib: win.lib,
     image: img.get,

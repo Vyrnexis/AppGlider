@@ -7,11 +7,13 @@ import std/[options, os, sets, sequtils, strutils, tables, times, unittest]
 import appglider/core/[catalog, preferences, qtini]
 import appglider/github/[assets, http, releaseinfo, status]
 import appglider/install/[library, manual, place, records, selfupdate]
-import appglider/ui/[appstatus, notes, viewlogic]
+import appglider/ui/[appstatus, notes, selfrules, viewlogic]
 import ./[fakegithub, helpers, libfixture]
 
 var fake = startFake()
 var fakeNow = 1000.0
+
+const NoActivity: SelfActivity = (ready: false, busy: false, checking: false)
 
 proc clock(): float {.nimcall, gcsafe.} =
   {.cast(gcsafe).}:
@@ -785,7 +787,8 @@ suite "add page and self-update banner":
 
   test "without an AppImage the button opens the releases page":
     check not selfUpdateInPlace("", none(string))
-    check selfBannerButton("", false) == "Releases on GitHub ↗"
+    check selfBannerView("0.9.1", NoActivity, replaceable = false).button ==
+      "Releases on GitHub ↗"
     let found = SelfUpdate(checkedAt: 1.0, tag: "v0.9.1")
     check found.hint(none(string), currentVersion = "0.8.1").endsWith(NoImageHint)
     check releasesPage(found.url) ==
@@ -799,7 +802,8 @@ suite "add page and self-update banner":
       let image = folder / "AppGlider.AppImage"
       writeFile(image, "x")
       check selfUpdateInPlace("", some(image))
-      check selfBannerButton("", true) == "Update & restart"
+      check selfBannerView("0.9.1", NoActivity, replaceable = true).button ==
+        "Update AppGlider"
       setFilePermissions(folder, {fpUserRead, fpUserExec})
       try:
         let probe = folder / "probe"
@@ -807,7 +811,8 @@ suite "add page and self-update banner":
         try: writeFile(probe, "")
         except IOError: enforced = true
         if enforced:
-          check selfBannerButton("", selfUpdateInPlace("", some(image))) ==
+          check selfBannerView("0.9.1", NoActivity,
+                               selfUpdateInPlace("", some(image))).button ==
             "Releases on GitHub ↗"
         else:
           skip()

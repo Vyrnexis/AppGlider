@@ -6,7 +6,7 @@ import std/[math, options, os]
 import nimvcl
 import ../core/catalog
 import ../install/[launchoptions, records]
-import ./[appstatus, drawhelpers, theme, tokens, viewlogic]
+import ./[actionrules, appstatus, drawhelpers, theme, tokens, viewlogic]
 
 const
   PagePad* = 22'f32
@@ -611,7 +611,8 @@ proc initAppPageView*(v: AppPageView, owner: Component = nil) =
       v.callbacks.onSetHold(v.currentItem.app, v.holdSwitch.checked)
 
   v.pinLbl = makeRowLabel(v.prefsCard, "Pin to top", bold = true, size = 14'f32)
-  v.pinHint = makeRowLabel(v.prefsCard, "Keep at the top of the library", size = 12'f32)
+  v.pinHint = makeRowLabel(v.prefsCard, PinHint, size = 12'f32)
+  v.pinHint.wordWrap = true
   v.pinSwitch = newToggleSwitch(v.prefsCard, "", checked = false)
   v.pinSwitch.onChange = proc (_: Control) =
     if v.syncing or not v.hasApp: return
@@ -925,9 +926,11 @@ proc layoutPrefsCard(v: AppPageView, colW: float32): float32 =
   let pinSwW = SwitchTrackW
   let pinLblW = max(80'f32, innerW - pinSwW - 12'f32)
   v.pinLbl.setBounds(CardPad, y, pinLblW, 20'f32)
-  v.pinHint.setBounds(CardPad, y + 20'f32, pinLblW, 18'f32)
+  # The refusal is longer than the usual hint and may need a second line.
+  let pinHintH = if v.pinHint.caption == PinRefusedHint: 34'f32 else: 18'f32
+  v.pinHint.setBounds(CardPad, y + 20'f32, pinLblW, pinHintH)
   v.pinSwitch.setBounds(CardPad + innerW - pinSwW, y + 6'f32, pinSwW, SwitchTrackH + 4'f32)
-  y += 38'f32
+  y += 20'f32 + pinHintH
 
   # 4. Replace with a newer file… (manual apps only)
   if manual:
@@ -1130,6 +1133,13 @@ proc launchOptionsSaved*(v: AppPageView, options: LaunchOptions) =
   v.argsEdit.text = v.loadedArgs
   v.envEdit.text = v.loadedEnv
 
+proc showPinRefused*(v: AppPageView) =
+  ## Says beside the pin switch why it went back; the next `showApp` restores the hint.
+  v.pinHint.caption = PinRefusedHint
+  v.layoutDirty = true
+  v.layoutPage()
+  v.invalidate()
+
 proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
               notesTruncated: bool, launchOpts: LaunchOptions,
               iconPath: string, backLabel = "Library",
@@ -1210,6 +1220,7 @@ proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
     v.holdSwitch.checked = app.holdUpdates
     v.holdSwitch.enabled = not busy
     v.pinSwitch.checked = item.pinned
+    v.pinHint.caption = PinHint
     v.pinSwitch.enabled = not busy
     v.replaceBtn.enabled = not busy
     # Text typed but not saved is kept while the app and its saved value stay the same.

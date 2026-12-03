@@ -408,6 +408,10 @@ suite "library view model helpers":
     busyUpdRow.installed = some(Installed(path: "/tmp/a.AppImage", version: some("1.0")))
     busyUpdRow.status = AppStatus(mode: "cancel", state: "busy", text: "Updating… 42%")
     check filterRows([busyUpdRow], lfUpdates, "").len == 1
+    # An app that only runs, with nothing to update, is not on the Updates tab
+    var runningRow = rows[1]
+    runningRow.status = AppStatus(mode: "launch", state: "busy", text: RunningText)
+    check filterRows([runningRow], lfUpdates, "").len == 0
 
     # Query matching by name, description, repo, file (case-insensitive)
     check filterRows(rows, lfAll, "  NOTEPAD ").len == 1

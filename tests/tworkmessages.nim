@@ -8,7 +8,7 @@ import std/[options, os, sequtils, strutils, tables, unittest]
 import appglider/core/[cancel, catalog, catalogfile, preferences, qtini]
 import appglider/github/[assets, download, http, releaseinfo]
 import appglider/install/[hooks, library, records, selfupdate, updateall]
-import appglider/ui/[appstatus, notices]
+import appglider/ui/[actionrules, appstatus, notices]
 import ./[fakegithub, helpers, libfixture]
 
 var fake = startFake()
@@ -20,17 +20,10 @@ template withLib(e, body: untyped) =
   finally:
     e.close()
 
-proc summary(run: UpdateRun): string =
-  ## The window's line for a run, as it fills it in from the worker's result.
-  var firstError, firstWarning: string
-  for _, text in run.errors:
-    firstError = text
-    break
-  for _, text in run.warnings:
-    firstWarning = text
-    break
-  updateAllNotice(run.updated.len, run.skippedRunning.len, run.buildChoices.len,
-                  run.errors.len, firstError, run.stopped, run.cancelled, firstWarning)
+proc summary(run: UpdateRun, apps: openArray[App]): string =
+  ## The window's line for a run.
+  let left = summaryOf(run, [])
+  withWarnings(summaryMessage(left, apps), left.warnings)
 
 proc ignoreStep(id: string, releases: OrderedTable[string, Release],
                 errors: OrderedTable[string, string]) = discard
@@ -57,15 +50,6 @@ proc waitingFor(pairs: openArray[(RowItem, StatusInputs)]): OrderedTable[string,
   waitingUpdates(rows, inputs)
 
 suite "update all summary":
-  test "plural and empty results":
-    proc counts(updated, failed: int, firstError = ""): string =
-      updateAllNotice(updated, 0, 0, failed, firstError, "", false, "")
-    check counts(1, 0) == "Updated 1 app."
-    check counts(2, 0) == "Updated 2 apps."
-    check counts(0, 0) == "All apps are up to date."
-    check counts(1, 1, "No space.") == "Updated 1 app. No space."
-    check counts(1, 2, "No space.") == "Updated 1 app. 2 updates failed."
-
   test "update all counts only apps that were really updated":
     withLib e:
       discard e.install("1.0.0")
@@ -74,13 +58,13 @@ suite "update all summary":
       ops.latest = proc (item: App, cancel: CancelToken): Release = offered
       var run = runUpdateAll(ops, [app], versionsOf([app]), nil, noProgress, ignoreStep,
                              describeText)
-      check summary(run) == "All apps are up to date."
+      check summary(run, [app]) == "No apps were updated."
       check e.lib.scan()[app.id].version == some("1.0.0")
       offered = releaseFor(app, "1.1.0", appimageBytes("1.1.0"))
       e.fake.serve(offered, appimageBytes("1.1.0"))
       run = runUpdateAll(ops, [app], versionsOf([app]), nil, noProgress, ignoreStep,
                          describeText)
-      check summary(run) == "Updated 1 app."
+      check summary(run, [app]) == "Updated 1 app."
       check e.lib.scan()[app.id].version == some("1.1.0")
 
   test "update all stops once on a rate limit":
@@ -99,7 +83,8 @@ suite "update all summary":
     let run = runUpdateAll(ops, apps, versionsOf(apps), nil, noProgress, ignoreStep,
                            describeText)
     check asked == @[apps[0].id, apps[1].id]
-    let text = summary(run)
+    let text = summary(run, apps)
+    check text.startsWith(run.stopped)
     check text.count("request limit") == 1
     check "about 2 minutes" in text
     check "Updated 1 app." in text
@@ -143,9 +128,10 @@ suite "install commands":
                              describeText)
       check e.lib.scan()[second.id].version == some("1.1.0")
       check e.lib.scan()[first.id].version == some("1.0.0")
-      let text = summary(run)
-      check text.startsWith("Updated 1 app. ")
-      check "exit code 7" in text
+      check summary(run, apps) == "Updated 1 app. 1 could not be updated."
+      let failed = summaryOf(run, []).errorList(apps)
+      check failed.startsWith(first.name & ": ")
+      check "exit code 7" in failed
 
 suite "moved repositories":
   test "installing a moved app records the new address and says so":

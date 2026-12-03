@@ -1,24 +1,6 @@
 # Included by librarywindow.nim; not a module.
 
-proc startRefresh*(win: MainWindow, force = true) =
-  ## Spawns a background thread to check installed apps for releases (with cheap ETag/page
-  ## lookups) and delivers results via `runOnUi`.
-  if win.checking or win.lib == nil: return
-  if force:
-    win.startSelfUpdateCheck(explicit = true)
-  # Only installs whose file is there: a missing or foreign copy has nothing to update.
-  let installedRecs =
-    try: win.lib.scan(win.lib.records())
-    except CatchableError: initOrderedTable[string, Installed]()
-  let toCheck = refreshTargets(win.allApps, installedRecs)
-  if toCheck.len == 0:
-    win.lastCheckTime = epochTime()
-    win.announceWaiting()  # nothing waits any more, so nothing stays announced
-    if force:
-      let checkedTxt = "Checked " & fromUnixFloat(win.lastCheckTime).local.format("HH:mm")
-      win.setSidebarStatus(checkedTxt, win.sidebar.githubText)
-    return
-
+proc launchRefresh(win: MainWindow, toCheck: seq[App], force: bool) =
   if win.checkThreadStarted:
     joinThread(win.checkThread)
     win.checkThreadStarted = false
@@ -41,6 +23,77 @@ proc startRefresh*(win: MainWindow, force = true) =
   createThread(win.checkThread, refreshWorker, job)
   win.checkThreadStarted = true
 
+proc installedTargets(win: MainWindow): seq[App] =
+  ## Only installs whose file is there: a missing or foreign copy has nothing to update.
+  let installedRecs =
+    try: win.lib.scan(win.lib.records())
+    except CatchableError: initOrderedTable[string, Installed]()
+  refreshTargets(win.allApps, installedRecs)
+
+proc refreshReleases(win: MainWindow, force = false) =
+  ## Checks the installed apps' releases on a worker (cheap ETag and page lookups) and
+  ## delivers the results through `runOnUi`.
+  if win.checking or win.lib == nil or win.quitting: return
+  let toCheck = win.installedTargets()
+  if toCheck.len == 0:
+    win.lastCheckTime = epochTime()
+    if force:
+      if win.allApps.len > 0 and not win.hasInstalledApps:
+        win.showNotice("No apps are installed yet, so only AppGlider itself is being checked.")
+      win.setSidebarStatus(checkedLabel(win.lastCheckTime), win.sidebar.githubText)
+    return
+  win.launchRefresh(toCheck, force)
+
+proc startRefresh*(win: MainWindow, force = true) =
+  ## With `force`, the toolbar and tray command: a full check of the apps and of AppGlider
+  ## itself. Without, the startup check of the apps, which reuses fresh answers.
+  if win.lib == nil or win.quitting: return
+  if force:
+    gOfflineAttempts = 0
+    if gOfflineTimer != nil:
+      gOfflineTimer.enabled = false
+    win.startSelfUpdateCheck(explicit = true)
+  win.refreshReleases(force)
+
+proc scheduledCheck*(win: MainWindow) =
+  ## Checks AppGlider and the installed apps on the chosen schedule, without disturbing a
+  ## running task; what they find is announced together once both are done.
+  if win.lib == nil or win.quitting: return
+  gOfflineAttempts = 0
+  if automaticSelfCheck(win.settings):
+    win.startSelfUpdateCheck(notify = true)
+  let client = win.lib.client()
+  if shouldRunScheduledAppChecks(checkIntervalHours(win.settings), win.taskBusy,
+                                 win.checking, win.quitting,
+                                 win.installedTargets().len > 0,
+                                 client != nil and client.status.quotaLow()):
+    gNotifyPending = true
+    win.refreshReleases()
+    gNotifyPending = gNotifyPending and win.checking
+
+proc startRefreshForIds(win: MainWindow, appIds: seq[string]) =
+  if win.checking or win.lib == nil or win.quitting: return
+  var toCheck: seq[App]
+  for app in win.installedTargets():
+    if app.id in appIds:
+      toCheck.add app
+  if toCheck.len == 0:
+    win.notifyWhenIdle()
+    return
+  win.launchRefresh(toCheck, force = false)
+
+proc offlineRetry(win: MainWindow) =
+  if win == nil or win.quitting or win.lib == nil:
+    return
+  if gSelfRetry:
+    gSelfRetry = false
+    win.startSelfUpdateCheck()
+  let offlineIds = offlineAppIds(win.allRows, win.statusMap)
+  if offlineIds.len > 0:
+    win.startRefreshForIds(offlineIds)
+  else:
+    win.notifyWhenIdle()
+
 proc stopBackgroundWork*(win: MainWindow) =
   # Cancel every job first, so no join below waits on another job's network or copy.
   for token in [win.workCancel, win.checkCancel, win.lookupCancel, win.catalogCancel,
@@ -58,6 +111,10 @@ proc stopBackgroundWork*(win: MainWindow) =
   if win.workThreadStarted:
     joinThread(win.workThread)
     win.workThreadStarted = false
+  if win.forceStarted:
+    joinThread(win.forceThread)
+    win.forceStarted = false
+  win.forceRunning = false
   if win.workCancel != nil:
     free(win.workCancel)
     win.workCancel = nil
@@ -131,6 +188,20 @@ proc stopBackgroundWork*(win: MainWindow) =
   if win.startupTimer != nil:
     win.startupTimer.free()
     win.startupTimer = nil
+  if win.cleanupTimer != nil:
+    win.cleanupTimer.free()
+    win.cleanupTimer = nil
+  if win.heldTimer != nil:
+    win.heldTimer.free()
+    win.heldTimer = nil
+  win.heldForceCloses.setLen(0)
+  if gOfflineTimer != nil:
+    gOfflineTimer.free()
+    gOfflineTimer = nil
+  gOfflineAttempts = 0
+  gNotifyPending = false
+  gSelfNotify = false
+  gSelfRetry = false
   if win.notifier != nil:
     win.notifier.close()
     win.notifier = nil
@@ -139,9 +210,6 @@ proc stopBackgroundWork*(win: MainWindow) =
     win.trayIcon = nil
   if gActiveWindow == win:
     gActiveWindow = nil
-
-proc workBusy(win: MainWindow): bool =
-  win.workingAppId.len > 0 or win.updatingAll or win.actionRunning
 
 proc startDesktopDbRefresh(win: MainWindow)
 

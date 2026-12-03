@@ -10,7 +10,7 @@ import appglider/[bootstrap, instance, version]
 import appglider/core/[catalog, preferences, qtini]
 import appglider/github/[assets, http, releaseinfo]
 import appglider/install/[library, records, selfupdate, shortcuts]
-import appglider/ui/[appstatus, librarywindow, theme]
+import appglider/ui/[appstatus, librarywindow, selfrules, theme]
 
 type
   CliOptions = object
@@ -276,6 +276,14 @@ proc wireIcons(lib: Library) =
     let p = iconsDir / (app.id & ".png")
     if fileExists(p): p else: ""
 
+proc tellUser(text, confPath: string) =
+  ## A message for a launch that ends without opening the window.
+  let (theme, accent) = appearanceChoice(loadQtIni(confPath))
+  Application.theme = toNimvclTheme(buildAppTheme(theme, accent))
+  Application.init()
+  discard messageDlg(text, mtInformation, {mbOK}, title = "AppGlider")
+  Application.shutdown()
+
 proc main(): int =
   let rawParams = commandLineParams()
   if rawParams.len > 0 and rawParams[0] in ["--cli", "cli"]:
@@ -319,15 +327,18 @@ proc main(): int =
         if opts.afterUpdate: instance.acquireAfterUpdate(dataDir)
         else: instance.acquire(dataDir)
       if inst.isNone:
-        discard instance.wakeOther(dataDir)
+        let report = secondLaunchReport(dataDir, quiet = opts.tray)
+        if report.len > 0:
+          tellUser(report, confPath)
         return 0
 
-    settings = loadQtIni(confPath)
-    if normalMode:
+    if opts.screenshotPath.len == 0:
       try:
-        selfupdate.cleanup(settings, settingsFile = confPath)
+        removeReplacedImage(opts.smoke, confPath)
       except CatchableError:
         discard
+
+    settings = loadQtIni(confPath)
     (lib, client) = openLibrary(dataDir, settings)
 
   wireIcons(lib)
@@ -392,6 +403,8 @@ proc main(): int =
   var wakeTimer: Timer = nil
   if normalMode:
     mainForm.setupDesktopIntegration(lib.defaultIcon)
+    if opts.afterUpdate:
+      mainForm.removeReplacedImageLater()
     if inst.isSome:
       let heldInst = addr inst.get
       wakeTimer = newTimer(mainForm, interval = 200)

@@ -453,11 +453,6 @@ proc selfUpdateInPlace*(readyPath: string, image: Option[string]): bool =
   ## Whether the banner's button updates AppGlider itself rather than opening a page.
   readyPath.len > 0 or (image.isSome and selfupdate.canReplace(image.get))
 
-proc selfBannerButton*(busyText: string, canSelfUpdate: bool): string =
-  if busyText.len > 0: busyText
-  elif canSelfUpdate: "Update & restart"
-  else: "Releases on GitHub ↗"
-
 proc releasesPage*(url: string): string =
   ## The page the banner opens: the offered release's, else the list of releases.
   if url.len > 0: url

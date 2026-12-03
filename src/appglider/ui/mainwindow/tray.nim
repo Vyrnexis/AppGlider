@@ -20,6 +20,28 @@ proc startStartupSweep(win: MainWindow) =
                StartupJob(lib: win.lib, cancel: win.startupCancel))
   win.startupStarted = true
 
+proc removeReplacedImageLater*(win: MainWindow) =
+  ## After an update's restart the version that started this one may still be closing; its
+  ## file goes once it has.
+  let later = newTimer(win, interval = 10_000)
+  later.onTimer = proc(t: Timer) =
+    t.enabled = false
+    if win.quitting: return
+    try:
+      selfupdate.cleanup(win.settings, settingsFile = win.settingsPath)
+    except CatchableError:
+      discard
+  later.enabled = true
+  win.cleanupTimer = later
+
+proc dialogInTheWay(): bool =
+  ## Tray commands reach the window past an open dialog, which blocks every other way to
+  ## start something. They only bring that dialog forward.
+  let dialog = modalForm()
+  if dialog == nil: return false
+  dialog.bringToFront()
+  true
+
 proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
   ## Sets up the system tray icon, D-Bus desktop notifier + poll timer, and close-to-tray.
   let tray = newTrayIcon(win, tooltip = "AppGlider", iconPath = iconPath)
@@ -29,13 +51,14 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
     else:
       win.bringToFront()
   win.trayUpdateItem = tray.addItem("Update all", proc() =
+    if dialogInTheWay(): return
     win.bringToFront()
     win.showPage("updates")
-    if win.updatesBanner.onUpdateAll != nil:
-      win.updatesBanner.onUpdateAll(win.updatesBanner), enabled = false)
+    win.startUpdateAll(), enabled = false)
   tray.addItem("Open AppGlider", proc() =
     win.bringToFront())
   win.trayCheckItem = tray.addItem("Check for updates", proc() =
+    if dialogInTheWay(): return
     win.startRefresh())
   win.trayAppsMenu = tray.addSubmenu("Installed apps", enabled = false)
   tray.addSeparator()
@@ -59,26 +82,21 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
       win.showPage("updates")
   win.notifier = notifier
 
+  # Startup and scheduled checks. The schedule is a timer of the chosen interval, which
+  # Settings restarts when the choice changes.
+  var autoCheck = newTimer(win)
+  autoCheck.onTimer = proc(_: Timer) =
+    if checkIntervalHours(win.settings) > 0:
+      win.scheduledCheck()
+  restartSchedule(autoCheck, checkIntervalHours(win.settings))
+  win.checkTimer = autoCheck
+
   let timer = newTimer(win, interval = 250)
   timer.onTimer = proc(_: Timer) =
     if win.notifier != nil:
       win.notifier.poll()
   timer.enabled = true
   win.dbusTimer = timer
-
-  let autoCheck = newTimer(win, interval = 60_000)
-  autoCheck.onTimer = proc(_: Timer) =
-    let hours = checkIntervalHours(win.settings)
-    if hours <= 0 or win.checking or win.workBusy:
-      return
-    let intervalSec = float(hours * 3600)
-    if win.lastCheckTime <= 0.0:
-      win.lastCheckTime = epochTime()
-      return
-    if epochTime() - win.lastCheckTime >= intervalSec:
-      win.startRefresh(force = false)
-  autoCheck.enabled = checkIntervalHours(win.settings) > 0
-  win.checkTimer = autoCheck
 
   # Running apps: looked up every few seconds, also while hidden (the tray menu launches
   # them), less often then.
@@ -108,12 +126,14 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
     t.enabled = false
     if win.lib == nil: return
     win.startStartupSweep()
-    win.startSelfUpdateCheck()
+    if automaticSelfCheck(win.settings):
+      win.startSelfUpdateCheck()
     if checkIntervalHours(win.settings) > 0:
       win.startRefresh(force = false)
   startupCheck.enabled = true
   win.startupTimer = startupCheck
 
+  win.wireSelfBanner()
   let ready = selfupdate.readyUpdate(win.settings, settingsFile = win.settingsPath)
   if ready.isSome:
     win.selfUpdateReadyPath = ready.get.path
@@ -134,6 +154,11 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
     if Application.stayAliveWhenHidden and closeToTray(win.settings) and
         tray.available and not win.quitting:
       action = caHide
+      if takeFirstHideHint(win.settings):
+        win.saveSettingsSafe()
+        if win.notifier != nil:
+          discard win.notifier.notify(FirstHideTitle, FirstHideText,
+                                      timeoutMs = TrayMessageMs)
     else:
       win.quitting = true
       win.stopBackgroundWork()

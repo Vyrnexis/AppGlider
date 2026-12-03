@@ -119,6 +119,10 @@ type
     version: string  ## wkAddFile, wkReplaceFile
     icon: Option[string]  ## wkAddFile
     identify: bool  ## wkAddFile: read the details from the copy
+    alsoRemove: bool  ## wkUninstall, wkForgetMissing: also take the app out of the library
+    hold: bool  ## wkRollback: hold the app at the restored version
+    target: string  ## wkRollback: the version it goes back to, in words
+    chooseFirst: seq[string]  ## wkUpdateAll: apps left out until their build is chosen
 
   WorkResultMsg = object
     kind: WorkKind
@@ -136,15 +140,12 @@ type
     error: string
     cancelled: bool
     buildChoices: seq[tuple[pattern, name: string]]
-    updatedCount: int
-    skippedRunningCount: int
-    errorCount: int
-    firstError: string
-    firstWarning: string
-    stopped: string
+    summary: UpdateSummary  ## wkUpdateAll: what the run leaves to report
+    appRunning: bool  ## the work stopped because `appId` is running
+    closed: bool  ## wkForceClose: nothing of the app is left running
     multiBuildChoices: seq[tuple[appId: string, choices: seq[tuple[pattern, name: string]]]]
-    manual: bool  ## the action's app was added from a file
-    note: string  ## the action's extra note (uninstall, add file)
+    removed: bool  ## the action took the app out of the library
+    note: string  ## what the action reports; wkAddFile: its extra note
     path: string  ## wkMoveSelf: the placed copy
     source: string  ## wkMoveSelf: the AppImage that was copied
     iconApplied: bool  ## wkInstall: the AppImage's own icon was saved

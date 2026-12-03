@@ -1,5 +1,15 @@
 # Included by librarywindow.nim; not a module.
 
+var
+  gOfflineTimer: Timer = nil
+  gOfflineAttempts: int = 0
+  gOfflineDue: MonoTime  ## when the waiting retry fires; a timer cannot say what is left
+  gNotifyPending: bool = false  ## a scheduled run's app checks may announce what they find
+  gSelfNotify: bool = false  ## a scheduled check of AppGlider may announce what it finds
+  gSelfRetry: bool = false  ## a background check of AppGlider failed: try it again
+
+proc offlineRetry(win: MainWindow)
+
 proc onRunningScan(msg: RunningScanMsg) {.nimcall.} =
   let win = gActiveWindow
   # A result whose thread `stopBackgroundWork` already joined, or that a newer scan replaced.
@@ -69,41 +79,99 @@ proc withMovesNote(win: MainWindow, message: string): string =
 
 proc announceWaiting(win: MainWindow) =
   ## Notifies about newly waiting updates and records what waits now.
-  let (summary, changed) = takeAnnouncement(
-    win.settings, waitingUpdates(win.allRows, win.statusMap), win.selfCheck.found)
-  if changed:
+  let trayOk = win.trayIcon != nil and win.trayIcon.available
+  let winVisibleFocused = win.visible and Application.activeForm == Form(win)
+  let res = takeUpdateNotification(
+    win.settings,
+    waitingAppUpdates(win.allRows, win.statusMap),
+    win.selfCheck.found,
+    trayAvailable = trayOk,
+    windowVisibleAndFocused = winVisibleFocused,
+  )
+  if res.changed:
     win.saveSettingsSafe()
-  if summary.isSome and win.notifier != nil:
+  if res.send and win.notifier != nil:
     discard win.notifier.notify(
-      summary.get,
-      "Open AppGlider to review and install updates.",
+      res.title,
+      res.body,
       @[NotifyAction(id: "updates", label: "View updates")],
+      timeoutMs = TrayMessageMs,
     )
+
+proc notifyWhenIdle(win: MainWindow) =
+  ## Announces waiting updates, AppGlider's own among them, in one notification once the
+  ## checks a scheduled run started have all finished and no task or retry is pending.
+  let timerActive = gOfflineTimer != nil and gOfflineTimer.enabled
+  if shouldNotifyWhenIdle(timerActive, gNotifyPending, gSelfNotify, win.selfCheck.running,
+                          win.checking, win.taskBusy):
+    gNotifyPending = false
+    gSelfNotify = false
+    win.announceWaiting()
+
+proc retryWhenOffline(win: MainWindow, offlineCount: int): Option[int] =
+  let timerActive = gOfflineTimer != nil and gOfflineTimer.enabled
+  let plan = planOfflineRetry(
+    timerActive,
+    win.quitting,
+    win.checking,
+    win.selfCheck.running,
+    gSelfRetry,
+    offlineCount,
+    gOfflineAttempts,
+  )
+  if plan.resetAttempts:
+    gOfflineAttempts = 0
+  if plan.startTimer:
+    gOfflineAttempts = plan.nextAttempts
+    if gOfflineTimer == nil:
+      let timer = newTimer(win, interval = plan.delayMs)
+      let targetWin = win
+      timer.onTimer = proc(t: Timer) =
+        t.enabled = false
+        targetWin.offlineRetry()
+      gOfflineTimer = timer
+    else:
+      gOfflineTimer.interval = plan.delayMs
+    gOfflineTimer.enabled = true
+    gOfflineDue = getMonoTime() + initDuration(milliseconds = plan.delayMs)
+  let remaining =
+    if timerActive: (gOfflineDue - getMonoTime()).inMilliseconds
+    else: 0'i64
+  offlineWaitSeconds(timerActive, remaining, plan)
 
 proc onCheckResult(msg: CheckResultMsg) {.nimcall.} =
   let win = gActiveWindow
-  if win == nil: return
+  if win == nil or win.quitting: return
   if msg.done:
     win.checking = false
     win.refreshBtn.enabled = true
     win.lastCheckTime = if msg.checkedAt > 0: msg.checkedAt else: epochTime()
     let checkedTxt =
-      if msg.checkedAt > 0:
-        "Checked " & fromUnixFloat(msg.checkedAt).local.format("HH:mm")
-      else:
-        win.sidebar.checkedText
+      if msg.checkedAt > 0: checkedLabel(msg.checkedAt)
+      else: win.sidebar.checkedText
     let ghTxt =
-      if msg.offline: "GitHub: offline"
+      if msg.githubLabel == "GitHub: limited": msg.githubLabel
+      elif msg.offline: "GitHub: offline"
       elif msg.githubLabel.len > 0: msg.githubLabel
       else: win.sidebar.githubText
-    win.setSidebarStatus(checkedTxt, ghTxt, alert = msg.offline)
+    win.setSidebarStatus(checkedTxt, ghTxt,
+                         alert = msg.offline or ghTxt == "GitHub: limited")
     let moved = win.takeMovesNote()
     if moved.len > 0:
       win.loadFromLibrary()  # a moved app now has its new address
-      win.showNotice(moved)
     else:
       win.rebuildRows()
-    win.announceWaiting()
+    let offlineIds = offlineAppIds(win.allRows, win.statusMap)
+    let retryDelay = win.retryWhenOffline(offlineIds.len)
+    win.notifyWhenIdle()
+    if not win.taskBusy:
+      let notice = checkDrainNotice(
+        win.allRows, win.statusMap, offlineIds.len > 0, retryDelay, moved)
+      if notice.len > 0:
+        win.showNotice(notice)
+      elif win.noticeBanner.visible and
+          win.noticeBanner.message.startsWith("Couldn't reach GitHub."):
+        win.hideNotice()
     return
 
   var inp = win.statusMap.getOrDefault(msg.appId)
@@ -206,14 +274,18 @@ proc refreshWorker(job: RefreshJob) {.thread.} =
         if not checkOneApp(job.lib, app, job.cancel, job.force, anyOffline, lastChecked):
           break
 
-    let desc = client.status.describe(
-      client.retryUntil("api.github.com"),
-      client.retryUntil("github.com"),
-    )
+    let githubLabel =
+      if client != nil:
+        client.status.describe(
+          client.retryUntil("api.github.com"),
+          client.retryUntil("github.com"),
+        ).label
+      else:
+        ""
     runOnUi(CheckResultMsg(
       done: true,
       offline: anyOffline,
-      githubLabel: desc.label,
+      githubLabel: githubLabel,
       checkedAt: if lastChecked > 0: lastChecked else: epochTime(),
     ), onCheckResult)
 

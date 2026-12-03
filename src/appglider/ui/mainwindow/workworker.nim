@@ -101,7 +101,8 @@ proc workWorker(job: WorkJob) {.thread.} =
           appId: job.app.id,
           appName: job.app.name,
           isUpdate: job.isUpdate,
-          error: e.msg,
+          appRunning: e of AppRunning,
+          error: describeError(e),
         ), onWorkResult)
 
     of wkProbeBuild:
@@ -144,7 +145,7 @@ proc workWorker(job: WorkJob) {.thread.} =
           appId: job.app.id,
           appName: job.app.name,
           isUpdate: job.isUpdate,
-          error: e.msg,
+          error: describeError(e),
         ), onWorkResult)
 
     of wkUpdateAll:
@@ -198,77 +199,63 @@ proc workWorker(job: WorkJob) {.thread.} =
           error: errStr,
         ), onWorkResult)
       let describeCb: Describe = proc (err: ref Exception): string =
-        if err != nil and err.msg.len > 0: err.msg else: "Update failed."
-      let run = updateall.runUpdateAll(
-        job.lib, job.apps, job.versions, job.cancel, progressCb, stepCb, describeCb)
-      var firstErr = ""
-      for _, e in run.errors:
-        firstErr = e
-        break
-      var firstWarn = ""
-      for _, w in run.warnings:
-        firstWarn = w
-        break
-      var multiChoices: seq[tuple[appId: string, choices: seq[tuple[pattern, name: string]]]]
-      for aid, bc in run.buildChoices:
-        if bc != nil and bc.choices.len > 0:
-          multiChoices.add (appId: aid, choices: bc.choices)
-      runOnUi(WorkResultMsg(
-        kind: wkUpdateAll,
-        done: true,
-        updatedCount: run.updated.len,
-        skippedRunningCount: run.skippedRunning.len,
-        errorCount: run.errors.len,
-        firstError: firstErr,
-        firstWarning: firstWarn,
-        stopped: run.stopped,
-        cancelled: run.cancelled,
-        multiBuildChoices: multiChoices,
-      ), onWorkResult)
+        if err != nil and err.msg.len > 0: describeError(err) else: "Update failed."
+      var msg = WorkResultMsg(kind: wkUpdateAll, done: true)
+      try:
+        let run = updateall.runUpdateAll(
+          job.lib, job.apps, job.versions, job.cancel, progressCb, stepCb, describeCb)
+        msg.summary = summaryOf(run, job.chooseFirst)
+        for aid, bc in run.buildChoices:
+          if bc != nil and bc.choices.len > 0:
+            msg.multiBuildChoices.add (appId: aid, choices: bc.choices)
+      except CatchableError as e:
+        msg.error = describeError(e)
+      runOnUi(msg, onWorkResult)
 
     of wkRollback, wkUninstall, wkForceClose, wkRemoveRepo, wkForgetMissing:
       var msg = WorkResultMsg(kind: job.kind, done: true, appId: job.app.id,
-                              appName: job.app.name, manual: job.app.manual)
+                              appName: job.app.name)
       try:
         case job.kind
         of wkRollback:
-          job.lib.rollback(job.app, job.cancel)
+          msg.note = rollBackApp(job.lib, job.app, job.hold, job.target, job.cancel)
         of wkUninstall:
-          msg.note =
-            if job.app.manual: manual.removeFileApp(job.lib, job.app)
-            else: job.lib.remove(job.app)
+          msg.note = uninstallApp(job.lib, job.app, job.alsoRemove)
+          msg.removed = job.app.manual or job.alsoRemove
         of wkForceClose:
-          discard job.lib.forceClose(job.app)
+          msg.closed = job.lib.forceClose(job.app)
+          msg.note = forceClosedNote(job.app.name, msg.closed)
         of wkRemoveRepo:
-          job.lib.removeRepository(job.app.id)
+          msg.note = removeApp(job.lib, job.app)
+          msg.removed = true
         of wkForgetMissing:
-          job.lib.forgetMissing(job.app.id)
-          if job.app.manual:
-            try: job.lib.removeRepository(job.app.id)
-            except CatchableError: discard
+          msg.note = forgetApp(job.lib, job.app, job.alsoRemove)
+          msg.removed = job.app.manual or job.alsoRemove
         else:
           discard
       except CatchableError as e:
-        msg.error = e.msg
+        msg.appRunning = e of AppRunning
+        msg.error = describeError(e)
       runOnUi(msg, onWorkResult)
 
     of wkAddFile:
       var msg = WorkResultMsg(kind: wkAddFile, done: true, appId: job.app.id,
-                              appName: job.app.name, manual: true)
+                              appName: job.app.name)
       try:
         msg.note = manual.addFile(job.lib, job.app, job.source, job.version, job.icon,
                                   job.cancel, identify = job.identify)
       except CatchableError as e:
-        msg.error = e.msg
+        msg.error = describeError(e)
       runOnUi(msg, onWorkResult)
 
     of wkReplaceFile:
       var msg = WorkResultMsg(kind: wkReplaceFile, done: true, appId: job.app.id,
-                              appName: job.app.name, manual: job.app.manual)
+                              appName: job.app.name)
       try:
         manual.replaceFile(job.lib, job.app, job.source, job.version, job.cancel)
       except CatchableError as e:
-        msg.error = e.msg
+        msg.appRunning = e of AppRunning
+        msg.error = describeError(e)
       runOnUi(msg, onWorkResult)
 
     of wkMoveSelf:
@@ -276,5 +263,5 @@ proc workWorker(job: WorkJob) {.thread.} =
       try:
         msg.path = copySelfInto(job.source, job.folder, job.cancel)
       except CatchableError as e:
-        msg.error = e.msg
+        msg.error = describeError(e)
       runOnUi(msg, onWorkResult)

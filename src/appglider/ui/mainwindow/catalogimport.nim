@@ -1,7 +1,13 @@
 # Included by librarywindow.nim; not a module.
 
 proc importEntries(win: MainWindow, parsed: ParsedCatalog, source: string) =
-  let added = win.lib.importCatalog(parsed.entries).new.len
+  var added = 0
+  try:
+    added = win.lib.importCatalog(parsed.entries).new.len
+  except CatchableError as e:
+    win.settingsPage.showCatalogNote("Nothing was imported: " & describeError(e),
+                                     isError = true)
+    return
   win.loadFromLibrary()
   win.refreshSettingsPage()
   win.settingsPage.showCatalogNote(catalogAddedNote(added, source))
@@ -13,7 +19,7 @@ proc confirmCatalogImport(win: MainWindow, parsed: ParsedCatalog, source: string
   try:
     plan = win.lib.planImport(parsed.entries)
   except CatchableError as e:
-    win.settingsPage.showCatalogNote(cannotImportNote(source, e.msg), isError = true)
+    win.settingsPage.showCatalogNote(cannotImportNote(source, describeError(e)), isError = true)
     return
   let title = if parsed.name.len > 0: parsed.name else: source
   if plan.new.len == 0:
@@ -52,7 +58,7 @@ proc catalogFetchWorker(job: CatalogFetchJob) {.thread.} =
     except CatchableError as e:
       runOnUi(CatalogFetchResultMsg(
         source: job.source,
-        error: e.msg,
+        error: describeError(e),
       ), onCatalogFetchResult)
 
 proc startImportFromAddress(win: MainWindow) =
@@ -67,7 +73,7 @@ proc startImportFromAddress(win: MainWindow) =
   try:
     rawUrl = catalogAddress(trimmed)
   except CatchableError as e:
-    win.settingsPage.showCatalogNote(e.msg, isError = true)
+    win.settingsPage.showCatalogNote(describeError(e), isError = true)
     return
   let source = extractFilename(rawUrl)
   win.settingsPage.showCatalogNote("Fetching " & source & "…")

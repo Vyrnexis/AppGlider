@@ -12,7 +12,7 @@ import ../install/[appimage, hooks, launchoptions, library, manual, place,
                    records, selfupdate, shortcuts, updateall]
 import ./[addpage, appstatus, notes, settingspage, theme]
 import ./[banners, drawhelpers, filterheader, librarylist, metrics, refreshbutton, sidebar]
-import ./[notices, viewlogic]
+import ./[actionrules, checkrules, notices, selfrules, viewlogic]
 import ./mainwindow/settingshelpers
 import ./apppage except CardRadius, ButtonRadius
 
@@ -21,6 +21,7 @@ export banners, filterheader, librarylist, metrics, refreshbutton, sidebar
 const
   RunScanShownMs = 2_000  ## how often running apps are looked up while the window is shown
   RunScanHiddenMs = 5_000  ## the same while it is hidden to the tray
+  HeldResultPollMs = 200  ## how often a result held back by a dialog looks again
   LaunchGraceSeconds = 10.0
     ## how long a fresh launch counts as running before a scan sees it (terminal apps
     ## start through the desktop, so their AppImage appears a little later)
@@ -113,6 +114,9 @@ form MainWindow:
   var workingAppId: string
   var updatingAll: bool = false
   var actionRunning: bool = false  ## a library action (uninstall, roll back…) on the work slot
+  var forceThread: Thread[WorkJob]  ## force close runs apart from the work slot
+  var forceStarted: bool = false
+  var forceRunning: bool = false
   var workCancel: CancelToken = nil
   var workThread: Thread[WorkJob]
   var workThreadStarted: bool = false
@@ -130,6 +134,9 @@ form MainWindow:
   var dbusTimer: Timer
   var checkTimer: Timer
   var startupTimer: Timer
+  var cleanupTimer: Timer  ## removes the file an update replaced, a while after the restart
+  var heldForceCloses: seq[WorkResultMsg]  ## force close results waiting out a dialog
+  var heldTimer: Timer  ## looks for the moment they can be shown
   var lastCheckTime: float = 0.0
   var quitting: bool = false
 
@@ -368,10 +375,14 @@ form MainWindow:
   proc launchApp(self: MainWindow, row: RowItem)
   proc startRunningScan(self: MainWindow, fromTimer = false)
 
+  proc taskBusy(self: MainWindow): bool =
+    ## A task holds the work slot, or AppGlider's own download runs: file changes wait.
+    self.updatingAll or self.workingAppId.len > 0 or self.actionRunning or self.selfUpdating
+
   proc syncTrayMenu(self: MainWindow) =
     if self.trayIcon == nil or not self.trayIcon.available:
       return
-    let updCount = updatesCount(self.allRows)
+    let updCount = updatesBadgeCount(self.allRows, self.statusMap)
     self.trayIcon.setTooltip(trayTooltip(updCount))
 
     let wantUpdIcon = trayWantsBadge(updCount, self.selfVersionOffered())
@@ -386,10 +397,11 @@ form MainWindow:
       self.trayCheckItem.setCaption(trayCheckLabel(self.checking))
       self.trayCheckItem.setEnabled(not self.checking)
 
-    let busy = self.updatingAll or self.workingAppId.len > 0 or self.actionRunning
     if self.trayUpdateItem != nil:
-      self.trayUpdateItem.setCaption(trayUpdateAllLabel(updCount))
-      self.trayUpdateItem.setEnabled(trayUpdateAllEnabled(updCount, busy))
+      let ready = updatableRows(updateGroups(self.allRows, self.statusMap).ready,
+                                self.statusMap).len
+      self.trayUpdateItem.setCaption(trayUpdateAllLabel(ready))
+      self.trayUpdateItem.setEnabled(trayUpdateAllEnabled(ready, self.taskBusy))
 
     if self.trayAppsMenu != nil:
       # Cheap key first: icon lookups read files, so they run only when the menu changes.
@@ -444,6 +456,15 @@ form MainWindow:
       hasPrevious: hasPrev,
     )
 
+  proc syncSortButton(self: MainWindow) =
+    ## Sort A–Z needs two apps to order, and waits while the work slot is busy.
+    let busy = self.taskBusy
+    self.sortBtn.enabled = canSort(self.allApps.len, busy)
+    self.sortBtn.hint = sortTip(busy)
+    if self.updatesBanner.busy != busy:  # its button waits for the task too
+      self.updatesBanner.busy = busy
+      self.updatesBanner.invalidate()
+
   proc rebuildRows(self: MainWindow) =
     let ordered = orderApps(self.allApps, self.pinnedIds, self.customOrderIds)
     var rows: seq[RowItem]
@@ -451,7 +472,8 @@ form MainWindow:
       rows.add self.buildRow(app)
     self.allRows = rows
 
-    let updCount = updatesCount(self.allRows)
+    let updCount = updatesBadgeCount(self.allRows, self.statusMap)
+    let (ready, choose) = updateGroups(self.allRows, self.statusMap)
     self.sidebar.totalCount = self.allRows.len
     self.sidebar.updatesBadge = updCount
     self.sidebar.activePage = self.activePage
@@ -468,10 +490,15 @@ form MainWindow:
     self.headerBar.invalidate()
 
     self.syncSelfUpdateBanner()
+    self.syncSortButton()
 
     let showBanner = updatesBannerShown(
       updCount, onUpdates, waitingVersions(self.allRows, self.statusMap), self.settings)
-    self.updatesBanner.updateCount = updCount
+    self.updatesBanner.text = updatesBannerText(ready, choose, self.statusMap)
+    self.updatesBanner.actionLabel =
+      if updatableRows(ready, self.statusMap).len > 0 or choose.len > 0:
+        updatesBannerActionLabel(ready, choose, self.statusMap)
+      else: ""
     self.updatesBanner.showDismiss = not onUpdates
     self.updatesBanner.visible = showBanner
     self.updatesBanner.invalidate()
@@ -515,13 +542,13 @@ form MainWindow:
     try:
       self.allApps = self.lib.apps
     except CatchableError as e:
-      self.showNotice(e.msg)
+      self.showNotice(describeError(e))
       self.allApps = @[]
     var recs = initOrderedTable[string, Installed]()
     try:
       recs = self.lib.records
     except CatchableError as e:
-      self.showNotice(e.msg)
+      self.showNotice(describeError(e))
     let scanned = self.lib.scan(recs)
     let missingRecs = self.lib.missing(recs)
     let client = self.lib.client()
@@ -532,6 +559,9 @@ form MainWindow:
         if app.id in scanned: some(scanned[app.id]) else: none(Installed),
         if app.id in missingRecs: some(missingRecs[app.id]) else: none(Installed),
         proc (): Option[ReleaseInfo] = client.cachedInfo(current, self.lib.cacheDir))
+    if migrateLegacySort(self.settings, self.allApps, self.statusMap):
+      self.customOrderIds = customOrder(self.settings)
+      self.saveSettingsSafe()
     self.rebuildRows()
 
   proc setSidebarStatus*(self: MainWindow, checkedText, githubText: string, alert = false) =
@@ -565,15 +595,15 @@ form MainWindow:
         else:
           let tail = logTail(self.lib.dataDir / "logs" / (row.app.id & ".log"))
           let logHint = fuseExplanation(tail)
-          self.showNotice(if logHint.isSome: logHint.get else: e.msg)
+          self.showNotice(if logHint.isSome: logHint.get else: describeError(e))
     else:
       self.showNotice("Cannot launch " & row.app.name & ".")
 
-  proc togglePin(self: MainWindow, appId: string) =
-    if appId in self.pinnedIds:
-      self.pinnedIds.excl appId
-    else:
-      self.pinnedIds.incl appId
+  proc togglePin(self: MainWindow, appId: string): bool {.discardable.} =
+    ## False when the pin limit refused it.
+    result = togglePinned(self.pinnedIds, appId)
+    if not result:
+      self.showNotice(pinLimitNote())
     setPinnedApps(self.settings, self.pinnedIds)
     self.saveSettingsSafe()
     self.rebuildRows()
@@ -612,7 +642,7 @@ form MainWindow:
       let verb = if not row.app.holdUpdates: "Held updates for " else: "Resumed updates for "
       self.showNotice(verb & row.app.name & ".")
     except CatchableError as e:
-      self.showNotice(e.msg)
+      self.showNotice(describeError(e))
 
   init:
     let win = self
@@ -652,13 +682,6 @@ form MainWindow:
 
     self.searchEdit.onChange = proc(_: Control) =
       win.rebuildRows()
-
-    self.sortBtn.onClick = proc(_: Control) =
-      win.customOrderIds.setLen(0)
-      setCustomOrder(win.settings, win.customOrderIds)
-      win.saveSettingsSafe()
-      win.rebuildRows()
-      win.showNotice("Sorted library A–Z.")
 
     self.selfUpdateBanner.onDismiss = proc(_: Control) =
       dismissSelfBanner(win.selfCheck, win.settings, win.selfUpdateReadyVersion)
@@ -723,6 +746,8 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
   win.applyAppTheme(appTheme)
   win.loadFromLibrary()
   win.refreshSettingsPage()
+  win.sortBtn.onClick = proc(_: Control) =
+    win.sortAlphabetically()
   win.refreshBtn.onClick = proc(_: Control) =
     win.startRefresh(force = true)
   win.sidebar.onGithubStatusClick = proc(_: Control) =
@@ -733,7 +758,7 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
       discard messageDlg("No GitHub requests have been made yet this session.",
                          mtInformation, {mbOK}, title = "GitHub status")
   win.updatesBanner.onUpdateAll = proc(_: Control) =
-    win.startUpdateAll()
+    win.bannerAction()
   win.selfUpdateBanner.onOpenReleases = proc(_: Control) =
     win.startSelfUpdateDownload()
   win.libraryList.onPrimaryAction = proc(row: RowItem) =
