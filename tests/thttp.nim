@@ -9,7 +9,7 @@
 ## test_releases, test_release_info and test_discovery that call http only as a
 ## collaborator (they return with those modules).
 
-import std/[httpcore, json, net, options, os, posix, strutils, tables, times, unittest]
+import std/[httpcore, json, options, os, strutils, tables, unittest]
 import appglider/core/cancel
 import appglider/github/http
 import appglider/version
@@ -194,11 +194,11 @@ suite "request":
       defer: free(token)
       var thread: Thread[(CancelToken, int)]
       createThread(thread, cancelLater, (token, 100))
-      let started = epochTime()
+      let started = monoNow()
       expect(Cancelled):
         discard c.request(latestUrl, cancel = token)
       joinThread(thread)
-      check epochTime() - started < 5
+      check monoNow() - started < 5
       check fake.hits(latestKey) == 1
       expect(Cancelled):
         discard c.readMetadata(latestUrl, token)
@@ -272,13 +272,13 @@ suite "request":
   test "a 304 without a Content-Length returns promptly":
     withClient(c, dir):
       fake.route(latestKey, reply(304, noLength = true))
-      let started = epochTime()
+      let started = monoNow()
       try:
         discard c.request(latestUrl, etag = "\"e\"")
         fail()
       except HttpStatusError as e:
         check e.code == 304
-      check epochTime() - started < 3
+      check monoNow() - started < 3
 
   test "an answer larger than the limit is refused":
     withClient(c, dir):
@@ -560,21 +560,49 @@ suite "metadata and the ETag cache":
     c.restoreRateLimits()
 
   test "the lock keeps shared state intact across threads":
+    type
+      MetaWorkResult = object
+        ok: int
+        failed: int
+        firstError: array[256, char]
+        firstErrorLen: int
+
+      MetaWorkArg = object
+        client: GitHubClient
+        index: int
+        res: ptr MetaWorkResult
+
+    proc work(arg: MetaWorkArg) {.thread.} =
+      for _ in 1 .. 5:
+        try:
+          let body = arg.client.readMetadata(apiRoot & "/t" & $arg.index)
+          arg.client.saveRateLimits()
+          if body == v1:
+            inc arg.res.ok
+          else:
+            inc arg.res.failed
+        except CatchableError as e:
+          inc arg.res.failed
+          if arg.res.firstErrorLen == 0:
+            let n = min(e.msg.len, arg.res.firstError.len)
+            for k in 0 ..< n: arg.res.firstError[k] = e.msg[k]
+            arg.res.firstErrorLen = n
+
     withClient(c, dir):
       for i in 0 ..< 8:
         fake.route("api.github.com/t" & $i, etagReply(v1, "\"e" & $i & "\""))
-      var threads: array[8, Thread[(GitHubClient, int)]]
-      proc work(args: (GitHubClient, int)) {.thread.} =
-        let (client, i) = args
-        for _ in 1 .. 5:
-          try:
-            discard client.readMetadata(apiRoot & "/t" & $i)
-            client.saveRateLimits()
-          except CatchableError:
-            discard
+      var results: array[8, MetaWorkResult]
+      var threads: array[8, Thread[MetaWorkArg]]
       for i in 0 ..< 8:
-        createThread(threads[i], work, (c, i))
+        createThread(threads[i], work, MetaWorkArg(client: c, index: i, res: addr results[i]))
       joinThreads(threads)
+      for i in 0 ..< 8:
+        if results[i].failed > 0:
+          var msg = newString(results[i].firstErrorLen)
+          for k in 0 ..< results[i].firstErrorLen: msg[k] = results[i].firstError[k]
+          checkpoint("worker " & $i & " failed: " & msg)
+        check results[i].failed == 0
+        check results[i].ok == 5
       let saved = parseJson(readFile(dir / "etags.json"))
       check saved.len == 8
 
@@ -793,7 +821,7 @@ suite "redirect location, moved repositories and latest tags":
       for other in ["https://api.github.com/repos/owner/repo/releases/latest",
                     "https://example.com/owner/repo/releases/latest",
                     "http://github.com/owner/repo/releases/latest"]:
-        fake.route("HEAD " & other["https://".len .. ^1], reply(302, "", {"Location": "/x"}))
+        fake.route("HEAD " & other.split("://", 1)[1], reply(302, "", {"Location": "/x"}))
         check c.redirectLocation(other) == ""
       check fake.requests.len == 0
 

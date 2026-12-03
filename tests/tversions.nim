@@ -65,7 +65,10 @@ suite "versions":
       check versionKey(dated) < versionKey("1.0.0-rc.1")
       check versionKey("1.0.0-rc.1") < versionKey("1.0.0")
     # Only ASCII digits count as numbers.
-    check versionKey("1.0-²") == versionKey("1.0-²")
+    check versionKey("1.0-²") < versionKey("1.0")
+    check versionKey("1.0-9") < versionKey("1.0-²")
+    check versionKey("1.0-²").identifiers == @[Identifier(isText: true, number: "0", text: "²")]
+    check not asciiDigits("²")
     check versionKey("١.0") == versionKey("")
     let none = versionKey("١.0")
     check (none.major, none.minor, none.patch, none.build) == ("0", "0", "0", "0")

@@ -1,4 +1,4 @@
-import std/[options, os, posix, unittest]
+import std/[monotimes, options, os, posix, unittest]
 import appglider/instance
 import ./helpers
 
@@ -182,12 +182,36 @@ suite "instance":
 suite "instance after update":
   test "waits for the previous instance to quit, then takes the lock":
     withTempRoot root:
+      let dataDir = root / "data"
       let runtime = root / "run"
       createDir(runtime)
       withEnv("XDG_RUNTIME_DIR", runtime):
-        var first = acquireHeld(root / "data")
-        check acquireAfterUpdate(root / "data", waitMs = 300).isNone
-        first.release()
-        var second = acquireAfterUpdate(root / "data", waitMs = 300)
+        var first = acquireHeld(dataDir)
+        check acquireAfterUpdate(dataDir, waitMs = 200).isNone
+
+        type ReleaseJob = object
+          inst: ptr Instance
+          releasedAt: MonoTime
+
+        var job = ReleaseJob(inst: addr first)
+        var thr: Thread[ptr ReleaseJob]
+        proc releaseSoon(arg: ptr ReleaseJob) {.thread.} =
+          sleep(120)
+          arg.releasedAt = getMonoTime()
+          arg.inst[].release()
+
+        createThread(thr, releaseSoon, addr job)
+        var second: Option[Instance]
+        var acquiredAt: MonoTime
+        try:
+          second = acquireAfterUpdate(dataDir, waitMs = 2000)
+          acquiredAt = getMonoTime()
+        finally:
+          joinThread(thr)
+
         check second.isSome
-        second.get.release()
+        check acquiredAt >= job.releasedAt
+        if second.isSome:
+          check second.get.listenFd >= 0
+          check acquire(dataDir).isNone
+          second.get.release()

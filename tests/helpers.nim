@@ -64,3 +64,51 @@ proc cancelOnceStarted*(job: (CancelToken, string)) {.thread.} =
     if fileExists(job[1]): break
     sleep(10)
   job[0].cancel()
+
+# --- child processes and descriptor limits ------------------------------------
+
+from std/posix import RLimit, RLIMIT_NOFILE, getrlimit, setrlimit
+from std/strutils import endsWith, parseInt, strip
+
+type FdRoom* = object
+  target*: cint   ## the descriptor number to duplicate onto
+  saved: RLimit
+
+proc makeFdRoom*(wanted = 1500): FdRoom =
+  ## Picks a high descriptor number for a leak test. A soft RLIMIT_NOFILE too low for
+  ## `wanted` is raised to the hard limit until `restore`; where that is not enough, the
+  ## number is below the limit, above 1023 if it can be, and a note says so.
+  doAssert getrlimit(RLIMIT_NOFILE, result.saved) == 0
+  var limit = result.saved
+  if limit.rlim_cur <= wanted and limit.rlim_max > limit.rlim_cur:
+    var raised = limit
+    raised.rlim_cur = raised.rlim_max
+    if setrlimit(RLIMIT_NOFILE, raised) == 0: limit = raised
+  let soft = int(limit.rlim_cur)
+  if soft > wanted:
+    result.target = cint(wanted)
+  else:
+    result.target = cint(if soft > 1024: max(soft - 16, 1024) else: soft - 16)
+    echo "  note: RLIMIT_NOFILE is ", soft, "; checking descriptor ", result.target,
+         " instead of ", wanted
+
+proc restore*(room: FdRoom) =
+  var saved = room.saved
+  discard setrlimit(RLIMIT_NOFILE, saved)
+
+proc readPidFile*(path: string): int =
+  ## The process id a script wrote with `echo`, or 0 until the whole line is there.
+  try:
+    let text = readFile(path)
+    if text.endsWith("\n"): result = max(parseInt(text.strip()), 0)
+  except IOError, OSError, ValueError:
+    result = 0
+
+# --- monotonic timing ---------------------------------------------------------
+
+from std/monotimes import MonoTime, getMonoTime, `-`
+from std/times import inNanoseconds
+
+proc monoNow*(): float =
+  ## Monotonic clock in seconds, for measuring elapsed durations in tests.
+  (getMonoTime() - default(MonoTime)).inNanoseconds.float / 1_000_000_000.0

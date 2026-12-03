@@ -22,8 +22,8 @@
 ##   no such split; processes.nim's own tests cover the pidfd fallback.
 ## - `failed_shortcut_write_preserves_the_previous_entry` patched `os.replace` (see tshortcuts).
 
-import std/[algorithm, json, options, os, osproc, posix, sequtils, sets, streams, strtabs, strutils,
-            tables, times, typedthreads, unittest]
+import std/[algorithm, json, monotimes, options, os, osproc, posix, sequtils, sets, streams, strtabs,
+            strutils, tables, times, typedthreads, unittest]
 import appglider/core/[cancel, catalog, catalogfile, storage]
 import appglider/github/[assets, versions]
 import appglider/core/shlex
@@ -32,7 +32,6 @@ import appglider/install/[appimage, desktopentry, hooks, launchoptions, library,
 import ./[fakegithub, helpers, libfixture]
 
 var fake = startFake()
-var workerOutcome = ""  # what a worker thread of a test reports
 
 proc same(a, b: Installed): bool =
   ## Equal in every field the library keeps (not the raw JSON).
@@ -49,6 +48,15 @@ template raisesWith(exc: typedesc, part: string, body: untyped) =
     raised = true
     check part in err.msg
   check raised
+
+proc reported(channel: var Channel[string], seconds = 0.0): string =
+  ## What a worker thread of a test sent next, waiting up to `seconds`; "" if nothing came.
+  let deadline = getMonoTime() + initDuration(nanoseconds = int64(seconds * 1e9))
+  while true:
+    let (available, text) = channel.tryRecv()
+    if available: return text
+    if getMonoTime() >= deadline: return ""
+    sleep(5)
 
 proc write(path, text: string) =
   createDir(parentDir(path))
@@ -168,11 +176,13 @@ suite "preferences and the registry":
   test "invalid or wrong-architecture AppImages are rejected":
     let location = e.root / "bad.AppImage"
     let good = appimageBytes()
-    for content in ["not an appimage", good[0 ..< 18] & "\xff\xff",
-                    good[0 ..< 4] & "\x01\x01" & good[6 .. ^1],
-                    good[0 ..< 5] & "\x00" & good[6 .. ^1]]:
+    const NotType2 = "not a type 2 AppImage"
+    for (content, reason) in [("not an appimage", NotType2),
+                              (good[0 ..< 18] & "\xff\xff", "different CPU architecture"),
+                              (good[0 ..< 4] & "\x01\x01" & good[6 .. ^1], NotType2),
+                              (good[0 ..< 5] & "\x00" & good[6 .. ^1], NotType2)]:
       writeFile(location, content)
-      expect ValueError:
+      raisesWith(ValueError, reason):
         checkAppImage(location)
     check not fileExists(e.root / "data" / "library.json")
 
@@ -452,11 +462,13 @@ suite "install and activation":
       fake.serve(release, repeat('x', data.len))
       let token = newCancelToken()
       if cancelled: cancel(token)
-      var failed = false
-      try: discard lib.install(app, release, token, noProgress)
-      except ValueError, Cancelled: failed = true
+      if cancelled:
+        raisesWith(Cancelled, "cancelled"):
+          discard lib.install(app, release, token, noProgress)
+      else:
+        raisesWith(ValueError, "did not match the checksum"):
+          discard lib.install(app, release, token, noProgress)
       free(token)
-      check failed
       check lib.scan()[app.id].path == first.path
       check fileExists(first.path)
       check listed(root(first), ".download-").len == 0
@@ -481,13 +493,12 @@ suite "install and activation":
     var originals: seq[(string, string)]
     for path in [first.path, second.path, state, shortcut]: originals.add (path, readFile(path))
     for failure in ["save", "rename"]:
-      if failure == "save": lib.failWith("save", "disk full")
-      else: lib.failWith("rename", "cannot stage previous version", only = first.path)
-      var raised = false
-      try: discard lib.remove(app)
-      except OSError: raised = true
+      let reason = if failure == "save": "disk full" else: "cannot stage previous version"
+      if failure == "save": lib.failWith("save", reason)
+      else: lib.failWith("rename", reason, only = first.path)
+      raisesWith(OSError, reason):
+        discard lib.remove(app)
       lib.testHook = nil
-      check raised
       for (path, contents) in originals: check readFile(path) == contents
       check same(lib.scan()[app.id], second)
       check toSeq(walkDirRec(lib.appsDir)).allIt(not extractFilename(it).startsWith(".uninstall-"))
@@ -553,10 +564,8 @@ suite "install and activation":
     createDir(appDir)
     let sentinel = appDir / "user-file"
     writeFile(sentinel, "keep")
-    var raised = false
-    try: discard e.install("1.0.0")
-    except ValueError, OSError: raised = true
-    check raised
+    raisesWith(ValueError, "belongs to another application"):
+      discard e.install("1.0.0")
     check readFile(sentinel) == "keep"
     removeFile(sentinel)
     removeDir(appDir)
@@ -637,21 +646,28 @@ suite "install and activation":
     let data = appimageBytes("slow")
     let release = releaseFor(app, "1.0.0", data)
     fake.serve(release, data, delayMs = 600)
-    var worker: Thread[(Library, App, Release)]
-    createThread(worker, proc (job: (Library, App, Release)) {.thread.} =
+    var outcome: Channel[string]
+    outcome.open()
+    defer: outcome.close()
+    var worker: Thread[(Library, App, Release, ptr Channel[string])]
+    createThread(worker, proc (job: (Library, App, Release, ptr Channel[string])) {.thread.} =
       {.cast(gcsafe).}:
         try:
           let installed = job[0].install(job[1], job[2], nil, noProgress)
-          workerOutcome = "installed " & installed.version.get
+          job[3][].send("installed " & installed.version.get)
         except CatchableError:
-          workerOutcome = "error " & getCurrentExceptionMsg(), (lib, app, release))
-    let deadline = epochTime() + 5
-    while fake.requests().len == 0 and epochTime() < deadline: sleep(10)
+          job[3][].send("error " & getCurrentExceptionMsg()), (lib, app, release, addr outcome))
+    var joined = false
+    defer:  # runs before the channel closes, even when a step below raises
+      if not joined: joinThread(worker)
+    let deadline = getMonoTime() + initDuration(seconds = 5)
+    while fake.requests().len == 0 and getMonoTime() < deadline: sleep(10)
     check fake.requests().len > 0
     lib.setReleasePreference(app.id, true)
     lib.setBuildVariant(app.id, "")
     joinThread(worker)
-    check workerOutcome == "installed 1.0.0"
+    joined = true
+    check outcome.reported() == "installed 1.0.0"
     check lib.scan()[app.id].version == some("1.0.0")
 
   test "an install aborts if the library changed during the download":
@@ -728,38 +744,42 @@ suite "the library lock":
 
   test "the lock waits briefly, then reports another launcher":
     let other = e.reopened()
-    var worker: Thread[Library]
+    var report: Channel[string]
+    report.open()
+    defer: report.close()
+    var worker, holder: Thread[(Library, ptr Channel[string])]
     libLocked(lib):
-      createThread(worker, proc (lib: Library) {.thread.} =
+      createThread(worker, proc (job: (Library, ptr Channel[string])) {.thread.} =
         {.cast(gcsafe).}:
           try:
-            libLockedFor(lib, 0.1):
-              workerOutcome = "locked"
+            libLockedFor(job[0], 0.1):
+              job[1][].send("locked")
           except ValueError:
-            workerOutcome = getCurrentExceptionMsg(), other)
+            job[1][].send(getCurrentExceptionMsg()), (other, addr report))
       joinThread(worker)
-      check "Another launcher" in workerOutcome
-    var holder: Thread[Library]
-    createThread(holder, proc (lib: Library) {.thread.} =
+      check "Another launcher" in report.reported()
+    createThread(holder, proc (job: (Library, ptr Channel[string])) {.thread.} =
       {.cast(gcsafe).}:
-        libLocked(lib):
-          workerOutcome = "held"
-          sleep(50), lib)
-    let deadline = epochTime() + 5
-    while workerOutcome != "held" and epochTime() < deadline: sleep(5)
-    check workerOutcome == "held"
+        libLocked(job[0]):
+          job[1][].send("held")
+          sleep(50), (lib, addr report))
+    var holderJoined = false
+    defer:  # runs before the channel closes, even when a step below raises
+      if not holderJoined: joinThread(holder)
+    check report.reported(5.0) == "held"
     libLockedFor(lib, 3.0):
       discard
     joinThread(holder)
+    holderJoined = true
 
   test "taking the lock again in one thread fails at once":
     let other = e.reopened()
     libLocked(lib):
-      let started = epochTime()
+      let started = getMonoTime()
       expect LibraryLockHeld:
         libLocked(other):
           discard
-      check epochTime() - started < 1
+      check getMonoTime() - started < initDuration(seconds = 1)
     libLocked(lib):  # released normally afterwards
       discard
 
@@ -861,7 +881,7 @@ suite "launch":
       check launches.commands.len == 2
       writeFile(binfmt / "appimage-type2",
                 "disabled\nmagic 7f454c46000000000000414902\n")
-      expect ValueError:
+      raisesWith(ValueError, "programs.appimage.binfmt = true"):
         launch()
       removeFile(binfmt / "status")  # binfmt_misc not mounted: unknown, so do not block
       launch()
@@ -947,10 +967,13 @@ suite "launch":
   test "a launch that cannot start reports the error":
     let installed = e.install("1.0.0")
     discard installed
-    var failure = ""
+    var raised = false
     try: discard spawnProcess(@[e.root / "missing"], @[], e.root, e.root / "x.log")
-    except OSError: failure = getCurrentExceptionMsg()
-    check failure.len > 0
+    except OSError as err:
+      raised = true
+      check err.errorCode == int32(ENOENT)
+      check osErrorMsg(OSErrorCode(ENOENT)) in err.msg
+    check raised
 
   test "force close stops every process of the app and nothing else":
     let installed = e.install("1.0.0")
@@ -965,9 +988,9 @@ suite "launch":
         discard process.waitForExit()
         process.close()
     check lib.appRunning(app)
-    let started = epochTime()
+    let started = getMonoTime()
     check lib.forceClose(app, 0.3)
-    check epochTime() - started < 3
+    check getMonoTime() - started < initDuration(seconds = 3)
     check polite.waitForExit(5000) == 128 + SIGTERM
     check earlier.waitForExit(5000) == 128 + SIGTERM
     check stubborn.waitForExit(5000) == 128 + SIGKILL
@@ -1003,16 +1026,16 @@ suite "launch":
         discard waitpid(Pid(pid), status, 0)
     lib.trackProcess(app.id, pid)
     let other = App(id: "not-installed", name: "Other", repo: "owner/other")
-    var deadline = epochTime() + 5
-    while app.id notin lib.runningApps([app, other]) and epochTime() < deadline: sleep(20)
+    var deadline = getMonoTime() + initDuration(seconds = 5)
+    while app.id notin lib.runningApps([app, other]) and getMonoTime() < deadline: sleep(20)
     let scansBefore = procScans
     let found = lib.runningApps([app, other])
     check found == [app.id].toHashSet
     check procScans - scansBefore == 1
     check lib.launchedApps() == @[app.id]
     check kill(Pid(pid), SIGKILL) == 0
-    deadline = epochTime() + 5
-    while lib.launchedApps().len > 0 and epochTime() < deadline:
+    deadline = getMonoTime() + initDuration(seconds = 5)
+    while lib.launchedApps().len > 0 and getMonoTime() < deadline:
       discard lib.runningApps([app])  # reaps the launch once it has exited
       sleep(20)
     reaped = lib.launchedApps().len == 0
@@ -1397,12 +1420,12 @@ suite "build preferences (test_builds)":
     let path = lib.dataDir / "build-preferences.json"
     let before = readFile(path)
     lib.failWith("preference", "disk full")
-    expect OSError:
+    raisesWith(OSError, "disk full"):
       lib.setBuildVariant(item.id, item.buildVariant)
     lib.testHook = nil
     check readFile(path) == before
     for invalid in ["../bad.AppImage", "bad\n.AppImage", "not an AppImage"]:
-      expect ValueError:
+      raisesWith(ValueError, "Invalid AppImage build preference"):
         lib.setBuildVariant(item.id, invalid)
     writeFile(path, $(%*{item.id: false}))
     let broken = readFile(path)
@@ -1740,7 +1763,7 @@ suite "install commands (test_install_commands)":
     discard e.install("1.1.0")
     lib.rollback(app)  # 1.0.0 active, 1.1.0 still on disk
     lib.setInstallCommands(InstallCommands(before: command("fail.sh", "exit 2")))
-    expect InstallCommandFailed:
+    raisesWith(InstallCommandFailed, "exit code 2"):
       discard e.install("1.1.0")
     check lib.records()[app.id].version == some("1.0.0")
 
@@ -1774,8 +1797,8 @@ suite "install commands (test_install_commands)":
     let token = newCancelToken()
     var worker: Thread[(string, CancelToken)]
     createThread(worker, proc (job: (string, CancelToken)) {.thread.} =
-      let deadline = epochTime() + 10
-      while epochTime() < deadline:
+      let deadline = getMonoTime() + initDuration(seconds = 10)
+      while getMonoTime() < deadline:
         if fileExists(job[0]) and readFile(job[0]).strip.len > 0: break
         sleep(20)
       cancel(job[1]), (pidfile, token))
@@ -1797,8 +1820,8 @@ suite "install commands (test_install_commands)":
     let token = newCancelToken()
     var worker: Thread[(string, CancelToken)]
     createThread(worker, proc (job: (string, CancelToken)) {.thread.} =
-      let deadline = epochTime() + 10
-      while epochTime() < deadline:
+      let deadline = getMonoTime() + initDuration(seconds = 10)
+      while getMonoTime() < deadline:
         if fileExists(job[0]) and readFile(job[0]).strip.len > 0: break
         sleep(20)
       cancel(job[1]), (pidfile, token))
@@ -1810,8 +1833,8 @@ suite "install commands (test_install_commands)":
     joinThread(worker)
     free(token)
     let child = parseInt(readFile(pidfile).strip)
-    let deadline = epochTime() + 5
-    while epochTime() < deadline and kill(Pid(child), 0) == 0: sleep(50)
+    let deadline = getMonoTime() + initDuration(seconds = 5)
+    while getMonoTime() < deadline and kill(Pid(child), 0) == 0: sleep(50)
     check kill(Pid(child), 0) != 0
     check app.id notin lib.records()
 
@@ -1941,13 +1964,22 @@ suite "catalog and repositories (test_repositories)":
     lib.addRepository(custom)
     let path = lib.dataDir / "repositories.json"
     let original = readFile(path)
-    setFilePermissions(lib.dataDir, {fpUserRead, fpUserExec})  # no new files can be made
-    try:
-      expect OSError:
-        lib.addRepository(customApp("other/another-app"))
-    finally:
-      setFilePermissions(lib.dataDir, {fpUserRead, fpUserWrite, fpUserExec})
-    check readFile(path) == original
+    if geteuid() == 0:
+      echo "  [SKIP] running as root, which can write into a read-only folder"
+      skip()
+    else:
+      setFilePermissions(lib.dataDir, {fpUserRead, fpUserExec})  # no new files can be made
+      try:
+        var raised = false
+        try: lib.addRepository(customApp("other/another-app"))
+        except OSError as err:
+          raised = true
+          check err.errorCode == int32(EACCES)
+          check osErrorMsg(OSErrorCode(EACCES)) in err.msg
+        check raised
+      finally:
+        setFilePermissions(lib.dataDir, {fpUserRead, fpUserWrite, fpUserExec})
+      check readFile(path) == original
 
   test "a custom install, update, rollback, restart and remove preserve ownership":
     raisesWith(ValueError, "Add this app to your library"):
@@ -2084,7 +2116,7 @@ suite "importing catalogs (test_catalog_import)":
     check toHashSet(lib.apps.mapIt(it.id)) == toHashSet(starter.mapIt(it.id))
 
   test "an invalid entry is refused before anything is written":
-    expect ValueError:
+    raisesWith(ValueError, "GitHub repository address"):
       discard lib.importCatalog([initEntry("owner/good", "Good"),
                                  initEntry("https://evil.test/a/b", "Bad")])
     check not fileExists(lib.dataDir / "repositories.json")
@@ -2141,10 +2173,10 @@ suite "icons (test_icons)":
     check again.iconPath(item) == path
     check again.apps[^1] == item
     again.failWith("icon", "Disk full")
-    expect OSError:
+    raisesWith(OSError, "Disk full"):
       again.setIcon(item, some(svg.replace("39b3d7", "112233")))
     again.testHook = nil
-    expect ValueError:
+    raisesWith(ValueError, "image"):
       again.setIcon(item, some("not an image"))
     check readFile(path) == original
     lib.setIcon(item, none(string))
@@ -2183,10 +2215,10 @@ suite "icons (test_icons)":
     check readFile(customPath) == readFile(lib2.defaultIcon)
     check lib2.usesDefaultIcon(app)
 
-proc readInWorker(lib: Library) {.thread.} =
+proc readInWorker(job: (Library, ptr Channel[string])) {.thread.} =
   {.cast(gcsafe).}:
-    try: workerOutcome = lib.entries[app.id]["version"].getStr
-    except CatchableError: workerOutcome = getCurrentExceptionMsg()
+    try: job[1][].send(job[0].entries[app.id]["version"].getStr)
+    except CatchableError: job[1][].send(getCurrentExceptionMsg())
 
 suite "review regressions":
   test "lazy client is created on demand over cacheDir and freed cleanly":
@@ -2248,10 +2280,13 @@ suite "review regressions":
     check lib.records()[app.id].version == some("1.0.2")
     check lib.libraryParses == before + 2
 
-    var worker: Thread[Library]
-    createThread(worker, readInWorker, lib)
+    var outcome: Channel[string]
+    outcome.open()
+    defer: outcome.close()
+    var worker: Thread[(Library, ptr Channel[string])]
+    createThread(worker, readInWorker, (lib, addr outcome))
     joinThread(worker)
-    check workerOutcome == "1.0.2"
+    check outcome.reported() == "1.0.2"
     check lib.libraryParses == before + 3  # each thread keeps its own
 
   test "a damaged library.json raises on every call and is never kept":

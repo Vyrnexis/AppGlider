@@ -5,7 +5,7 @@
 ## `test_launch_options_shape_the_exec_lines`.
 ## Extra cases cover the helpers (validGroups, identityInTree) and strict UTF-8 reading.
 
-import std/[json, options, os, posix, sequtils, strutils, tables, times, unittest]
+import std/[json, monotimes, options, os, posix, sequtils, strutils, tables, times, unittest]
 import appglider/core/catalog
 import appglider/install/desktopentry
 import ./helpers
@@ -279,15 +279,26 @@ esac
   test "a runtime that hangs is killed":
     let path = fakeAppImage(root, "echo $$ > " & log & "\nsleep 30\n")
     let saved = extractSeconds
-    extractSeconds = 0.3
-    let started = epochTime()
-    let groups = extract(path)
-    extractSeconds = saved
-    check groups.isNone
-    check epochTime() - started < 5
+    defer: extractSeconds = saved
+    var pid = 0
+    defer:
+      if pid > 0: discard killpg(Pid(pid), SIGKILL)  # still set: not seen to die
+    # A busy host may not get as far as the pid file in time; then allow it longer.
+    for seconds in [0.3, 2.0, 10.0]:
+      removeFile(log)
+      extractSeconds = seconds
+      let started = getMonoTime()
+      let groups = extract(path)
+      check groups.isNone
+      check inMilliseconds(getMonoTime() - started) < int(seconds * 1000) + 4700
+      pid = readPidFile(log)
+      if pid > 0: break
+    check pid > 0
     # The shell and its sleep child are gone with the process group.
-    let pid = parseInt(readFile(log).strip)
-    check kill(Pid(pid), 0) != 0
+    if pid > 0:
+      let rc = kill(Pid(pid), 0)
+      check rc != 0
+      if rc != 0: pid = 0
 
   test "the runtime runs with the cleaned environment and no runtime variables":
     let path = fakeAppImage(root, "mkdir -p squashfs-root\n" &

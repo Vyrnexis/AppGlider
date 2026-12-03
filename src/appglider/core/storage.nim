@@ -20,6 +20,16 @@ type
 
 proc flock*(fd: cint, operation: cint): cint {.importc: "flock", header: "<sys/file.h>".}
 
+when defined(appgliderTesting):
+  var testCloseHook*: proc (fd: cint) {.gcsafe.}
+
+proc closeFd(fd: cint): cint {.inline.} =
+  when defined(appgliderTesting):
+    {.cast(gcsafe).}:
+      if testCloseHook != nil:
+        testCloseHook(fd)
+  posix.close(fd)
+
 proc fileStamp*(path: string): FileStamp =
   ## Stat snapshot (`mtime` s+ns, size, inode) for cache invalidation.
   var info: Stat
@@ -48,7 +58,7 @@ proc atomicBytes*(path: string, data: string) =
       off += n
     if fsync(fd) != 0:
       raiseOSError(osLastError(), path)
-    discard posix.close(fd)
+    discard closeFd(fd)
     fd = -1
     moveFile(stage, path)
     renamed = true
@@ -56,10 +66,10 @@ proc atomicBytes*(path: string, data: string) =
     let dirFd = posix.open(syncDir.cstring, O_RDONLY or O_DIRECTORY or O_CLOEXEC)
     if dirFd >= 0:
       discard fsync(dirFd)
-      discard posix.close(dirFd)
+      discard closeFd(dirFd)
   finally:
     if fd >= 0:
-      discard posix.close(fd)
+      discard closeFd(fd)
     if not renamed:
       discard tryRemoveFile(stage)
 

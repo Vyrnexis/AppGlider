@@ -380,26 +380,44 @@ suite "running, cancellation, timeouts and output":
       let image = root / "app.AppImage"
       writeFile(image, "")
       let pidfile = root / "stubborn.pid"
+      let leaderFile = root / "leader.pid"
       let cmds = InstallCommands(
         before: makeScript(
           scripts, "stubborn.sh",
-          "trap '' TERM\n/bin/sh -c 'trap \"\" TERM; sleep 60' &\necho $! > " &
+          "trap '' TERM\necho $$ > " & shlexQuote(leaderFile) &
+            "\n/bin/sh -c 'trap \"\" TERM; sleep 60' &\necho $! > " &
             shlexQuote(pidfile) & "\nwait"
         )
       )
       let token = newCancelToken()
       defer: free(token)
-      try:
-        runBefore(
-          cmds, TestApp, image, "1.0.0", "", token, ignoreProgress,
-          "PhotoCraft was not installed.", timeout = 0.4
-        )
+      var leader, childPid = 0
+      defer:
+        # Still set: not seen to die. The leader's group goes too, even before the child's pid
+        # was recorded.
+        if leader > 0: discard posix.killpg(Pid(leader), SIGKILL)
+        if childPid > 0: discard posix.kill(Pid(childPid), SIGKILL)
+      # A busy host may not get as far as the pid file in time; then allow it longer.
+      for timeout in [0.4, 2.0, 10.0]:
+        removeFile(leaderFile)
+        removeFile(pidfile)
+        try:
+          runBefore(
+            cmds, TestApp, image, "1.0.0", "", token, ignoreProgress,
+            "PhotoCraft was not installed.", timeout = timeout
+          )
+          fail()
+        except InstallCommandFailed as err:
+          check "timed out" in err.msg
+        leader = readPidFile(leaderFile)
+        childPid = readPidFile(pidfile)
+        if childPid > 0: break
+      check childPid > 0
+      if childPid > 0 and waitProcessGone(Pid(childPid)):
+        childPid = 0
+        leader = 0
+      else:
         fail()
-      except InstallCommandFailed as err:
-        check "timed out" in err.msg
-      check fileExists(pidfile)
-      let childPid = Pid(parseInt(readFile(pidfile).strip()))
-      check waitProcessGone(childPid)
 
   test "extra: stdin comes from /dev/null and very long output line is bounded to last 300 chars":
     withTempRoot root:
@@ -432,8 +450,10 @@ suite "running, cancellation, timeouts and output":
       let fdList = root / "fds.txt"
       let rawFd = posix.open(leaked.cstring, O_RDONLY)
       doAssert rawFd >= 0
-      let highFd = posix.fcntl(rawFd, F_DUPFD, cint(1500))
-      doAssert highFd >= 1500
+      let room = makeFdRoom()
+      defer: room.restore()
+      let highFd = posix.fcntl(rawFd, F_DUPFD, room.target)
+      doAssert highFd >= room.target
       defer:
         discard posix.close(rawFd)
         discard posix.close(highFd)

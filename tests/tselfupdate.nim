@@ -65,6 +65,17 @@ proc resetHooks() =
   testDownloadHook = nil
   testLatestReleaseHook = nil
 
+template raisesWith(Exc: typedesc, needle: string, body: untyped) =
+  var raised = false
+  var err = ""
+  try:
+    body
+  except Exc as e:
+    raised = true
+    err = e.msg
+  check raised
+  check needle in err
+
 let fake = startFake()
 
 suite "PureTests":
@@ -123,7 +134,7 @@ suite "PureTests":
     defer: free(cancel)
 
     fake.route("HEAD github.com/Vyrnexis/AppGlider/releases/latest", reply(404))
-    expect CheckFailed:
+    raisesWith(CheckFailed, "latest release"):
       discard selfupdate.check(client, cancel, TestVersion)
     for req in fake.requests():
       check req.host != "api.github.com"
@@ -368,7 +379,7 @@ suite "DownloadTests":
   test "a size that differs from the published one is refused":
     withDownloadEnv:
       let (rel, data) = appgliderRelease()
-      expect ValueError:
+      raisesWith(ValueError, "size did not match the published size"):
         discard fetch((rel, data & "extra"))
       assertUntouched()
 
@@ -423,10 +434,10 @@ suite "DownloadTests":
     withDownloadEnv:
       let target = folder / "AppGlider-0.9.1-x86_64.AppImage"
       writeFile(target, "stale partial copy")
-      expect ValueError:
+      raisesWith(ValueError, "did not match the checksum"):
         discard fetch(appgliderRelease(digest = repeat('1', 64)))
       check readFile(target) == "stale partial copy"
-      expect ValueError:
+      raisesWith(ValueError, "AppImage"):
         discard fetch(appgliderRelease(payload = "junk that is not an appimage",
                                        useCustomPayload = true))
       check readFile(target) == "stale partial copy"

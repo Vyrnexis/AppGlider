@@ -292,35 +292,71 @@ suite "5-line collapsed preview truncation":
     check plainText(brDoc) == "one\ntwo\nthree"
 
 suite "hostile input":
-  proc seconds(md: string): float =
-    let started = getMonoTime()
-    discard markdownToRichDoc(md)
-    (getMonoTime() - started).inMicroseconds.float / 1_000_000
+  proc minSeconds(md: string): float =
+    result = Inf
+    for _ in 1 .. 3:
+      let started = getMonoTime()
+      discard markdownToRichDoc(md)
+      let elapsed = (getMonoTime() - started).inMicroseconds.float / 1_000_000
+      if elapsed < result:
+        result = elapsed
+
+  proc checkLinear(small, large: string) =
+    let tSmall = minSeconds(small)
+    let tLarge = minSeconds(large)
+    # 4x input scales linearly (~4x), well below quadratic (16x); floor avoids sub-ms jitter.
+    check tLarge <= max(tSmall, 0.0005) * 9.0
+    check tLarge < 0.5
 
   test "long runs of delimiters finish quickly":
-    for md in [
-      "*".repeat(MaxNotesLength),
-      "a " & "*".repeat(MaxNotesLength),
-      "[".repeat(MaxNotesLength),
-    ]:
-      check seconds(md) < 1.0
+    checkLinear("*".repeat(5_000), "*".repeat(MaxNotesLength))
+    checkLinear("a " & "*".repeat(5_000), "a " & "*".repeat(MaxNotesLength))
+    checkLinear("[".repeat(5_000), "[".repeat(MaxNotesLength))
 
   test "many unmatched delimiters are not rescanned to the end each time":
     for piece in ["*a ", "**a ", "***a ", "_a ", "__a ", "[a ", "![a ", "[a](", "[](("]:
       checkpoint piece
-      check seconds("x " & piece.repeat(MaxNotesLength div piece.len)) < 1.0
+      checkLinear(
+        "x " & piece.repeat(5_000 div piece.len),
+        "x " & piece.repeat(MaxNotesLength div piece.len),
+      )
 
   test "an unmatched delimiter does not hide a later pair":
     let (doc, _) = markdownToRichDoc("2 * 3 and *this* [x [y](https://example.com) **a **b**")
     check plainText(doc) == "2 * 3 and this [x y a **b"
     check doc.blocks[0].runs[1] == RichRun(text: "this", styles: {rsItalic}, href: "")
 
+    # Unmatched openers followed by non-space populate and hit `memo.dead`;
+    # they must not poison later pairs of other delimiters.
+    let (boldDoc, _) = markdownToRichDoc("*foo **bar**")
+    check boldDoc.blocks[0].runs == @[
+      RichRun(text: "*foo ", styles: {}, href: ""),
+      RichRun(text: "bar", styles: {rsBold}, href: ""),
+    ]
+
+    let (underDoc, _) = markdownToRichDoc("_a *b* _c")
+    check underDoc.blocks[0].runs == @[
+      RichRun(text: "_a ", styles: {}, href: ""),
+      RichRun(text: "b", styles: {rsItalic}, href: ""),
+      RichRun(text: " _c", styles: {}, href: ""),
+    ]
+
+    let (mixedDoc, _) = markdownToRichDoc("*a *b _c_ *d")
+    check mixedDoc.blocks[0].runs == @[
+      RichRun(text: "*a *b ", styles: {}, href: ""),
+      RichRun(text: "c", styles: {rsItalic}, href: ""),
+      RichRun(text: " *d", styles: {}, href: ""),
+    ]
+
   test "deeply nested delimiters complete":
-    for md in [
-      "*_".repeat(5000) & "a" & "_*".repeat(5000),
-      "**__*_".repeat(1600) & "a" & "_*__**".repeat(1600),
-    ]:
-      check seconds(md) < 1.0
+    checkLinear(
+      "*_".repeat(1_250) & "a" & "_*".repeat(1_250),
+      "*_".repeat(5_000) & "a" & "_*".repeat(5_000),
+    )
+    checkLinear(
+      "**__*_".repeat(400) & "a" & "_*__**".repeat(400),
+      "**__*_".repeat(1_600) & "a" & "_*__**".repeat(1_600),
+    )
 
   test "links nested past the depth limit are kept as text":
     const levels = 1000
@@ -332,15 +368,15 @@ suite "hostile input":
     check text.count("](https://a.io)") == levels - 16
 
   test "many unmatched angle brackets finish in linear time":
-    for md in [
-      "<".repeat(19_999) & ">",
-      "<".repeat(20_000) & ">",
-      "<".repeat(20_000),
-      "<".repeat(10_000) & " ".repeat(9_999) & ">",
-      "<https://a ".repeat(1_800) & ">",
-      "<https://:80".repeat(1_600) & ">",
+    for (small, large) in [
+      ("<".repeat(4_999) & ">", "<".repeat(19_999) & ">"),
+      ("<".repeat(5_000) & ">", "<".repeat(20_000) & ">"),
+      ("<".repeat(5_000), "<".repeat(20_000)),
+      ("<".repeat(2_500) & " ".repeat(2_499) & ">", "<".repeat(10_000) & " ".repeat(9_999) & ">"),
+      ("<https://a ".repeat(450) & ">", "<https://a ".repeat(1_800) & ">"),
+      ("<https://:80".repeat(400) & ">", "<https://:80".repeat(1_600) & ">"),
     ]:
-      check seconds(md) < 0.2
+      checkLinear(small, large)
     let (doc, _) = markdownToRichDoc("<".repeat(19_999) & ">")
     check plainText(doc) == "<".repeat(19_999) & ">"
     let (linkDoc, _) = markdownToRichDoc("<<<https://example.com>")

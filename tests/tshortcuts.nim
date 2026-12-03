@@ -21,7 +21,7 @@
 ## `failed_shortcut_write_preserves_the_previous_entry` (Python patches os.replace; here a
 ## read-only folder stands in).
 
-import std/[json, options, os, posix, sets, sequtils, strutils, tables, times, unittest]
+import std/[json, monotimes, options, os, posix, sets, sequtils, strutils, tables, times, unittest]
 import appglider/core/[cancel, catalog]
 import appglider/install/[desktopentry, launchoptions, records, shortcuts]
 import ./helpers
@@ -650,10 +650,10 @@ suite "desktop database":
     let saved = databaseMillis
     databaseMillis = 200
     defer: databaseMillis = saved
-    let started = epochTime()
+    let started = getMonoTime()
     withPath(bin & ":" & getEnv("PATH")):
       e.ctx.updateDesktopDatabase()
-    check epochTime() - started < 5
+    check getMonoTime() - started < initDuration(seconds = 5)
 
   test "a cancelled token stops a hanging tool or keeps it from starting":
     let e = newEnv()
@@ -664,7 +664,7 @@ suite "desktop database":
     discard script(bin, "update-desktop-database", ": > \"" & marker & "\"\nsleep 30\n")
     let token = newCancelToken()
     defer: token.free()
-    let started = epochTime()
+    let started = getMonoTime()
     var canceller: Thread[(CancelToken, string)]
     withPath(bin & ":" & getEnv("PATH")):
       createThread(canceller, cancelOnceStarted, (token, marker))
@@ -674,7 +674,7 @@ suite "desktop database":
       removeFile(marker)
       e.ctx.updateDesktopDatabase(token)
     check not fileExists(marker)
-    check epochTime() - started < 5
+    check getMonoTime() - started < initDuration(seconds = 5)
 
   test "the tool runs directly with a cleaned environment":
     let e = newEnv()

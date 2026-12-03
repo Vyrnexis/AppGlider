@@ -1,7 +1,7 @@
 ## Ported from tests/test_library.py (RunningTests and force_close / pidfd cases),
 ## plus extra edge-case tests for processes.nim.
 
-import std/[monotimes, os, osproc, posix, sets, streams, strtabs, times, unittest]
+import std/[monotimes, os, osproc, posix, sets, streams, strtabs, strutils, times, unittest]
 import appglider/install/processes
 import ./helpers
 
@@ -9,6 +9,20 @@ proc sleepBinary(): string =
   result = findExe("sleep")
   if result.len == 0:
     result = "/bin/sleep"
+
+proc pidfdMissing(): string =
+  ## Why this host has no usable pidfds (an old kernel or a seccomp filter), or "".
+  forceNoPidfd = false
+  try:
+    let handle = pidfdOpen(posix.getpid())
+    try:
+      pidfdSendSignal(handle, 0)
+    finally:
+      discard posix.close(handle)
+  except OSError as err:
+    if err.errorCode notin [int32(ENOSYS), int32(EPERM)]:
+      raise
+    result = "pidfd system calls are unavailable here: " & err.msg.strip()
 
 proc childEnv(extra: openArray[(string, string)] = []): StringTableRef =
   result = newStringTable(modeCaseSensitive)
@@ -198,12 +212,17 @@ suite "processes":
       check Pid(child.processID) in appProcesses(root)
 
   test "this system can hold processes":
-    forceNoPidfd = false
-    check processHandlesWork()
-    forceNoPidfd = true
+    let missing = pidfdMissing()
     defer:
       forceNoPidfd = false
+    forceNoPidfd = true
     check not processHandlesWork()
+    forceNoPidfd = false
+    if missing.len > 0:
+      echo "  [SKIP] ", missing
+      skip()
+    else:
+      check processHandlesWork()
 
   test "extra: running sees the current process, appProcesses never lists it":
     let selfExe = getAppFilename()
@@ -255,5 +274,16 @@ suite "processes":
       check processes.running(linkDir / "1.0.0" / "App.AppImage")
 
   test "extra: pidfdOpen fails cleanly for non-existent pid":
-    expect OSError:
-      discard pidfdOpen(Pid(2_000_000_000))
+    let missing = pidfdMissing()
+    if missing.len > 0:
+      echo "  [SKIP] ", missing
+      skip()
+    else:
+      var raised = false
+      try:
+        discard posix.close(pidfdOpen(Pid(2_000_000_000)))
+      except OSError as err:
+        raised = true
+        check err.errorCode == int32(ESRCH)
+        check osErrorMsg(OSErrorCode(ESRCH)) in err.msg
+      check raised

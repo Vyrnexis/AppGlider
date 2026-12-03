@@ -2,7 +2,7 @@
 ## size caps, timeouts, head limits and TLS failures, against the fake server
 ## (plain http, test builds only) and raw local sockets.
 
-import std/[httpcore, nativesockets, net, os, posix, strutils, times, unittest]
+import std/[atomics, httpcore, nativesockets, net, os, posix, strutils, unittest]
 import appglider/github/transport
 import ./[fakegithub, helpers]
 
@@ -71,9 +71,12 @@ suite "framing":
     check fetch("h/c").body == "hello world0123456789"
 
   test "chunked encoding split at every byte":
-    let raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
-    route "h/c", reply(raw = raw, pauseAt = 41, pauseMs = 50)
-    check fetch("h/c").body == "abc"
+    let raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n" &
+              "3\r\nabc\r\n4;e=1\r\ndefg\r\n0\r\nX-T: 1\r\n\r\n"
+    route "h/c", reply(raw = raw, chunkSize = 1, chunkPauseMs = 1)
+    let got = fetch("h/c")
+    check got.body == "abcdefg"
+    check got.chunks > 2  # split inside chunk payloads, not just between chunks
 
   test "damaged chunked bodies are errors":
     let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
@@ -223,6 +226,26 @@ suite "size caps":
     route "h/m", reply(503, repeat('e', 200_000), noLength = true)
     check fetch("h/m").body.len == errorBodyCap
 
+proc tcpAbortOnOverflow(): bool =
+  const path = "/proc/sys/net/ipv4/tcp_abort_on_overflow"
+  try:
+    fileExists(path) and readFile(path).strip != "0"
+  except OSError, IOError:
+    false
+
+proc plainHttpOnce(listenerFd: SocketHandle) {.thread.} =
+  ## Accepts one connection and replies with plain HTTP right away, without
+  ## waiting for a request line (a TLS ClientHello is binary and has no CRLF).
+  var p = TPollfd(fd: cint(listenerFd), events: POLLIN)
+  if poll(addr p, 1, 2000) <= 0: return
+  var addrBuf: Sockaddr_in
+  var addrLen = SockLen(sizeof(addrBuf))
+  let client = posix.accept(listenerFd, cast[ptr SockAddr](addr addrBuf), addr addrLen)
+  if client != osInvalidSocket:
+    let response = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nplain"
+    discard posix.send(client, response.cstring, response.len, MSG_NOSIGNAL)
+    client.close()
+
 suite "timeouts":
   setup:
     fake.clearRoutes()
@@ -230,75 +253,94 @@ suite "timeouts":
   test "a stalled body times out":
     route "h/s", reply(raw = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc",
                        pauseAt = 41, pauseMs = 2000)
-    let started = epochTime()
+    let started = monoNow()
     let error = failure(request("h/s", ioMs = 300))
     check error of TransportError
     check TransportError(error[]).timedOut
-    check epochTime() - started < 1.5
+    check monoNow() - started < 1.5
 
   test "a server that never answers times out":
     route "h/s", reply(200, "late", delayMs = 2000)
-    let started = epochTime()
+    let started = monoNow()
     let error = failure(request("h/s", ioMs = 300))
     check error of TransportError
     check TransportError(error[]).timedOut
-    check epochTime() - started < 1.5
+    check monoNow() - started < 1.5
 
   test "a connection that is refused fails at once and is not a timeout":
     let dead = deadPort()
-    let started = epochTime()
+    let started = monoNow()
     let error = failure(request("h/x", port = dead))
     check error of TransportError
     check not TransportError(error[]).timedOut
-    check epochTime() - started < 1
+    check monoNow() - started < 1
 
   test "a connect that cannot complete times out":
-    # A listener whose queue is full ignores further connection attempts.
-    let server = newSocket()
-    server.setSockOpt(OptReuseAddr, true)
-    server.bindAddr(Port(0), "127.0.0.1")
-    server.listen(1)
-    let port = int(server.getLocalAddr()[1])
-    var fillers: seq[SocketHandle]
-    for _ in 1 .. 6:
-      let fd = createNativeSocket()
-      fd.setBlocking(false)
-      var address: Sockaddr_in
-      address.sin_family = TSa_Family(AF_INET)
-      address.sin_port = posix.htons(uint16(port))
-      address.sin_addr.s_addr = posix.htonl(INADDR_LOOPBACK)
-      discard connect(fd, cast[ptr SockAddr](addr address), SockLen(sizeof(address)))
-      fillers.add fd
-    sleep(100)
-    var req = request("h/x", port = port)
-    req.connectTimeoutMs = 400
-    let started = epochTime()
-    let error = failure(req)
-    let took = epochTime() - started
-    for fd in fillers: fd.close()
-    server.close()
-    check error of TransportError
-    check TransportError(error[]).timedOut
-    check took >= 0.3 and took < 2
+    if tcpAbortOnOverflow():
+      echo "  [SKIP] connect timeout test: net.ipv4.tcp_abort_on_overflow is enabled on this host"
+      skip()
+    else:
+      # A listener whose queue is full ignores further connection attempts.
+      let server = newSocket()
+      defer: server.close()
+      server.setSockOpt(OptReuseAddr, true)
+      server.bindAddr(Port(0), "127.0.0.1")
+      server.listen(1)
+      let port = int(server.getLocalAddr()[1])
+      var fillers: seq[SocketHandle]
+      defer:
+        for fd in fillers: fd.close()
+      for _ in 1 .. 6:
+        let fd = createNativeSocket()
+        if fd != osInvalidSocket:
+          fd.setBlocking(false)
+          var address: Sockaddr_in
+          address.sin_family = TSa_Family(AF_INET)
+          address.sin_port = posix.htons(uint16(port))
+          address.sin_addr.s_addr = posix.htonl(INADDR_LOOPBACK)
+          discard connect(fd, cast[ptr SockAddr](addr address), SockLen(sizeof(address)))
+          fillers.add fd
+      sleep(100)
+      var req = request("h/x", port = port)
+      req.connectTimeoutMs = 400
+      let started = monoNow()
+      let error = failure(req)
+      let took = monoNow() - started
+      check error of TransportError
+      check TransportError(error[]).timedOut
+      check took >= 0.3 and took < 2
 
   test "the TLS handshake with a silent server times out":
     let server = newSocket()
+    defer: server.close()
     server.bindAddr(Port(0), "127.0.0.1")
     server.listen()
     let port = int(server.getLocalAddr()[1])
     var req = request("x", port = port, ioMs = 400, secure = true)
-    let started = epochTime()
+    let started = monoNow()
     let error = failure(req)
-    server.close()
     check error of TransportError
     check TransportError(error[]).timedOut
-    check epochTime() - started < 3
+    check monoNow() - started < 3
 
   test "TLS to a plain http server fails":
-    route "h/x", reply(200, "plain")
-    let error = failure(request("h/x", secure = true, ioMs = 1000))
-    check error of TransportError
+    let server = newSocket()
+    defer: server.close()
+    server.setSockOpt(OptReuseAddr, true)
+    server.bindAddr(Port(0), "127.0.0.1")
+    server.listen()
+    let port = int(server.getLocalAddr()[1])
+    var worker: Thread[SocketHandle]
+    createThread(worker, plainHttpOnce, server.getFd())
+    defer: joinThread(worker)
+    let started = monoNow()
+    let error = failure(request("h/x", port = port, secure = true, ioMs = 1000))
+    let took = monoNow() - started
+    require error != nil
+    require error of TransportError
     check "TLS" in error.msg
+    check not TransportError(error[]).timedOut
+    check took < 0.5
 
 suite "head limits":
   setup:
@@ -330,16 +372,28 @@ suite "head limits":
 
 type TlsWorkerArg = object
   iters: int
-  mainCtx: pointer
-  distinctFromMain: ptr bool
+  total: int
+  ready: ptr Atomic[int]
+  firstCtx: ptr pointer
+  secondCtx: ptr pointer
 
 proc tlsWrapWorker(arg: TlsWorkerArg) {.thread.} =
-  let ctx = testSslContext()
-  arg.distinctFromMain[] = ctx != nil and cast[pointer](ctx) != arg.mainCtx
+  var ctx: SslContext
+  try:
+    ctx = testSslContext()
+    arg.firstCtx[] = cast[pointer](ctx)
+  finally:
+    discard arg.ready[].fetchAdd(1)
+  if ctx == nil: return
+  # Keep every worker context live together so a freed address cannot be
+  # handed to another worker before all pointers are captured.
+  while arg.ready[].load() < arg.total:
+    sleep(1)
   for _ in 0 ..< arg.iters:
     let s = newSocket(buffered = false)
     ctx.wrapSocket(s)
     s.close()
+  arg.secondCtx[] = cast[pointer](testSslContext())
 
 suite "sockets and tls":
   test "IPv6 connections preserve the AF_INET6 socket domain":
@@ -347,9 +401,10 @@ suite "sockets and tls":
     try:
       server = newSocket(Domain.AF_INET6, SockType.SOCK_STREAM, Protocol.IPPROTO_TCP)
       server.bindAddr(Port(0), "::1")
-    except OSError:
+    except OSError as e:
       if server != nil: server.close()
-      skip()  # IPv6 loopback is turned off on this machine
+      echo "  [SKIP] IPv6 loopback unavailable: " & e.msg
+      skip()
     if server != nil:
       defer: server.close()
       server.listen()
@@ -358,14 +413,24 @@ suite "sockets and tls":
 
   test "TLS contexts are isolated per thread across wrap/close cycles":
     let mainCtx = cast[pointer](testSslContext())
-    var flags: array[4, bool]
+    check mainCtx != nil
+    check cast[pointer](testSslContext()) == mainCtx
+    var ready: Atomic[int]
+    var firstCtxs: array[4, pointer]
+    var secondCtxs: array[4, pointer]
     var threads: array[4, Thread[TlsWorkerArg]]
     for i in 0 ..< 4:
       createThread(threads[i], tlsWrapWorker,
-                   TlsWorkerArg(iters: 20_000, mainCtx: mainCtx, distinctFromMain: addr flags[i]))
+                   TlsWorkerArg(iters: 20_000, total: 4, ready: addr ready,
+                                firstCtx: addr firstCtxs[i], secondCtx: addr secondCtxs[i]))
     for i in 0 ..< 4:
       joinThread(threads[i])
-    for flag in flags:
-      check flag
+    var seen = @[mainCtx]
+    for i in 0 ..< 4:
+      check firstCtxs[i] != nil
+      check secondCtxs[i] == firstCtxs[i]  # reused within the same thread
+      for prev in seen:
+        check firstCtxs[i] != prev  # distinct from main and every other worker
+      seen.add firstCtxs[i]
 
 fake.stopFake()

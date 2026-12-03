@@ -22,6 +22,11 @@ import ./helpers
 const arch = "x86_64"
 
 var fake = startFake()
+var fakeNow: float = 1000
+
+proc fakeClock(): float {.nimcall, gcsafe.} =
+  {.cast(gcsafe).}:
+    fakeNow
 
 let
   app = customApp("storytold/photocraft", "PhotoCraft")
@@ -685,9 +690,11 @@ suite "discoverReleases":
 suite "cheap checks":
   test "the Latest page unchanged reuses the saved information":
     withClient(c, dir):
+      fakeNow = 1000
+      c.status.setClock(fakeClock)
       let w = newWorld()
       let first = c.discover(dir, w)
-      sleep(10)
+      fakeNow += 10
       let info = c.cheap(dir, w, "v1.2.3")
       check fake.hits(apiList) == 0 and fake.hits(apiLatest) == 0
       check fake.hits(headLatest) == 1
@@ -753,11 +760,13 @@ suite "cheap checks":
 
   test "apps with previews use the feed and skip the API when nothing is newer":
     withClient(c, dir):
+      fakeNow = 1000
+      c.status.setClock(fakeClock)
       let w = newWorld()
       let first = c.discover(dir, w)  # knows 1.2.3 and 1.3.0-beta.10
-      sleep(10)
       for tags in [@["v1.3.0-beta.10", "v1.2.3"], @["v1.2.3"], @["v1.3.0-beta.2", "v1.2.0"]]:
         checkpoint $tags
+        fakeNow += 10
         let info = c.withPreviews(dir, w, some(tags))
         check fake.hits(feedKey) == 1
         check fake.hits(apiList) == 0

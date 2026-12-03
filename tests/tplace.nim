@@ -29,7 +29,7 @@
 ## - DescribeTests (3 cases) and StageNameTests.test_a_longest_valid_name_can_be_placed
 ## - PlaceTests (all 8 cases)
 
-import std/[algorithm, options, os, posix, strutils, times, unittest]
+import std/[algorithm, monotimes, options, os, posix, strutils, times, unittest]
 import appglider/core/[cancel, catalog]
 import appglider/github/versions
 import appglider/install/place
@@ -420,14 +420,14 @@ suite "describeAppImage and unsquashfs":
       withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
         let token = newCancelToken()
         defer: token.free()
-        let started = epochTime()
+        let started = getMonoTime()
         var canceller: Thread[(CancelToken, string)]
         createThread(canceller, cancelOnceStarted, (token, tool & ".started"))
         expect Cancelled:
           discard describeAppImage(image, token)
         joinThread(canceller)
         check fileExists(tool & ".started")
-        check epochTime() - started < 5
+        check getMonoTime() - started < initDuration(seconds = 5)
 
         # Already cancelled: the tool is not started at all.
         removeFile(tool & ".started")
@@ -786,25 +786,50 @@ suite "describeAppImage and unsquashfs":
         "wait\n",
       )
 
-      testReadSeconds = 0.25
       defer: resetPlaceTestHooks()
-      let started = epochTime()
+      var pid, subPid = 0
+      defer:
+        # Still set: not seen to die.
+        if subPid > 0: discard posix.kill(Pid(subPid), SIGKILL)
+        if pid > 0:
+          discard posix.killpg(Pid(pid), SIGKILL)  # also a grandchild not yet recorded
+          discard posix.kill(Pid(pid), SIGKILL)
       let currentPath = getEnv("PATH")
-      withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
-        let info = describeAppImage(image)
-        check info.name == "Slow"
-        check info.version == "1.0.0"
-        check info.note == UnreadableNote
-      check epochTime() - started < 5.0
-      let pid = parseInt(readFile(pidFile).strip())
-      check posix.kill(Pid(pid), 0) != 0
-      check errno == ESRCH
-      if fileExists(subPidFile):
-        let subPid = parseInt(readFile(subPidFile).strip())
-        for _ in 0 ..< 25:
-          if posix.kill(Pid(subPid), 0) != 0: break
+      # A busy host may not get as far as both pid files in time; then allow it longer.
+      for seconds in [0.25, 2.0, 10.0]:
+        removeFile(pidFile)
+        removeFile(subPidFile)
+        testReadSeconds = seconds
+        let started = getMonoTime()
+        withEnv([("PATH", some(fakeBin & ":" & currentPath))]):
+          let info = describeAppImage(image)
+          check info.name == "Slow"
+          check info.version == "1.0.0"
+          check info.note == UnreadableNote
+        check inMilliseconds(getMonoTime() - started) < int(seconds * 1000) + 4750
+        pid = readPidFile(pidFile)
+        subPid = readPidFile(subPidFile)
+        if pid > 0 and subPid > 0: break
+      check pid > 0
+      check subPid > 0
+      if pid > 0:
+        let rc = posix.kill(Pid(pid), 0)
+        let err = errno
+        check rc != 0
+        check err == ESRCH
+        if rc != 0: pid = 0
+      if subPid > 0:
+        # The grandchild is reaped by whoever adopted it, which can take a moment.
+        let deadline = getMonoTime() + initDuration(seconds = 5)
+        var rc, err: cint
+        while true:
+          rc = posix.kill(Pid(subPid), 0)
+          err = errno
+          if rc != 0 or getMonoTime() >= deadline: break
           sleep(20)
-        check posix.kill(Pid(subPid), 0) != 0
+        check rc != 0
+        check err == ESRCH
+        if rc != 0: subPid = 0
 
   test "describeAppImage refuses symlinks, directories, missing and non-AppImage files":
     withTempRoot root:

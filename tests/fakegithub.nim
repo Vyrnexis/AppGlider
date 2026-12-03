@@ -21,6 +21,7 @@ type
     noLength*: bool        ## leave out Content-Length
     raw*: string           ## when set, sent as the whole answer, byte for byte
     pauseAt*, pauseMs*: int  ## raw only: stall this long after this many bytes
+    chunkSize*, chunkPauseMs*: int  ## raw only: when chunkSize > 0, send this many bytes at a time
 
   Seen* = object
     meth*, host*, target*: string
@@ -41,10 +42,10 @@ type
 
 proc reply*(status = 200, body = "", headers: openArray[(string, string)] = [],
             delayMs = 0, cutAfter = -1, noLength = false, raw = "", pauseAt = -1,
-            pauseMs = 0): Reply =
+            pauseMs = 0, chunkSize = 0, chunkPauseMs = 0): Reply =
   Reply(status: status, headers: @headers, body: body, delayMs: delayMs,
         cutAfter: cutAfter, noLength: noLength, raw: raw, pauseAt: pauseAt,
-        pauseMs: pauseMs)
+        pauseMs: pauseMs, chunkSize: chunkSize, chunkPauseMs: chunkPauseMs)
 
 proc reasonOf(status: int): string =
   case status
@@ -103,7 +104,20 @@ proc serve(client: Socket, f: FakeGitHub) =
     waited += 20
   if answer.raw.len > 0:
     try:
-      if answer.pauseAt >= 0 and answer.pauseAt < answer.raw.len:
+      if answer.chunkSize > 0:
+        client.setSockOpt(OptNoDelay, true, level = IPPROTO_TCP.cint)
+        var pos = 0
+        while pos < answer.raw.len and not f.stop.load():
+          let stop = min(pos + answer.chunkSize, answer.raw.len)
+          client.send(answer.raw[pos ..< stop])
+          pos = stop
+          if pos < answer.raw.len and answer.chunkPauseMs > 0:
+            var paused = 0
+            while paused < answer.chunkPauseMs and not f.stop.load():
+              let step = min(20, answer.chunkPauseMs - paused)
+              sleep(step)
+              paused += step
+      elif answer.pauseAt >= 0 and answer.pauseAt < answer.raw.len:
         client.send(answer.raw[0 ..< answer.pauseAt])
         var paused = 0
         while paused < answer.pauseMs and not f.stop.load():

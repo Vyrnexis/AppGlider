@@ -232,12 +232,11 @@ suite "page_release":
         html.add publicAssets(r)
       routeLatest("storytold/photocraft", "v1.2.3")
       routeAssets("storytold/photocraft", "v1.2.3", html)
-      if architecture() == "x86_64":
-        check "Multiple AppImages" in errorText(c.pageRelease(app))
-        for seen in fake.requests:
-          check "/releases/download/" notin seen.target
-        check fake.requests[0].target == "/storytold/photocraft/releases/latest"
-        check fake.requests[0].meth == "HEAD"
+      check "Multiple AppImages" in errorText(c.pageRelease(app, arch = "x86_64"))
+      for seen in fake.requests:
+        check "/releases/download/" notin seen.target
+      check fake.requests[0].target == "/storytold/photocraft/releases/latest"
+      check fake.requests[0].meth == "HEAD"
 
   test "changed markup fails without guessing":
     withClient(c, dir):
@@ -277,14 +276,13 @@ suite "page_release":
           discard c.pageRelease(app)
 
   test "sizes at the limits are accepted":
-    for (length, ok) in [("1", true), ($MaxDownload, true), ("00000000042", true)]:
+    for length in ["1", $MaxDownload, "00000000042"]:
       withClient(c, dir):
         let release = releaseFor("1.2.3")
         routeLatest("storytold/photocraft", "v1.2.3")
         routeAssets("storytold/photocraft", "v1.2.3", publicAssets(release))
         routeSize(release.url, length)
         check c.pageRelease(app).size == parseBiggestInt(length)
-        check ok
 
   test "prefixed, short and slash tags agree with the API path":
     let cad = customApp("getcadcraft/studio")
