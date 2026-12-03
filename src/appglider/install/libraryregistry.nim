@@ -47,7 +47,11 @@ when defined(appgliderTesting):
 proc sharedEntries*(lib: Library): JsonNode =
   ## `entries` without the copy: the node kept for this thread, which must not be changed.
   let path = lib.libraryPath
-  if not exists(path): return newJObject()
+  if not exists(path):
+    # A file written in its place later may get the same inode, size and (on coarse
+    # clocks) time, so nothing of the old one may be kept.
+    if parsedEntries.path == path: forgetParsedEntries()
+    return newJObject()
   let stamp = fileStamp(path)  # taken before reading, so a later write is noticed
   if stamp.ok and parsedEntries.data != nil and parsedEntries.path == path and
       parsedEntries.stamp == stamp:
