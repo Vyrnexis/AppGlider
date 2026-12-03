@@ -10,10 +10,7 @@ proc startRefresh*(win: MainWindow, force = true) =
   let installedRecs =
     try: win.lib.scan(win.lib.records())
     except CatchableError: initOrderedTable[string, Installed]()
-  var toCheck: seq[App]
-  for app in win.allApps:
-    if not app.manual and app.id in installedRecs:
-      toCheck.add app
+  let toCheck = refreshTargets(win.allApps, installedRecs)
   if toCheck.len == 0:
     win.lastCheckTime = epochTime()
     if force:

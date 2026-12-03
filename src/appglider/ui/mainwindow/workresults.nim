@@ -103,7 +103,7 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
       return
     try:
       selfupdate.recordMove(win.settings, msg.source, msg.path, win.settingsPath)
-      let problems = win.updateSelfShortcuts(msg.path)
+      let problems = updateSelfShortcuts(win.lib.shortcuts, msg.path)
       if problems.len > 0:
         showMessage(problems.join(" "))
       win.restartIntoImage(msg.path)
@@ -156,12 +156,8 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
       let rowOpt = win.findRowById(msg.appId)
       if rowOpt.isSome and not rowOpt.get.app.manual:
         win.startIconDiscovery(rowOpt.get.app, interactive = false)
-    let verb = if msg.isUpdate: "Updated " else: "Installed "
-    let verTxt = if msg.release.isSome: " to " & versionText(msg.release.get.version) else: ""
-    var note = verb & msg.appName & verTxt & "."
-    if msg.warnings.len > 0:
-      note &= " " & msg.warnings[0]
-    win.showNotice(win.withMovesNote(note))
+    win.showNotice(win.withMovesNote(
+      installNotice(msg.isUpdate, msg.appName, msg.release, msg.warnings)))
 
   of wkProbeBuild:
     win.workingAppId = ""
@@ -236,28 +232,6 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
     for item in msg.multiBuildChoices:
       win.buildChoicesCache[item.appId] = item.choices
     win.loadFromLibrary()
-    var parts: seq[string]
-    if msg.updatedCount > 0:
-      parts.add("Updated " & $msg.updatedCount &
-                (if msg.updatedCount == 1: " app." else: " apps."))
-    if msg.skippedRunningCount > 0:
-      parts.add("Skipped " & $msg.skippedRunningCount &
-                (if msg.skippedRunningCount == 1: " running app." else: " running apps."))
-    if msg.multiBuildChoices.len > 0:
-      parts.add($msg.multiBuildChoices.len &
-                (if msg.multiBuildChoices.len == 1: " app needs a build choice."
-                 else: " apps need a build choice."))
-    if msg.errorCount > 0:
-      if msg.errorCount == 1 and msg.firstError.len > 0:
-        parts.add(msg.firstError)
-      else:
-        parts.add($msg.errorCount & " updates failed.")
-    if msg.stopped.len > 0:
-      parts.add(msg.stopped)
-    if msg.cancelled:
-      parts.add("Update all cancelled.")
-    if msg.firstWarning.len > 0:
-      parts.add(msg.firstWarning)
-    if parts.len == 0:
-      parts.add("All apps are up to date.")
-    win.showNotice(win.withMovesNote(parts.join(" ")))
+    win.showNotice(win.withMovesNote(updateAllNotice(
+      msg.updatedCount, msg.skippedRunningCount, msg.multiBuildChoices.len, msg.errorCount,
+      msg.firstError, msg.stopped, msg.cancelled, msg.firstWarning)))

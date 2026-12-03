@@ -6,7 +6,7 @@ import std/[math, options, os]
 import nimvcl
 import ../core/catalog
 import ../install/[launchoptions, records]
-import ./[appstatus, drawhelpers, theme, tokens]
+import ./[appstatus, drawhelpers, theme, tokens, viewlogic]
 
 const
   PagePad* = 22'f32
@@ -45,12 +45,6 @@ type
     bvNormal
     bvAccent
     bvDanger
-
-  RemoveActionKind = enum
-    rakNone
-    rakUninstall
-    rakForgetMissing
-    rakRemoveFromLibrary
 
   LinkControl = ref object of ClickableControl
     appTheme: AppTheme
@@ -152,9 +146,6 @@ method doMouseWheel*(r: NotesView, shift: ShiftState, dx, dy: float32,
   procCall doMouseWheel(Control(r), shift, dx, dy, handled)
 
 # --------------------------------------------------------- small draw helpers
-
-proc isBusy(status: AppStatus): bool =
-  status.mode == "cancel" or status.text == Waiting
 
 proc measureTextW(c: Control, text: string, f: FontSpec): float32 =
   if text.len == 0: return 0'f32
@@ -1173,25 +1164,15 @@ proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
   else:
     v.headerCard.repoLink.caption = ""
 
-  let mode = item.status.mode
-  v.headerCard.primaryMode = mode
-  if isInstalled and mode == "launch":
-    v.headerCard.showLaunch = true
-    v.headerCard.showPrimary = false
-  elif isInstalled:
-    v.headerCard.showLaunch = true
-    v.headerCard.showPrimary = true
-  else:
-    v.headerCard.showLaunch = false
-    v.headerCard.showPrimary = true
+  let buttons = headerButtons(item)
+  v.headerCard.primaryMode = item.status.mode
+  v.headerCard.showLaunch = buttons.showLaunch
+  v.headerCard.showPrimary = buttons.showPrimary
 
-  v.headerCard.launchBtn.enabled = not busy
-  v.headerCard.primaryBtn.caption = primaryButtonLabel(mode)
-  v.headerCard.primaryBtn.variant = if mode == "update": bvAccent else: bvNormal
-  v.headerCard.primaryBtn.enabled =
-    if item.status.text == Waiting: false
-    elif mode == "cancel": true
-    else: not busy
+  v.headerCard.launchBtn.enabled = buttons.launchEnabled
+  v.headerCard.primaryBtn.caption = buttons.primaryLabel
+  v.headerCard.primaryBtn.variant = if buttons.primaryAccent: bvAccent else: bvNormal
+  v.headerCard.primaryBtn.enabled = buttons.primaryEnabled
 
   # What's new
   v.hasNotes = notesDoc.blocks.len > 0
@@ -1260,32 +1241,14 @@ proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
   if showManualRollback:
     let pv = versionText(prevVersion)
     v.manualRollbackBtn.caption = "Roll back to " & pv
-    v.manualRollbackHint.caption =
-      if item.running: "Close the app first or use Force close"
-      else: "Restore " & pv
+    v.manualRollbackHint.caption = manualRollbackHint(item.running, prevVersion)
     v.manualRollbackBtn.enabled = not busy
 
   # Mutually exclusive removal action: Uninstall | Forget missing copy | Remove from library
-  if isInstalled:
-    v.removeKind = rakUninstall
-    v.removeLbl.caption = "Uninstall"
-    v.removeBtn.caption = "Uninstall"
-    v.removeHint.caption =
-      if item.running: "Close the app first or use Force close"
-      elif app.manual: "Removes the AppImage and library entry"
-      else: "Removes the installed AppImage"
-  elif isMissing:
-    v.removeKind = rakForgetMissing
-    v.removeLbl.caption = "Forget missing copy"
-    v.removeBtn.caption = "Forget missing copy"
-    v.removeHint.caption =
-      if app.manual: "Removes this app from the library"
-      else: "Stops tracking the missing AppImage"
-  else:
-    v.removeKind = rakRemoveFromLibrary
-    v.removeLbl.caption = "Remove from library"
-    v.removeBtn.caption = "Remove from library"
-    v.removeHint.caption = "Removes this app from your list"
+  v.removeKind = removalKind(item)
+  v.removeLbl.caption = removalCaption(v.removeKind)
+  v.removeBtn.caption = removalCaption(v.removeKind)
+  v.removeHint.caption = removalHint(item)
 
   let showRemove = v.removeKind != rakNone
   v.removeLbl.visible = showRemove

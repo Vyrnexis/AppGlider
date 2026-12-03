@@ -60,28 +60,10 @@ proc startSelfUpdateDownload*(win: MainWindow)
 proc stopBackgroundWork*(win: MainWindow)
 proc workBusy(win: MainWindow): bool
 
-proc updateSelfShortcuts(win: MainWindow, targetPath: string): seq[string] =
-  ## Updates AppGlider's launcher shortcut and autostart entry (if enabled) to
-  ## point at `targetPath`, returning any non-fatal warning messages.
-  let shortcuts = win.lib.shortcuts
-  try:
-    discard shortcuts.createLauncherShortcut([targetPath])
-  except CatchableError as e:
-    result.add "The menu shortcut was not updated: " & e.msg
-  try:
-    if shortcuts.autostartEnabled:
-      discard shortcuts.enableAutostart([targetPath])
-  except CatchableError as e:
-    result.add "The login entry was not updated: " & e.msg
-
 proc restartIntoImage(win: MainWindow, targetPath: string) =
-  ## Spawns `targetPath` with `--after-update` in a clean environment and exits
-  ## this instance. Raises on spawn failure so callers can report context.
-  var environment: seq[(string, string)]
-  for key, value in cleanEnvironment().pairs:
-    environment.add (key, value)
-  discard spawnProcess(@[targetPath, AfterUpdateFlag], environment,
-                       parentDir(targetPath), "/dev/null")
+  ## Starts `targetPath` and exits this instance. Raises on spawn failure so callers can
+  ## report context.
+  startImage(targetPath)
   win.quitting = true
   win.stopBackgroundWork()
   Application.terminate()
@@ -107,7 +89,7 @@ proc onSelfDownloadResult(msg: SelfDownloadResultMsg) {.nimcall.} =
   if msg.downloaded.isSome and win.lib != nil:
     let done = msg.downloaded.get
     selfupdate.record(win.settings, done, win.settingsPath)
-    discard win.updateSelfShortcuts(done.new)
+    discard updateSelfShortcuts(win.lib.shortcuts, done.new)
     try:
       win.restartIntoImage(done.new)
     except CatchableError as e:
@@ -152,9 +134,7 @@ proc startSelfUpdateDownload*(win: MainWindow) =
     return
   let img = selfupdate.runningImage()
   if img.isNone or not selfupdate.canReplace(img.get) or win.selfUpdateState.tag.len == 0:
-    let target =
-      if win.selfUpdateUrl.len > 0: win.selfUpdateUrl
-      else: "https://github.com/" & SelfUpdateRepo & "/releases"
+    let target = releasesPage(win.selfUpdateUrl)
     if isSafeWebUrl(target):
       discard openURL(target.cstring)
     return

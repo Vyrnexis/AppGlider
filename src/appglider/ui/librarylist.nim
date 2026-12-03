@@ -1,10 +1,9 @@
 ## The owner-drawn list of library rows.
 
-import std/[math, options, os, sets, tables]
+import std/[math, os, sets, tables]
 import nimvcl
 import ../core/catalog
-import ../install/records
-import ./[appstatus, drawhelpers, metrics, theme, tokens]
+import ./[appstatus, drawhelpers, metrics, theme, tokens, viewlogic]
 
 const
   RowHeight* = 60'f32
@@ -196,19 +195,7 @@ method doMouseMove*(l: LibraryList, shift: ShiftState, x, y: float32) =
       elif y > l.height - 24'f32:
         l.vScroll.scrollBy(scWheel, RowHeight * 0.4'f32)
     var target = clamp(int(floor((y - 1 + l.scrollY) / RowHeight)), 0, l.rows.high)
-    # Keep pinned and unpinned sections separate
-    let srcPinned = l.rows[l.dragFromIdx].pinned
-    var sectionMin = 0
-    var sectionMax = l.rows.high
-    if srcPinned:
-      sectionMax = l.dragFromIdx
-      while sectionMax + 1 < l.rows.len and l.rows[sectionMax + 1].pinned:
-        inc sectionMax
-    else:
-      sectionMin = l.dragFromIdx
-      while sectionMin > 0 and not l.rows[sectionMin - 1].pinned:
-        dec sectionMin
-    target = clamp(target, sectionMin, sectionMax)
+    target = dragTarget(l.rows, l.dragFromIdx, target)
     if target != l.dragOverIdx:
       l.dragOverIdx = target
       l.invalidate()
@@ -423,7 +410,7 @@ method paint*(l: LibraryList, c: Canvas) =
     c.textRect(chipTxt, chipFont, chipR.inflate(-6, 0), chipFg, taCenter, vaCenter)
 
     # Installed version
-    let verTxt = if row.installed.isSome: versionText(row.installed.get.version) else: "—"
+    let verTxt = rowVersionText(row)
     let verW = 104'f32
     let verR = rectF(chipR.x - 12 - verW, rowR.y, verW, RowHeight)
     c.textRect(verTxt, verFont, verR, at.muted, taRight, vaCenter)
@@ -443,10 +430,7 @@ method paint*(l: LibraryList, c: Canvas) =
     else:
       c.textRect(row.app.name, nameFont, nameRect, at.text, taLeft, vaCenter)
 
-    let subText =
-      if row.app.manual: ManualDescription
-      elif row.app.description.len > 0: row.app.description
-      else: row.app.repo
+    let subText = rowSubtitle(row.app)
     c.textRect(subText, subFont, rectF(textX, rowR.y + 32, textW, 18),
                at.faint, taLeft, vaCenter)
 

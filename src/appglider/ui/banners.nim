@@ -2,7 +2,7 @@
 
 import std/math
 import nimvcl
-import ./[appstatus, drawhelpers, metrics, theme, tokens]
+import ./[appstatus, drawhelpers, metrics, theme, tokens, viewlogic]
 
 # ---------------------------------------------------------- SelfUpdateBanner
 
@@ -82,10 +82,7 @@ method paint*(b: SelfUpdateBanner, c: Canvas) =
   let btnFill = if b.hotPart == 1 and b.busyText.len == 0: at.raised else: at.surface2
   c.fillRoundRect(btnR, ButtonRadius, btnFill)
   c.strokeRoundRect(btnR, ButtonRadius, at.line, 1)
-  let btnLabel =
-    if b.busyText.len > 0: b.busyText
-    elif b.canSelfUpdate: "Update & restart"
-    else: "Releases on GitHub ↗"
+  let btnLabel = selfBannerButton(b.busyText, b.canSelfUpdate)
   c.textRect(btnLabel, font(DefaultFamily, 13'f32, {fsBold}), btnR,
              at.text, taCenter, vaCenter)
 

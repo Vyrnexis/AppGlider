@@ -61,17 +61,11 @@ proc startRunningScan(self: MainWindow, fromTimer = false) =
 proc takeMovesNote(win: MainWindow): string =
   ## A sentence for each repository that moved on GitHub since the last note, or "".
   if win.lib == nil: return ""
-  var parts: seq[string]
-  for (name, _, newRepo) in win.lib.takeMoves():
-    parts.add name & " moved to " & newRepo & " on GitHub; AppGlider now uses the new address."
-  parts.join(" ")
+  movesNote(win.lib.takeMoves())
 
 proc withMovesNote(win: MainWindow, message: string): string =
   ## `message`, followed by any repository move not reported yet.
-  let moved = win.takeMovesNote()
-  if moved.len == 0: message
-  elif message.len == 0: moved
-  else: message & " " & moved
+  joinNotes(message, win.takeMovesNote())
 
 proc onCheckResult(msg: CheckResultMsg) {.nimcall.} =
   let win = gActiveWindow
@@ -97,41 +91,20 @@ proc onCheckResult(msg: CheckResultMsg) {.nimcall.} =
     else:
       win.rebuildRows()
     if win.notifier != nil and notifyUpdates(win.settings):
-      var waiting = initOrderedTable[string, string]()
-      for r in win.allRows:
-        if r.status.mode == "update":
-          let inp = win.statusMap.getOrDefault(r.app.id)
-          let wv = waitingVersion(r.app, r.installed, inp.release, inp.info)
-          waiting[r.app.id] = wv.get("update")
-      if waiting.len > 0:
-        let prev = notifiedVersions(win.settings)
-        var anyNew = false
-        for id, ver in waiting:
-          if prev.getOrDefault(id) != ver:
-            anyNew = true
-            break
-        if anyNew:
-          setNotifiedVersions(win.settings, waiting)
-          win.saveSettingsSafe()
-          let summary =
-            if waiting.len == 1: "1 AppImage update available"
-            else: $waiting.len & " AppImage updates available"
-          discard win.notifier.notify(
-            summary,
-            "Open AppGlider to review and install updates.",
-            @[NotifyAction(id: "updates", label: "View updates")],
-          )
+      let waiting = waitingUpdates(win.allRows, win.statusMap)
+      let summary = updateAnnouncement(waiting, notifiedVersions(win.settings))
+      if summary.isSome:
+        setNotifiedVersions(win.settings, waiting)
+        win.saveSettingsSafe()
+        discard win.notifier.notify(
+          summary.get,
+          "Open AppGlider to review and install updates.",
+          @[NotifyAction(id: "updates", label: "View updates")],
+        )
     return
 
   var inp = win.statusMap.getOrDefault(msg.appId)
-  inp.refreshing = false
-  if msg.info.isSome:
-    inp.info = msg.info
-    inp.release = msg.release
-    inp.error = msg.error
-    inp.refreshError = ""
-  elif msg.error.len > 0:
-    inp.refreshError = msg.error
+  applyCheckResult(inp, msg.info, msg.release, msg.error)
   win.statusMap[msg.appId] = inp
   win.rebuildRows()
 
@@ -212,11 +185,11 @@ proc refreshWorker(job: RefreshJob) {.thread.} =
   var lastChecked = 0.0
   {.cast(gcsafe).}:
     let client = job.lib.client()
-    let useParallel = job.apps.len > 1 and client != nil and client.status.quotaPlentiful()
-    if useParallel:
+    let workerCount = checkWorkerCount(
+      job.apps.len, client != nil and client.status.quotaPlentiful())
+    if workerCount > 1:
       var state = ParallelCheckState(job: job)
       initLock(state.lock)
-      let workerCount = min(4, job.apps.len)
       var workers = newSeq[Thread[ptr ParallelCheckState]](workerCount)
       for i in 0 ..< workerCount:
         createThread(workers[i], parallelCheckWorker, addr state)
@@ -283,16 +256,11 @@ proc repoLookupWorker(job: RepoLookupJob) {.thread.} =
       ), onRepoLookupResult)
 
 proc startRepoLookup(win: MainWindow, address, customName: string) =
-  var app: App
-  try:
-    let nameOpt = if customName.strip().len > 0: some(customName.strip()) else: none(string)
-    app = customApp(address, nameOpt)
-  except ValueError as e:
-    win.addPage.showRepoLookup("", "", "", "", error = e.msg)
+  let (found, problem) = lookupApp(address, customName)
+  if found.isNone:
+    win.addPage.showRepoLookup("", "", "", "", error = problem)
     return
-  if isOwnRepo(app.repo):
-    win.addPage.showRepoLookup("", "", "", "", error = OwnRepoNote)
-    return
+  let app = found.get
   if win.lib == nil:
     win.addPage.showRepoLookup(app.repo, app.name, "", app.description)
     return

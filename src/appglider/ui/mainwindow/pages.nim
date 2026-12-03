@@ -224,8 +224,7 @@ proc wirePageCallbacks(win: MainWindow) =
         try:
           win.confirmCatalogImport(catalogfile.read(files[0]), name)
         except CatchableError as e:
-          win.settingsPage.showCatalogNote(
-            "Cannot import " & name & ": " & e.msg, isError = true)),
+          win.settingsPage.showCatalogNote(cannotImportNote(name, e.msg), isError = true)),
     onImportFromAddress: proc() =
       win.startImportFromAddress(),
     onExampleCatalog: proc() =
@@ -234,8 +233,7 @@ proc wirePageCallbacks(win: MainWindow) =
       try:
         win.confirmCatalogImport(catalogfile.parse(ExampleCatalogText), name)
       except CatchableError as e:
-        win.settingsPage.showCatalogNote(
-          "Cannot import " & name & ": " & e.msg, isError = true),
+        win.settingsPage.showCatalogNote(cannotImportNote(name, e.msg), isError = true),
     onFetchMissingIcons: proc() =
       win.startBatchIconFetch(),
     onExportCatalog: proc() =
@@ -245,15 +243,9 @@ proc wirePageCallbacks(win: MainWindow) =
       dlg.filters = @[("TOML catalogs", "toml"), ("All files", "*")]
       dlg.execute(proc(ok: bool, files: seq[string]) =
         if not ok or files.len == 0: return
-        var dest = files[0]
-        if not dest.toLowerAscii.endsWith(".toml"):
-          dest &= ".toml"
         try:
-          let entries = win.lib.exportEntries()
-          atomicBytes(dest, catalogfile.render(entries, "My AppGlider catalog"))
-          win.settingsPage.showCatalogNote(
-            "Exported " & $entries.len & (if entries.len == 1: " app" else: " apps") &
-            " to " & extractFilename(dest) & ".")
+          let (dest, entries) = exportCatalog(win.lib, files[0])
+          win.settingsPage.showCatalogNote(exportedNote(entries, extractFilename(dest)))
         except CatchableError as e:
           win.settingsPage.showCatalogNote(
             "Cannot export the catalog: " & e.msg, isError = true)),

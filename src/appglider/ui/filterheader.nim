@@ -2,7 +2,7 @@
 
 import std/math
 import nimvcl
-import ./[appstatus, metrics, theme]
+import ./[appstatus, metrics, theme, viewlogic]
 
 type
   FilterChangeEvent* = proc(filter: LibraryFilter)
@@ -32,9 +32,7 @@ proc newFilterHeader*(parent: Container = nil, left = 0'f32, top = 0'f32,
   result.placeControl(parent, left, top, width, height)
 
 proc pillLabels(h: FilterHeader): tuple[allLbl, instLbl: string] =
-  let a = if h.allCount > 0: "All " & $h.allCount else: "All"
-  let i = if h.installedCount > 0: "Installed " & $h.installedCount else: "Installed"
-  (a, i)
+  pillLabels(h.allCount, h.installedCount)
 
 proc pillRects(h: FilterHeader): tuple[track, allR, instR: RectF] =
   let (allLbl, instLbl) = h.pillLabels()

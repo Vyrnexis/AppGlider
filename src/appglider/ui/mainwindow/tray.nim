@@ -124,8 +124,9 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
   Application.stayAliveWhenHidden = closeToTray(win.settings) and tray.available
   win.refreshSettingsPage()
   win.onClose = proc(sender: Form, action: var CloseAction) =
-    if win.width >= 860 and win.height >= 560:
-      win.settings.setStr("window/nim-rect", $int(win.width) & "," & $int(win.height))
+    let size = windowSizeText(win.width, win.height)
+    if size.isSome:
+      win.settings.setStr("window/nim-rect", size.get)
       win.saveSettingsSafe()
     if closeToTray(win.settings) and tray.available and not win.quitting:
       action = caHide

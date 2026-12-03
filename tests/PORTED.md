@@ -7,23 +7,24 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | Metric | Count |
 | --- | ---: |
 | Total Python test cases (`test_*.py`, 35 files) | 917 |
-| `ported` | 496 |
-| `adapted` | 10 |
-| `deferred` (Phase 2/3 GUI) | 385 |
+| `ported` | 533 |
+| `adapted` | 71 |
+| `deferred` (Phase 2/3 GUI) | 287 |
 | `dropped` | 26 |
-| Total Nim test cases (`t*.nim`, 44 files) | 1,074 (1,070 OK, 4 skipped) |
-| Nim-specific / standalone module test cases (`tappstatus`, `tbootstrap`, `tcli`, `thtmlscan`, `tpaths`, `tpreferences`, `tqtini`, `trecords`, `tshlex`, `tstorage`, `tsubprocess`, `ttextutil`, `ttransport`) | 210 |
+| Total Nim test cases (`t*.nim`, 47 files) | 1,182 (1,181 OK, 1 skipped) |
+| Nim-specific / standalone module test cases (`tappstatus`, `tbootstrap`, `tcli`, `thtmlscan`, `tpaths`, `tpreferences`, `tqtini`, `trecords`, `tshlex`, `tstorage`, `tsubprocess`, `ttextutil`, `ttransport`) | 215 |
 
 ### Notes
 
 - **GUI-only tests (`deferred`)**: All PySide6 widget, window, dialog, icon picker, App page, and cross-page UX tests are deferred to Phase 2/3 (GUI) rather than dropped.
-- **Skipped Nim tests**: `tests/tplace.nim` skips 1 test (`"real unsquashfs extraction when squashfs-tools is installed"`) when `squashfs-tools` (`unsquashfs`/`mksquashfs`) is not installed on the host (29 OK, 1 skipped); `tests/ttextutil.nim` skips 1 test (`"full Unicode casefold for capital sharp S, final sigma and ligatures"`, 7 OK, 1 skipped); `tests/tpaths.nim` skips 2 tests (`"follows dangling symlinks like Python Path.resolve()"` and `"resolves symlinks before applying '..' like Python Path.resolve()"`, 1 OK, 2 skipped).
+- **Window rules without a window**: `tests/tguilogic.nim` (rows, order, menus, App page, tray, checks), `tests/tsettingshelpers.nim` (folders, commands, space used, AppGlider's own files, catalog export) and `tests/tworkmessages.nim` (result sentences, notifications, catalog import) port the rules in `ui/viewlogic.nim`, `ui/notices.nim` and `ui/mainwindow/settingshelpers.nim`. Widget layout, drawing and signal wiring stay `deferred`.
+- **Skipped Nim tests**: `tests/tplace.nim` skips 1 test (`"real unsquashfs extraction when squashfs-tools is installed"`) when `squashfs-tools` (`unsquashfs`/`mksquashfs`) is not installed on the host (29 OK, 1 skipped). It is the only skipped test.
 - **Split library suites**: `tests/tlibrary.nim` (141 tests) was split to mirror `src/appglider/install/`: `tests/tlibregistry.nim` (17), `tests/tlibcatalog.nim` (30), `tests/tlibshortcuts.nim` (28), `tests/tliblaunch.nim` (18), `tests/tlibsweep.nim` (7), `tests/tlibinstall.nim` (23), and `tests/tlibcommands.nim` (18).
-- **Nim-specific test suites**: Beyond direct ports of Python tests, the Nim suite includes dedicated unit tests for Nim-only or standalone modules: `tests/tappstatus.nim` (21), `tests/tbootstrap.nim` (4), `tests/tcli.nim` (29), `tests/thtmlscan.nim` (10), `tests/tpaths.nim` (3: 1 OK, 2 skipped), `tests/tpreferences.nim` (30), `tests/tqtini.nim` (21), `tests/trecords.nim` (11), `tests/tshlex.nim` (12), `tests/tstorage.nim` (3), `tests/tsubprocess.nim` (20), `tests/ttextutil.nim` (8: 7 OK, 1 skipped), and `tests/ttransport.nim` (38).
+- **Nim-specific test suites**: Beyond direct ports of Python tests, the Nim suite includes dedicated unit tests for Nim-only or standalone modules: `tests/tappstatus.nim` (21), `tests/tbootstrap.nim` (4), `tests/tcli.nim` (29), `tests/thtmlscan.nim` (10), `tests/tpaths.nim` (5), `tests/tpreferences.nim` (30), `tests/tqtini.nim` (21), `tests/trecords.nim` (11), `tests/tshlex.nim` (12), `tests/tstorage.nim` (3), `tests/tsubprocess.nim` (20), `tests/ttextutil.nim` (8), and `tests/ttransport.nim` (41).
 
 ### Nim Test Counts
 
-Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipped):
+Actual counts from `bash scripts/test.sh` (47 files, 1,173 OK, 0 failed, 4 skipped):
 
 | Nim Test File | Total | OK | Skipped |
 | --- | ---: | ---: | ---: |
@@ -37,6 +38,7 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `tests/tcontrast.nim` | 11 | 11 | 0 |
 | `tests/tdesktopentry.nim` | 25 | 25 | 0 |
 | `tests/tdownload.nim` | 42 | 42 | 0 |
+| `tests/tguilogic.nim` | 53 | 53 | 0 |
 | `tests/thooks.nim` | 21 | 21 | 0 |
 | `tests/thtmlscan.nim` | 10 | 10 | 0 |
 | `tests/thttp.nim` | 83 | 83 | 0 |
@@ -54,7 +56,7 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `tests/tmoves.nim` | 6 | 6 | 0 |
 | `tests/tnotes.nim` | 35 | 35 | 0 |
 | `tests/tpages.nim` | 35 | 35 | 0 |
-| `tests/tpaths.nim` | 3 | 1 | 2 |
+| `tests/tpaths.nim` | 5 | 5 | 0 |
 | `tests/tplace.nim` | 30 | 29 | 1 |
 | `tests/tpreferences.nim` | 30 | 30 | 0 |
 | `tests/tprocesses.nim` | 14 | 14 | 0 |
@@ -62,55 +64,57 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `tests/trecords.nim` | 11 | 11 | 0 |
 | `tests/treleaseinfo.nim` | 50 | 50 | 0 |
 | `tests/tselfupdate.nim` | 66 | 66 | 0 |
+| `tests/tsettingshelpers.nim` | 32 | 32 | 0 |
 | `tests/tshlex.nim` | 12 | 12 | 0 |
 | `tests/tshortcuts.nim` | 60 | 60 | 0 |
 | `tests/tstatus.nim` | 12 | 12 | 0 |
 | `tests/tstorage.nim` | 3 | 3 | 0 |
 | `tests/tsubprocess.nim` | 20 | 20 | 0 |
-| `tests/ttextutil.nim` | 8 | 7 | 1 |
-| `tests/ttransport.nim` | 38 | 38 | 0 |
+| `tests/ttextutil.nim` | 8 | 8 | 0 |
+| `tests/ttransport.nim` | 41 | 41 | 0 |
 | `tests/tupdateall.nim` | 12 | 12 | 0 |
 | `tests/tversions.nim` | 12 | 12 | 0 |
+| `tests/tworkmessages.nim` | 18 | 18 | 0 |
 
 ## Per-File Summary
 
 | Python Test File | Total | Ported | Adapted | Deferred | Dropped | Nim Counterpart(s) |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `test_add_settings_ux.py` | 33 | 0 | 0 | 33 | 0 | — |
-| `test_app.py` | 3 | 0 | 1 | 2 | 0 | `tests/tinstance.nim` |
-| `test_app_page.py` | 69 | 5 | 0 | 64 | 0 | `tests/tnotes.nim` |
+| `test_add_settings_ux.py` | 33 | 2 | 2 | 29 | 0 | `tests/tsettingshelpers.nim` |
+| `test_app.py` | 3 | 1 | 2 | 0 | 0 | `tests/tinstance.nim`, `tests/tsettingshelpers.nim` |
+| `test_app_page.py` | 69 | 7 | 10 | 52 | 0 | `tests/tguilogic.nim`, `tests/tnotes.nim` |
 | `test_build_docs.py` | 15 | 0 | 0 | 0 | 15 | — |
 | `test_builds.py` | 10 | 10 | 0 | 0 | 0 | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibcatalog.nim`, `tests/treleaseinfo.nim` |
-| `test_catalog_address.py` | 18 | 11 | 0 | 7 | 0 | `tests/tcatalogfile.nim`, `tests/thttp.nim` |
+| `test_catalog_address.py` | 18 | 11 | 4 | 3 | 0 | `tests/tcatalogfile.nim`, `tests/thttp.nim`, `tests/tworkmessages.nim` |
 | `test_catalog_import.py` | 10 | 10 | 0 | 0 | 0 | `tests/tlibcatalog.nim` |
 | `test_catalogfile.py` | 15 | 15 | 0 | 0 | 0 | `tests/tcatalogfile.nim` |
 | `test_check_catalog.py` | 10 | 0 | 0 | 0 | 10 | — |
 | `test_contrast.py` | 3 | 3 | 0 | 0 | 0 | `tests/tcontrast.nim` |
-| `test_desktopentry.py` | 22 | 22 | 0 | 0 | 0 | `tests/tdesktopentry.nim`, `tests/tshortcuts.nim`, `tests/tsubprocess.nim` |
+| `test_desktopentry.py` | 22 | 22 | 0 | 0 | 0 | `tests/tdesktopentry.nim`, `tests/tshortcuts.nim` |
 | `test_discovery.py` | 13 | 13 | 0 | 0 | 0 | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tpages.nim` |
-| `test_error_messages.py` | 11 | 5 | 0 | 6 | 0 | `tests/thttp.nim` |
-| `test_file_flow.py` | 12 | 7 | 0 | 5 | 0 | `tests/tmanual.nim`, `tests/tplace.nim` |
+| `test_error_messages.py` | 11 | 5 | 1 | 5 | 0 | `tests/thttp.nim`, `tests/tworkmessages.nim` |
+| `test_file_flow.py` | 12 | 7 | 2 | 3 | 0 | `tests/tguilogic.nim`, `tests/tmanual.nim`, `tests/tplace.nim` |
 | `test_github_status.py` | 8 | 8 | 0 | 0 | 0 | `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tstatus.nim` |
-| `test_gui.py` | 126 | 15 | 0 | 111 | 0 | `tests/tappstatus.nim`, `tests/tpreferences.nim` |
+| `test_gui.py` | 126 | 29 | 23 | 74 | 0 | `tests/tappstatus.nim`, `tests/tguilogic.nim`, `tests/tpreferences.nim`, `tests/tsettingshelpers.nim`, `tests/tworkmessages.nim` |
 | `test_icon_picker.py` | 6 | 0 | 0 | 6 | 0 | — |
 | `test_icons.py` | 25 | 24 | 0 | 1 | 0 | `tests/ticons.nim`, `tests/tlibshortcuts.nim` |
-| `test_install_commands.py` | 27 | 25 | 0 | 2 | 0 | `tests/thooks.nim`, `tests/tlibcommands.nim`, `tests/tsubprocess.nim` |
+| `test_install_commands.py` | 27 | 25 | 2 | 0 | 0 | `tests/thooks.nim`, `tests/tlibcommands.nim`, `tests/tworkmessages.nim` |
 | `test_install_fixes.py` | 14 | 14 | 0 | 0 | 0 | `tests/tmanual.nim`, `tests/tplace.nim`, `tests/tselfupdate.nim` |
 | `test_instance.py` | 5 | 0 | 5 | 0 | 0 | `tests/tinstance.nim` |
 | `test_launch_options.py` | 29 | 29 | 0 | 0 | 0 | `tests/tlaunchoptions.nim`, `tests/tliblaunch.nim`, `tests/tlibshortcuts.nim`, `tests/tshortcuts.nim` |
 | `test_library.py` | 83 | 83 | 0 | 0 | 0 | `tests/tappimage.nim`, `tests/tassets.nim`, `tests/tlibcatalog.nim`, `tests/tlibinstall.nim`, `tests/tliblaunch.nim`, `tests/tlibregistry.nim`, `tests/tlibshortcuts.nim`, `tests/tlibsweep.nim`, `tests/tprocesses.nim`, `tests/tshortcuts.nim`, `tests/tversions.nim` |
 | `test_log_tail.py` | 6 | 6 | 0 | 0 | 0 | `tests/tappimage.nim` |
-| `test_manual_apps.py` | 32 | 18 | 0 | 14 | 0 | `tests/tappstatus.nim`, `tests/tmanual.nim` |
-| `test_move_self.py` | 24 | 13 | 0 | 11 | 0 | `tests/tmoves.nim`, `tests/tplace.nim`, `tests/tselfupdate.nim` |
-| `test_moves.py` | 11 | 9 | 0 | 2 | 0 | `tests/tassets.nim`, `tests/thttp.nim`, `tests/tmoves.nim`, `tests/tpages.nim` |
-| `test_polish.py` | 20 | 0 | 0 | 20 | 0 | — |
+| `test_manual_apps.py` | 32 | 19 | 1 | 12 | 0 | `tests/tappstatus.nim`, `tests/tguilogic.nim`, `tests/tmanual.nim` |
+| `test_move_self.py` | 24 | 19 | 3 | 2 | 0 | `tests/tguilogic.nim`, `tests/tmoves.nim`, `tests/tplace.nim`, `tests/tselfupdate.nim`, `tests/tsettingshelpers.nim` |
+| `test_moves.py` | 11 | 9 | 1 | 1 | 0 | `tests/tassets.nim`, `tests/thttp.nim`, `tests/tmoves.nim`, `tests/tpages.nim`, `tests/tworkmessages.nim` |
+| `test_polish.py` | 20 | 4 | 1 | 15 | 0 | `tests/tsettingshelpers.nim` |
 | `test_prereleases.py` | 15 | 15 | 0 | 0 | 0 | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibcatalog.nim`, `tests/treleaseinfo.nim` |
 | `test_release_info.py` | 42 | 42 | 0 | 0 | 0 | `tests/tassets.nim`, `tests/thttp.nim`, `tests/tpages.nim`, `tests/treleaseinfo.nim` |
 | `test_releases.py` | 33 | 32 | 0 | 0 | 1 | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/thttp.nim`, `tests/tpages.nim`, `tests/tversions.nim` |
-| `test_repositories.py` | 44 | 13 | 0 | 31 | 0 | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |
-| `test_self_update.py` | 92 | 46 | 4 | 42 | 0 | `tests/tinstance.nim`, `tests/tselfupdate.nim` |
+| `test_repositories.py` | 44 | 14 | 4 | 26 | 0 | `tests/tcatalog.nim`, `tests/tlibcatalog.nim`, `tests/tsettingshelpers.nim`, `tests/tworkmessages.nim` |
+| `test_self_update.py` | 92 | 50 | 10 | 32 | 0 | `tests/tguilogic.nim`, `tests/tinstance.nim`, `tests/tselfupdate.nim`, `tests/tsettingshelpers.nim` |
 | `test_update_all.py` | 3 | 3 | 0 | 0 | 0 | `tests/tupdateall.nim` |
-| `test_window_ux.py` | 28 | 0 | 0 | 28 | 0 | — |
+| `test_window_ux.py` | 28 | 2 | 0 | 26 | 0 | `tests/tguilogic.nim`, `tests/tworkmessages.nim` |
 
 ## Detailed Breakdown by Python Test File
 
@@ -135,11 +139,11 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `AddPageTests.test_the_user_visible_wording_avoids_prerelease` | `deferred` | — | PySide6 Add page / Settings / catalog preview UX (Phase 2/3 GUI) |
 | `AddPageTests.test_moved_repository_keeps_icon_lookup_error` | `deferred` | — | PySide6 Add page / Settings / catalog preview UX (Phase 2/3 GUI) |
 | `InstallCommandsTests.test_the_commands_live_in_their_own_panel_at_the_end_of_updates` | `deferred` | — | PySide6 Add page / Settings / catalog preview UX (Phase 2/3 GUI) |
-| `InstallCommandsTests.test_refused_commands_say_not_saved_and_that_the_old_one_is_used` | `deferred` | — | PySide6 Add page / Settings / catalog preview UX (Phase 2/3 GUI) |
-| `InstallCommandsTests.test_a_saved_command_shows_saved_for_a_moment` | `deferred` | — | PySide6 Add page / Settings / catalog preview UX (Phase 2/3 GUI) |
+| `InstallCommandsTests.test_refused_commands_say_not_saved_and_that_the_old_one_is_used` | `ported` | `tests/tsettingshelpers.nim` |  |
+| `InstallCommandsTests.test_a_saved_command_shows_saved_for_a_moment` | `adapted` | `tests/tsettingshelpers.nim` | "Saved" only for a changed command; it has no expiry timer |
 | `InstallCommandsTests.test_a_command_typed_during_a_task_is_kept_and_saved_afterwards` | `deferred` | — | PySide6 Add page / Settings / catalog preview UX (Phase 2/3 GUI) |
-| `FolderAndCatalogTests.test_a_missing_folder_is_not_applied_and_says_why` | `deferred` | — | PySide6 Add page / Settings / catalog preview UX (Phase 2/3 GUI) |
-| `FolderAndCatalogTests.test_an_existing_folder_applies_on_enter_and_confirms_inline` | `deferred` | — | PySide6 Add page / Settings / catalog preview UX (Phase 2/3 GUI) |
+| `FolderAndCatalogTests.test_a_missing_folder_is_not_applied_and_says_why` | `ported` | `tests/tsettingshelpers.nim` |  |
+| `FolderAndCatalogTests.test_an_existing_folder_applies_on_enter_and_confirms_inline` | `adapted` | `tests/tsettingshelpers.nim` | Check and refusal rules; the inline note is not asserted |
 | `FolderAndCatalogTests.test_tasks_show_one_muted_line_on_the_blocked_panels` | `deferred` | — | PySide6 Add page / Settings / catalog preview UX (Phase 2/3 GUI) |
 | `FolderAndCatalogTests.test_the_import_result_is_also_shown_in_the_catalogs_panel` | `deferred` | — | PySide6 Add page / Settings / catalog preview UX (Phase 2/3 GUI) |
 | `FolderAndCatalogTests.test_update_space_used_expands_tilde_in_applied_folder` | `deferred` | — | PySide6 Add page / Settings / catalog preview UX (Phase 2/3 GUI) |
@@ -156,8 +160,8 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 
 | Test Case | Status | Nim Test File(s) | Notes |
 | --- | --- | --- | --- |
-| `EntryPointTests.test_packaged_shortcut_points_at_original_image_with_spaces` | `deferred` | — | Python/PySide6 GUI entry point and packaged shortcut startup (Phase 2/3 GUI) |
-| `EntryPointTests.test_foreign_appimage_environment_does_not_replace_development_command` | `deferred` | — | Python/PySide6 GUI entry point and packaged shortcut startup (Phase 2/3 GUI) |
+| `EntryPointTests.test_packaged_shortcut_points_at_original_image_with_spaces` | `ported` | `tests/tsettingshelpers.nim` |  |
+| `EntryPointTests.test_foreign_appimage_environment_does_not_replace_development_command` | `adapted` | `tests/tsettingshelpers.nim` | A development start uses the running binary, not python -O -m appglider |
 | `EntryPointTests.test_the_instance_lock_is_released_when_startup_fails` | `adapted` | `tests/tinstance.nim` | Single-instance lock lifecycle covered in tinstance.nim; PySide6 startup wrapper deferred |
 
 ### `test_app_page.py` (69 tests)
@@ -171,7 +175,7 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `AppPageTests.test_the_scroll_position_of_the_list_comes_back` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_choosing_a_sidebar_entry_leaves_the_page` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_the_page_follows_window_state_and_closes_when_its_app_is_removed` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_the_primary_action_follows_the_same_rules_as_the_row` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
+| `AppPageTests.test_the_primary_action_follows_the_same_rules_as_the_row` | `adapted` | `tests/tguilogic.nim` | Header button rules; the Launch button styling and channel control are not asserted |
 | `AppPageTests.test_release_channel_saves_clears_old_results_and_updates_the_row` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_a_failed_channel_save_keeps_the_old_choice` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_hold_and_pin_switches_use_the_window_actions` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
@@ -191,15 +195,15 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `AppPageTests.test_shortcut_rollback_and_uninstall_use_the_window_actions` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_rolling_back_asks_first_and_says_the_current_version_is_kept` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_removing_from_the_library_asks_first_and_returns_to_the_list` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_an_installed_app_cannot_be_removed_from_the_library` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_the_row_menu_offers_only_what_fits_the_app_state` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_a_moved_appimage_shows_as_missing_and_can_be_reinstalled_or_forgotten` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
+| `AppPageTests.test_an_installed_app_cannot_be_removed_from_the_library` | `adapted` | `tests/tguilogic.nim` | Neither the page nor the menu offers removal for an installed app |
+| `AppPageTests.test_the_row_menu_offers_only_what_fits_the_app_state` | `adapted` | `tests/tguilogic.nim` | Nim menu captions; no "Open repository" or shortcut entry |
+| `AppPageTests.test_a_moved_appimage_shows_as_missing_and_can_be_reinstalled_or_forgotten` | `adapted` | `tests/tguilogic.nim` | The Installed pill counts a missing copy; forgetting asks nothing |
 | `AppPageTests.test_the_row_menu_removes_an_uninstalled_app_from_the_library` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_manage_shows_only_the_action_that_applies` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
+| `AppPageTests.test_manage_shows_only_the_action_that_applies` | `adapted` | `tests/tguilogic.nim` | Other hints; dividers are drawn |
 | `AppPageTests.test_manage_busy_state_disables_the_visible_button` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_busy_buttons_say_why_they_wait` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_launch_waits_only_while_this_app_is_worked_on` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_forget_hint_matches_what_is_deleted` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
+| `AppPageTests.test_launch_waits_only_while_this_app_is_worked_on` | `ported` | `tests/tguilogic.nim` |  |
+| `AppPageTests.test_forget_hint_matches_what_is_deleted` | `adapted` | `tests/tguilogic.nim` | Other hint wording |
 | `AppPageTests.test_checking_label_follows_the_running_check_after_switching_apps` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_focus_moves_to_remove_when_the_focused_uninstall_button_disappears` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_versions_show_the_installed_copy_the_previous_copy_and_their_size` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
@@ -210,14 +214,14 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `AppPageTests.test_html_in_notes_never_hides_the_rest` | `ported` | `tests/tnotes.nim` |  |
 | `AppPageTests.test_a_stray_backtick_does_not_protect_tags_in_later_paragraphs` | `ported` | `tests/tnotes.nim` |  |
 | `AppPageTests.test_message_boxes_show_names_as_plain_text` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_notes_never_load_resources_and_only_web_links_open` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
+| `AppPageTests.test_notes_never_load_resources_and_only_web_links_open` | `adapted` | `tests/tguilogic.nim` | The parsed document carries no image or unsafe link; there is no resource loader |
 | `AppPageTests.test_long_notes_start_as_a_preview_and_expand_in_the_page` | `ported` | `tests/tnotes.nim` |  |
 | `AppPageTests.test_short_notes_need_no_toggle` | `ported` | `tests/tnotes.nim` |  |
 | `AppPageTests.test_the_page_needs_no_horizontal_scrolling_at_the_minimum_window_size` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_columns_stack_when_a_wide_font_leaves_too_little_room` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_up_to_date_apps_show_the_notes_of_their_current_release` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_a_running_app_shows_running_on_the_page_and_launch_says_so` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_an_available_update_outranks_running_and_keeps_one_button_width` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
+| `AppPageTests.test_up_to_date_apps_show_the_notes_of_their_current_release` | `ported` | `tests/tguilogic.nim` |  |
+| `AppPageTests.test_a_running_app_shows_running_on_the_page_and_launch_says_so` | `adapted` | `tests/tguilogic.nim` | Chip and removal hint; Launch has no "Already running" tooltip |
+| `AppPageTests.test_an_available_update_outranks_running_and_keeps_one_button_width` | `adapted` | `tests/tguilogic.nim` | Status and button label; width is layout |
 | `AppPageTests.test_changing_the_channel_starts_a_check_of_this_app` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_a_build_saved_while_up_to_date_says_the_copy_is_unchanged` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_build_save_failures_use_plain_sentences` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
@@ -228,7 +232,7 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `AppPageTests.test_saved_launch_options_say_so_under_the_field` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_failures_note_is_red_offline_is_muted_and_a_missing_file_shows_its_path` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_roll_back_is_a_link_on_the_previous_copy_line` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_a_manual_app_keeps_roll_back_in_manage_with_its_own_hints` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
+| `AppPageTests.test_a_manual_app_keeps_roll_back_in_manage_with_its_own_hints` | `adapted` | `tests/tguilogic.nim` | Other hint wording |
 | `AppPageTests.test_the_helpers_format_dates_sizes_versions_and_links` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_the_result_of_a_check_arrives_in_the_labels` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `ControlTests.test_a_switch_toggles_with_space_and_the_mouse_and_paints_in_both_states` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
@@ -285,11 +289,11 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `DownloadTests.test_a_cancelled_download_does_not_start` | `ported` | `tests/thttp.nim`, `tests/tcatalogfile.nim` |  |
 | `DownloadTests.test_an_untrusted_address_is_refused` | `ported` | `tests/thttp.nim`, `tests/tcatalogfile.nim` |  |
 | `AddressRowTests.test_the_row_has_a_named_field_and_a_button_that_waits_for_text` | `deferred` | — | PySide6 catalog address input row widget (Phase 2/3 GUI) |
-| `AddressRowTests.test_an_address_downloads_previews_and_adds_the_apps` | `deferred` | — | PySide6 catalog address input row widget (Phase 2/3 GUI) |
+| `AddressRowTests.test_an_address_downloads_previews_and_adds_the_apps` | `adapted` | `tests/tworkmessages.nim` | Fetch, parse and import; the note names the catalog |
 | `AddressRowTests.test_the_field_and_buttons_wait_while_downloading` | `deferred` | — | PySide6 catalog address input row widget (Phase 2/3 GUI) |
-| `AddressRowTests.test_an_invalid_address_shows_an_error_and_makes_no_request` | `deferred` | — | PySide6 catalog address input row widget (Phase 2/3 GUI) |
-| `AddressRowTests.test_a_missing_file_shows_the_error` | `deferred` | — | PySide6 catalog address input row widget (Phase 2/3 GUI) |
-| `AddressRowTests.test_a_file_that_is_not_a_catalog_shows_the_error` | `deferred` | — | PySide6 catalog address input row widget (Phase 2/3 GUI) |
+| `AddressRowTests.test_an_invalid_address_shows_an_error_and_makes_no_request` | `adapted` | `tests/tworkmessages.nim` | The address is refused before any request; the window shows the reason without a prefix |
+| `AddressRowTests.test_a_missing_file_shows_the_error` | `adapted` | `tests/tworkmessages.nim` | Reads "Cannot fetch apps.toml: …" |
+| `AddressRowTests.test_a_file_that_is_not_a_catalog_shows_the_error` | `adapted` | `tests/tworkmessages.nim` | Reads "Cannot fetch apps.toml: …" |
 | `AddressRowTests.test_nothing_starts_while_the_window_is_busy` | `deferred` | — | PySide6 catalog address input row widget (Phase 2/3 GUI) |
 
 ### `test_catalog_import.py` (10 tests)
@@ -406,7 +410,7 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `GitHubTextTests.test_rate_limit_rounds_minutes_up_and_reassures` | `ported` | `tests/thttp.nim` |  |
 | `GitHubTextTests.test_server_errors_blame_github_and_suggest_waiting` | `ported` | `tests/thttp.nim` |  |
 | `GitHubTextTests.test_unreachable_keeps_its_old_text` | `ported` | `tests/thttp.nim` |  |
-| `UpdateAllMessageTests.test_plural_and_empty_results` | `deferred` | — | UI summary wording for Update All dialog (Phase 2/3 GUI) |
+| `UpdateAllMessageTests.test_plural_and_empty_results` | `adapted` | `tests/tworkmessages.nim` | Nothing to do reads "All apps are up to date."; one failure shows its own text |
 | `UpdateAllMessageTests.test_a_stop_reason_comes_first` | `deferred` | — | UI summary wording for Update All dialog (Phase 2/3 GUI) |
 | `NetworkErrorTests.test_connection_failures_say_github_could_not_be_reached` | `ported` | `tests/thttp.nim` |  |
 | `NetworkErrorTests.test_own_messages_without_an_errno_are_kept` | `ported` | `tests/thttp.nim` |  |
@@ -422,8 +426,8 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `IdentifyAfterAddTests.test_the_real_details_are_read_from_the_placed_copy_when_asked` | `ported` | `tests/tmanual.nim` |  |
 | `IdentifyAfterAddTests.test_a_name_the_user_edited_is_kept_and_nothing_is_read_unasked` | `ported` | `tests/tmanual.nim` |  |
 | `IdentifyAfterAddTests.test_replace_reads_the_version_from_the_placed_copy` | `ported` | `tests/tmanual.nim` |  |
-| `NoteTests.test_the_fallback_note_is_shown_and_the_read_happens_on_add` | `deferred` | — | PySide6 Add/Replace fallback note UI wiring (Phase 2/3 GUI) |
-| `NoteTests.test_no_note_when_the_details_were_read` | `deferred` | — | PySide6 Add/Replace fallback note UI wiring (Phase 2/3 GUI) |
+| `NoteTests.test_the_fallback_note_is_shown_and_the_read_happens_on_add` | `adapted` | `tests/tguilogic.nim` | Note and identify flag for a picked file; the add job wiring is not run |
+| `NoteTests.test_no_note_when_the_details_were_read` | `adapted` | `tests/tguilogic.nim` | A plain "will copy this file" note; the add job wiring is not run |
 | `NoteTests.test_the_add_receives_the_tasks_cancel_event` | `deferred` | — | PySide6 Add/Replace fallback note UI wiring (Phase 2/3 GUI) |
 | `NoteTests.test_replace_passes_cancel_and_identify_for_a_fallback_file` | `deferred` | — | PySide6 Add/Replace fallback note UI wiring (Phase 2/3 GUI) |
 | `SelfUpdateFailureTests.test_a_failed_self_update_download_shows_a_warning_dialog` | `deferred` | — | PySide6 self-update warning dialog (Phase 2/3 GUI) |
@@ -453,38 +457,38 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `LibraryTests.test_start_with_my_desktop_switch_reflects_and_changes_the_entry` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_start_with_my_desktop_reverts_and_explains_an_error` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_no_tray_host_keeps_normal_close_behaviour` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_tray_menu_launches_only_managed_apps_and_shows_update_count` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_tray_menu_launches_only_managed_apps_and_shows_update_count` | `adapted` | `tests/tguilogic.nim` | Captions, tooltip and enablement; activating a tray item is not run |
 | `LibraryTests.test_an_ampersand_in_an_app_name_shows_in_the_tray_menu` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_tray_icon_gets_an_update_badge_only_while_updates_wait` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_tray_icon_gets_an_update_badge_only_while_updates_wait` | `adapted` | `tests/tguilogic.nim` | The badge decision and tooltip; icon images are not compared |
 | `LibraryTests.test_background_checks_are_cheap_and_explicit_details_checks_are_full` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_the_details_check_is_a_full_check` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_apps_are_in_name_order_without_a_saved_order_and_there_is_no_sort_box` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_apps_are_in_name_order_without_a_saved_order_and_there_is_no_sort_box` | `adapted` | `tests/tguilogic.nim` | Order only; the Sort A–Z button is not asserted |
 | `LibraryTests.test_apps_without_a_place_in_the_saved_order_come_last` | `ported` | `tests/tappstatus.nim` |  |
 | `LibraryTests.test_sort_alphabetically_asks_first_and_keeps_pinned_apps_on_top` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_library_options_are_disabled_with_fewer_than_two_apps` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_a_legacy_sort_choice_becomes_the_order_it_showed` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_a_legacy_sort_choice_keeps_an_existing_order_and_is_removed` | `ported` | `tests/tpreferences.nim` |  |
 | `LibraryTests.test_nothing_is_written_when_there_is_no_legacy_sort` | `ported` | `tests/tpreferences.nim` |  |
-| `LibraryTests.test_pinned_apps_come_first_in_every_order_and_persist` | `ported` | `tests/tappstatus.nim`, `tests/tpreferences.nim` |  |
-| `LibraryTests.test_pinning_still_works_with_search_and_the_tray_menu_follows_the_order` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_pinned_apps_come_first_in_every_order_and_persist` | `ported` | `tests/tappstatus.nim`, `tests/tpreferences.nim`, `tests/tguilogic.nim` |  |
+| `LibraryTests.test_pinning_still_works_with_search_and_the_tray_menu_follows_the_order` | `ported` | `tests/tguilogic.nim` |  |
 | `LibraryTests.test_unreadable_pinned_and_order_settings_are_ignored` | `ported` | `tests/tpreferences.nim` |  |
-| `LibraryTests.test_row_chip_states_follow_the_status_table` | `ported` | `tests/tappstatus.nim` |  |
-| `LibraryTests.test_install_shows_a_busy_chip_on_that_row_only` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_moving_a_row_saves_a_custom_order` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_custom_order_keeps_pinned_apps_above_unpinned_ones` | `ported` | `tests/tappstatus.nim` |  |
+| `LibraryTests.test_row_chip_states_follow_the_status_table` | `ported` | `tests/tappstatus.nim`, `tests/tguilogic.nim` |  |
+| `LibraryTests.test_install_shows_a_busy_chip_on_that_row_only` | `ported` | `tests/tguilogic.nim` |  |
+| `LibraryTests.test_moving_a_row_saves_a_custom_order` | `adapted` | `tests/tguilogic.nim` | Move up/down on an end row stays in the menu and does nothing |
+| `LibraryTests.test_custom_order_keeps_pinned_apps_above_unpinned_ones` | `ported` | `tests/tappstatus.nim`, `tests/tguilogic.nim` |  |
 | `LibraryTests.test_installed_filter_reorders_and_keeps_hidden_apps_in_place` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_installed_filter_drop_before_a_row_and_at_the_end` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_installed_filter_reordering_stays_inside_the_pinned_group` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_dropping_a_row_reorders_the_list_and_shows_a_drop_line` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_dropping_below_the_last_row_and_across_the_pin_boundary_is_clamped` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_installed_filter_drop_before_a_row_and_at_the_end` | `adapted` | `tests/tguilogic.nim` | A drag lands on a row (dragging up goes before it, down after it), not on an insertion index |
+| `LibraryTests.test_installed_filter_reordering_stays_inside_the_pinned_group` | `ported` | `tests/tguilogic.nim` |  |
+| `LibraryTests.test_dropping_a_row_reorders_the_list_and_shows_a_drop_line` | `adapted` | `tests/tguilogic.nim` | Resulting order only; the drop line is drawn |
+| `LibraryTests.test_dropping_below_the_last_row_and_across_the_pin_boundary_is_clamped` | `ported` | `tests/tguilogic.nim` |  |
 | `LibraryTests.test_drag_handle_shows_when_reordering_works_and_only_it_starts_a_drag` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_reordering_is_disabled_while_searching_and_on_updates` | `ported` | `tests/tappstatus.nim` |  |
-| `LibraryTests.test_tray_installed_apps_follow_the_custom_order` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_held_update_is_hidden_until_released` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_reordering_is_disabled_while_searching_and_on_updates` | `ported` | `tests/tappstatus.nim`, `tests/tguilogic.nim` |  |
+| `LibraryTests.test_tray_installed_apps_follow_the_custom_order` | `ported` | `tests/tguilogic.nim` |  |
+| `LibraryTests.test_held_update_is_hidden_until_released` | `adapted` | `tests/tguilogic.nim` | Menu reads "Resume updates" / "Hold updates" |
 | `LibraryTests.test_hold_is_disabled_while_busy_and_details_show_it` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_update_notifications_are_opt_in_and_sent_once_per_new_version` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_update_notifications_are_opt_in_and_sent_once_per_new_version` | `adapted` | `tests/tworkmessages.nim` | Other wording; announced versions are not forgotten when nothing waits |
 | `LibraryTests.test_notifications_stay_quiet_when_the_user_can_already_see_the_window_or_no_tray` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_several_updates_are_combined_into_one_message` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_several_updates_are_combined_into_one_message` | `adapted` | `tests/tworkmessages.nim` | The message gives the count, not the app names |
 | `LibraryTests.test_only_scheduled_checks_notify_and_a_notification_click_opens_the_window` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_checks_that_could_not_reach_github_retry_with_longer_waits` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_a_background_self_check_failure_retries_and_notifications_wait` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
@@ -492,7 +496,7 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `LibraryTests.test_update_check_interval_defaults_to_six_hours_and_saves` | `ported` | `tests/tpreferences.nim` |  |
 | `LibraryTests.test_general_settings_persist_in_one_section_across_restarts` | `ported` | `tests/tpreferences.nim` |  |
 | `LibraryTests.test_scheduled_checks_run_only_when_idle_with_apps_and_enough_quota` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_quota_low_needs_a_known_low_unexpired_report` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_quota_low_needs_a_known_low_unexpired_report` | `ported` | `tests/tguilogic.nim` |  |
 | `LibraryTests.test_hiding_keeps_download_running_and_quit_can_cancel_safely` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_quit_still_closes_when_the_task_ends_during_the_question` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_quitting_during_a_file_copy_asks_and_waits_for_it` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
@@ -500,14 +504,14 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `LibraryTests.test_a_scan_reads_the_library_records_once` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_actions_for_an_app_that_has_gone_do_nothing` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_catalog_icons_and_install_actions` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_search_by_name_description_repository_and_clear` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_search_by_name_description_repository_and_clear` | `ported` | `tests/tguilogic.nim` |  |
 | `LibraryTests.test_typing_a_search_refreshes_once_after_a_pause` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_empty_filters_and_return_to_library` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_empty_filters_and_return_to_library` | `adapted` | `tests/tguilogic.nim` | Other empty-list sentences; Updates with nothing installed says all apps are up to date; no check button there |
 | `LibraryTests.test_a_closed_updates_banner_returns_only_for_something_new` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_updates_banner_badge_and_review_switch_views` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_installed_filter_counts_and_hides_other_apps` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_installed_filter_counts_and_hides_other_apps` | `adapted` | `tests/tguilogic.nim` | Pill reads "Installed 1"; an unknown view name is not an error |
 | `LibraryTests.test_sidebar_status_block_opens_the_update_settings` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_update_count_and_versions_are_visible_before_selecting_updates` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_update_count_and_versions_are_visible_before_selecting_updates` | `ported` | `tests/tguilogic.nim` |  |
 | `LibraryTests.test_rows_fill_the_list_without_overlap_and_survive_filtering` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_row_controls_stay_in_one_line_at_narrow_and_wide_widths` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_clicking_name_opens_the_app_page` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
@@ -526,28 +530,28 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `LibraryTests.test_a_failed_page_check_keeps_cached_versions_and_allows_retry` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_queued_background_check_skips_an_app_that_was_uninstalled` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_unrecognised_entries_can_be_reviewed_kept_or_forgotten` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_release_checks_overlap_only_when_quota_is_plentiful` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_release_checks_overlap_only_when_quota_is_plentiful` | `adapted` | `tests/tguilogic.nim` | Number of check workers (up to four) instead of Qt pool tasks |
 | `LibraryTests.test_a_forced_check_does_not_force_checks_added_afterwards` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_a_row_shows_its_result_while_other_checks_still_run` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_refresh_only_checks_installed_apps_and_respects_release_preferences` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_card_preference_changes_offers_and_count_without_installing` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_refresh_only_checks_installed_apps_and_respects_release_preferences` | `adapted` | `tests/tguilogic.nim` | Targets and row results; force flags and controls not asserted |
+| `LibraryTests.test_card_preference_changes_offers_and_count_without_installing` | `ported` | `tests/tguilogic.nim` |  |
 | `LibraryTests.test_preferred_window_size_is_limited_to_the_screen` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_window_size_is_remembered_between_launches` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_failed_refresh_retains_badges_and_shows_last_checked_without_dialog` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_install_rechecks_an_uninstalled_app_after_a_cached_preview_failure` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_window_size_is_remembered_between_launches` | `adapted` | `tests/tsettingshelpers.nim` | Saved as "width,height" under window/nim-rect, limited to the minimum size |
+| `LibraryTests.test_failed_refresh_retains_badges_and_shows_last_checked_without_dialog` | `ported` | `tests/tguilogic.nim` |  |
+| `LibraryTests.test_install_rechecks_an_uninstalled_app_after_a_cached_preview_failure` | `adapted` | `tests/tguilogic.nim` | No cached release is reused; the install itself is not run |
 | `LibraryTests.test_closing_cancels_background_refresh_without_installation_prompt` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_managed_appimage_gets_launch_action_and_installed_filter` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_legacy_external_link_does_not_appear_as_installed_or_updatable` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_managed_appimage_gets_launch_action_and_installed_filter` | `adapted` | `tests/tguilogic.nim` | Row, filter and menu; launching and shortcut repair are library tests |
+| `LibraryTests.test_legacy_external_link_does_not_appear_as_installed_or_updatable` | `ported` | `tests/tguilogic.nim` |  |
 | `LibraryTests.test_install_update_and_rollback_through_background_ui` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_update_all_counts_only_apps_that_were_really_updated` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_update_all_stops_once_on_a_rate_limit` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_update_all_counts_only_apps_that_were_really_updated` | `adapted` | `tests/tworkmessages.nim` | Nothing updated reads "All apps are up to date." |
+| `LibraryTests.test_update_all_stops_once_on_a_rate_limit` | `adapted` | `tests/tworkmessages.nim` | One result line; no "Update all stopped" dialog |
 | `LibraryTests.test_update_all_names_a_failed_app_and_goes_on_with_the_rest` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_busy_includes_a_file_copy_on_the_add_page` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_an_app_being_worked_on_is_not_launched` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_pinning_past_the_limit_says_so_and_resets_the_switch` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_update_all_skips_a_running_app_and_goes_on_with_the_rest` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_a_check_from_the_tray_reports_to_a_hidden_window` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_the_tray_check_item_reads_checking_while_a_check_runs` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_the_tray_check_item_reads_checking_while_a_check_runs` | `ported` | `tests/tguilogic.nim` |  |
 | `LibraryTests.test_a_finished_task_tells_a_hidden_window_through_the_tray` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_a_scheduled_notification_waits_for_a_running_task` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_rollback_and_remove_hide_cancel_but_other_tasks_keep_it` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
@@ -556,20 +560,20 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `LibraryTests.test_update_all_shows_each_app_as_it_finishes` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_busy_state_cancellation_and_launch_stays_available` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_failed_assertion_cleans_up_without_an_interactive_dialog` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_a_folder_inside_appimagelaunchers_own_shows_a_warning` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_invalid_folder_shows_an_inline_error_and_keeps_the_previous_one` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_folder_and_catalog_changes_wait_for_a_running_task` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_a_folder_inside_appimagelaunchers_own_shows_a_warning` | `ported` | `tests/tsettingshelpers.nim` |  |
+| `LibraryTests.test_invalid_folder_shows_an_inline_error_and_keeps_the_previous_one` | `adapted` | `tests/tsettingshelpers.nim` | The folder check and its sentences; the inline label is not asserted |
+| `LibraryTests.test_folder_and_catalog_changes_wait_for_a_running_task` | `adapted` | `tests/tsettingshelpers.nim` | Applying a folder is refused with a sentence; controls stay enabled |
 | `LibraryTests.test_browse_applies_a_valid_choice_at_once` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_storage_space_used_empty_library` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_storage_space_used_order_and_sizes_with_rollback` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_storage_space_used_empty_library` | `adapted` | `tests/tsettingshelpers.nim` | Measurement only; an empty total formats as "0 B" |
+| `LibraryTests.test_storage_space_used_order_and_sizes_with_rollback` | `adapted` | `tests/tsettingshelpers.nim` | Measured sizes and order; chart widgets and labels not asserted |
 | `LibraryTests.test_about_shows_the_version_and_licence_and_each_link_opens_its_page` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_legacy_section_numbers_still_open_the_matching_section` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_footer_version_opens_about_and_settings_sections_are_accessible` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_github_status_shows_in_the_sidebar_without_network_requests` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_row_chip_describes_the_release_and_beta_waits_for_stable` | `ported` | `tests/tappstatus.nim` |  |
-| `LibraryTests.test_preview_update_row_shows_the_update_and_installed_version` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_preview_update_row_shows_the_update_and_installed_version` | `adapted` | `tests/tguilogic.nim` | No "Preview version" tooltip on the version column; row labels not scanned |
 | `LibraryTests.test_preview_only_installation_waits_after_disabling_previews` | `ported` | `tests/tappstatus.nim` |  |
-| `LibraryTests.test_scan_keeps_newer_channel_information_when_catalog_timestamp_is_equal` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_scan_keeps_newer_channel_information_when_catalog_timestamp_is_equal` | `ported` | `tests/tguilogic.nim` |  |
 | `LibraryTests.test_close_to_tray_setting_can_be_disabled` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 
 ### `test_icon_picker.py` (6 tests)
@@ -642,8 +646,8 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `RunningTests.test_the_last_line_of_long_output_is_kept` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
 | `RunningTests.test_progress_names_the_commands` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
 | `CommandProblemTests.test_each_command_problem_is_explained` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
-| `WindowTests.test_an_after_install_warning_reaches_the_footer_and_a_dialog` | `deferred` | — | PySide6 install command UI dialogs (Phase 2/3 GUI) |
-| `WindowTests.test_update_all_continues_after_a_before_failure_on_one_app` | `deferred` | — | PySide6 install command UI dialogs (Phase 2/3 GUI) |
+| `WindowTests.test_an_after_install_warning_reaches_the_footer_and_a_dialog` | `adapted` | `tests/tworkmessages.nim` | Result line only; no dialog |
+| `WindowTests.test_update_all_continues_after_a_before_failure_on_one_app` | `adapted` | `tests/tworkmessages.nim` | The one failure is in the result line; no dialog |
 
 ### `test_install_fixes.py` (14 tests)
 
@@ -839,8 +843,8 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `ManualGuiTests.test_the_inspect_button_becomes_cancel_while_a_repository_is_checked` | `deferred` | — | PySide6 manual app UI flows (Phase 2/3 GUI) |
 | `ManualGuiTests.test_a_manual_app_page_keeps_one_column_stretch_in_either_direction` | `deferred` | — | PySide6 manual app UI flows (Phase 2/3 GUI) |
 | `ManualGuiTests.test_a_bad_or_duplicate_file_shows_a_plain_message` | `deferred` | — | PySide6 manual app UI flows (Phase 2/3 GUI) |
-| `ManualGuiTests.test_row_and_app_page_for_a_manual_app` | `deferred` | — | PySide6 manual app UI flows (Phase 2/3 GUI) |
-| `ManualGuiTests.test_update_all_and_release_refresh_skip_manual_apps` | `deferred` | — | PySide6 manual app UI flows (Phase 2/3 GUI) |
+| `ManualGuiTests.test_row_and_app_page_for_a_manual_app` | `adapted` | `tests/tguilogic.nim` | Row, menu and check targets; App page panels are layout |
+| `ManualGuiTests.test_update_all_and_release_refresh_skip_manual_apps` | `ported` | `tests/tguilogic.nim` |  |
 | `ManualGuiTests.test_replace_from_the_app_page_runs_as_a_task_and_keeps_rollback` | `deferred` | — | PySide6 manual app UI flows (Phase 2/3 GUI) |
 | `ManualGuiTests.test_uninstall_drops_a_manual_app` | `deferred` | — | PySide6 manual app UI flows (Phase 2/3 GUI) |
 
@@ -858,18 +862,18 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `PlaceTests.test_too_little_space_is_refused` | `ported` | `tests/tplace.nim` |  |
 | `OwnRepositoryTests.test_the_library_refuses_it_in_any_case` | `ported` | `tests/tmoves.nim` |  |
 | `OwnRepositoryTests.test_a_catalog_import_skips_it` | `ported` | `tests/tmoves.nim` |  |
-| `OwnRepositoryTests.test_the_add_page_says_why_before_any_lookup` | `deferred` | — | PySide6 Add page validation message (Phase 2/3 GUI) |
+| `OwnRepositoryTests.test_the_add_page_says_why_before_any_lookup` | `ported` | `tests/tguilogic.nim` |  |
 | `OwnRepositoryTests.test_a_repository_that_moved_to_it_is_refused_too` | `ported` | `tests/tmoves.nim` |  |
-| `MoveSelfTests.test_the_action_shows_only_for_a_packaged_image_outside_the_folder` | `deferred` | — | PySide6 move-self Settings action and confirmation dialog (Phase 2/3 GUI) |
-| `MoveSelfTests.test_changing_the_folder_updates_the_action` | `deferred` | — | PySide6 move-self Settings action and confirmation dialog (Phase 2/3 GUI) |
+| `MoveSelfTests.test_the_action_shows_only_for_a_packaged_image_outside_the_folder` | `ported` | `tests/tsettingshelpers.nim` |  |
+| `MoveSelfTests.test_changing_the_folder_updates_the_action` | `adapted` | `tests/tsettingshelpers.nim` | The rule behind the row; the row itself is not asserted |
 | `MoveSelfTests.test_moving_applies_a_typed_folder_before_checking_move_source` | `deferred` | — | PySide6 move-self Settings action and confirmation dialog (Phase 2/3 GUI) |
-| `MoveSelfTests.test_moving_asks_first_and_says_what_will_happen` | `deferred` | — | PySide6 move-self Settings action and confirmation dialog (Phase 2/3 GUI) |
-| `MoveSelfTests.test_moving_copies_records_and_starts_the_copy` | `deferred` | — | PySide6 move-self Settings action and confirmation dialog (Phase 2/3 GUI) |
-| `MoveSelfTests.test_moving_replaces_an_older_copy_already_in_the_folder` | `deferred` | — | PySide6 move-self Settings action and confirmation dialog (Phase 2/3 GUI) |
-| `MoveSelfTests.test_cancelling_the_move_changes_nothing_and_does_not_restart` | `deferred` | — | PySide6 move-self Settings action and confirmation dialog (Phase 2/3 GUI) |
+| `MoveSelfTests.test_moving_asks_first_and_says_what_will_happen` | `ported` | `tests/tsettingshelpers.nim` |  |
+| `MoveSelfTests.test_moving_copies_records_and_starts_the_copy` | `adapted` | `tests/tsettingshelpers.nim` | Copy and record; starting the copy is tested apart |
+| `MoveSelfTests.test_moving_replaces_an_older_copy_already_in_the_folder` | `ported` | `tests/tsettingshelpers.nim` |  |
+| `MoveSelfTests.test_cancelling_the_move_changes_nothing_and_does_not_restart` | `ported` | `tests/tsettingshelpers.nim` |  |
 | `MoveSelfTests.test_moving_while_an_update_check_runs_says_to_wait` | `deferred` | — | PySide6 move-self Settings action and confirmation dialog (Phase 2/3 GUI) |
-| `MoveSelfTests.test_a_running_copy_in_the_folder_is_not_replaced` | `deferred` | — | PySide6 move-self Settings action and confirmation dialog (Phase 2/3 GUI) |
-| `MoveSelfTests.test_a_refused_move_says_so_in_plain_text_and_does_not_restart` | `deferred` | — | PySide6 move-self Settings action and confirmation dialog (Phase 2/3 GUI) |
+| `MoveSelfTests.test_a_running_copy_in_the_folder_is_not_replaced` | `ported` | `tests/tsettingshelpers.nim` |  |
+| `MoveSelfTests.test_a_refused_move_says_so_in_plain_text_and_does_not_restart` | `adapted` | `tests/tsettingshelpers.nim` | The copy fails with the reason; the message box is not asserted |
 | `MoveSelfTests.test_the_new_copy_removes_the_old_file_from_the_other_folder` | `ported` | `tests/tselfupdate.nim` |  |
 | `MoveSelfTests.test_a_file_in_another_folder_is_still_kept_after_an_update` | `ported` | `tests/tselfupdate.nim` |  |
 
@@ -886,7 +890,7 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `LibraryMoveTests.test_moving_onto_a_repository_already_listed_is_refused` | `ported` | `tests/tmoves.nim` |  |
 | `LibraryMoveTests.test_following_moves_runs_again_with_the_new_address` | `ported` | `tests/tmoves.nim` |  |
 | `LibraryMoveTests.test_a_saved_id_must_look_like_one_appglider_gives` | `ported` | `tests/tmoves.nim` |  |
-| `WindowMoveTests.test_installing_a_moved_app_records_the_new_address_and_says_so` | `deferred` | — | PySide6 repository move notification UI (Phase 2/3 GUI) |
+| `WindowMoveTests.test_installing_a_moved_app_records_the_new_address_and_says_so` | `adapted` | `tests/tworkmessages.nim` | Reads "Installed … to v…" followed by the move sentence |
 | `WindowMoveTests.test_adding_by_the_old_address_adds_the_new_one` | `deferred` | — | PySide6 repository move notification UI (Phase 2/3 GUI) |
 
 ### `test_polish.py` (20 tests)
@@ -902,14 +906,14 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `PolishTests.test_tab_visits_the_toolbar_before_the_rows` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
 | `PolishTests.test_every_control_on_every_page_has_an_accessible_name` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
 | `PolishTests.test_the_tray_menu_and_window_use_the_check_for_updates_wording` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
-| `PolishTests.test_unwritable_folder_is_refused` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
+| `PolishTests.test_unwritable_folder_is_refused` | `ported` | `tests/tsettingshelpers.nim` |  |
 | `PolishTests.test_busy_resets_an_unapplied_folder_edit` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
 | `PolishTests.test_busy_hides_folder_error_when_resetting_an_invalid_edit` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
-| `PolishTests.test_command_rows_save_and_apply` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
-| `PolishTests.test_invalid_command_shows_the_problem_and_keeps_the_old_one` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
+| `PolishTests.test_command_rows_save_and_apply` | `ported` | `tests/tsettingshelpers.nim` |  |
+| `PolishTests.test_invalid_command_shows_the_problem_and_keeps_the_old_one` | `ported` | `tests/tsettingshelpers.nim` |  |
 | `PolishTests.test_command_rows_wait_for_a_running_task` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
-| `PolishTests.test_saved_commands_apply_at_startup` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
-| `PolishTests.test_install_commands_helper_ignores_bad_values` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
+| `PolishTests.test_saved_commands_apply_at_startup` | `adapted` | `tests/tsettingshelpers.nim` | The library gets them in bootstrap.openLibrary; the Settings field is not asserted |
+| `PolishTests.test_install_commands_helper_ignores_bad_values` | `ported` | `tests/tsettingshelpers.nim` |  |
 | `PolishTests.test_move_waits_for_the_update_check` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
 | `StylesheetPathTests.test_cache_path_with_space_and_apostrophe_keeps_the_stylesheet` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
 | `StylesheetPathTests.test_glyph_path_handles_empty_or_unwritable_cache_dir` | `deferred` | — | PySide6 window polish, keyboard, accessibility and stylesheet (Phase 2/3 GUI) |
@@ -1036,12 +1040,12 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `CatalogTests.test_a_record_whose_file_was_moved_away_does_not_block_removal` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
 | `CatalogTests.test_only_a_missing_copy_can_be_forgotten` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
 | `CatalogTests.test_custom_filename_matching_is_separate_from_storage_id` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
-| `RepositoryGuiTests.test_import_previews_then_adds_and_cancel_adds_nothing` | `deferred` | — | PySide6 custom repository dialog and list UI (Phase 2/3 GUI) |
-| `RepositoryGuiTests.test_import_reports_unusable_files_without_changing_the_library` | `deferred` | — | PySide6 custom repository dialog and list UI (Phase 2/3 GUI) |
-| `RepositoryGuiTests.test_preview_with_nothing_new_cannot_be_accepted` | `deferred` | — | PySide6 custom repository dialog and list UI (Phase 2/3 GUI) |
-| `RepositoryGuiTests.test_export_writes_a_catalog_that_imports_back` | `deferred` | — | PySide6 custom repository dialog and list UI (Phase 2/3 GUI) |
+| `RepositoryGuiTests.test_import_previews_then_adds_and_cancel_adds_nothing` | `adapted` | `tests/tworkmessages.nim` | A yes/no question listing new entries and counts; no per-entry skip reasons or descriptions |
+| `RepositoryGuiTests.test_import_reports_unusable_files_without_changing_the_library` | `ported` | `tests/tworkmessages.nim` |  |
+| `RepositoryGuiTests.test_preview_with_nothing_new_cannot_be_accepted` | `adapted` | `tests/tworkmessages.nim` | No preview is shown, only the "Nothing new" note |
+| `RepositoryGuiTests.test_export_writes_a_catalog_that_imports_back` | `adapted` | `tests/tsettingshelpers.nim` | ".toml" is added to a chosen name without it |
 | `RepositoryGuiTests.test_imported_text_is_shown_as_plain_text` | `deferred` | — | PySide6 custom repository dialog and list UI (Phase 2/3 GUI) |
-| `RepositoryGuiTests.test_the_example_catalog_button_previews_then_adds_the_example_apps` | `deferred` | — | PySide6 custom repository dialog and list UI (Phase 2/3 GUI) |
+| `RepositoryGuiTests.test_the_example_catalog_button_previews_then_adds_the_example_apps` | `adapted` | `tests/tworkmessages.nim` | Yes/no question; nothing new is a note |
 | `RepositoryGuiTests.test_catalog_actions_are_disabled_while_a_task_runs` | `deferred` | — | PySide6 custom repository dialog and list UI (Phase 2/3 GUI) |
 | `RepositoryGuiTests.test_the_add_flow_is_a_page_in_the_main_window_and_opens_the_new_app` | `deferred` | — | PySide6 custom repository dialog and list UI (Phase 2/3 GUI) |
 | `RepositoryGuiTests.test_leaving_the_add_page_discards_it` | `deferred` | — | PySide6 custom repository dialog and list UI (Phase 2/3 GUI) |
@@ -1126,12 +1130,12 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `WindowTests.test_nothing_shows_before_a_check` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_a_newer_release_shows_the_banner_above_the_updates_banner` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_banner_also_shows_on_the_updates_page_and_keeps_the_original_tag` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
-| `WindowTests.test_without_an_appimage_the_button_opens_the_releases_page` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
-| `WindowTests.test_an_image_in_a_folder_that_cannot_be_written_gets_the_releases_button` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
+| `WindowTests.test_without_an_appimage_the_button_opens_the_releases_page` | `adapted` | `tests/tguilogic.nim` | Button label, hint and address; opening the browser is not run |
+| `WindowTests.test_an_image_in_a_folder_that_cannot_be_written_gets_the_releases_button` | `ported` | `tests/tguilogic.nim` |  |
 | `WindowTests.test_a_closed_banner_returns_for_a_newer_version_or_a_check_now` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_banner_goes_away_when_no_newer_release_remains` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
-| `WindowTests.test_it_is_not_an_app_and_is_not_counted_as_an_update` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
-| `WindowTests.test_alone_it_adds_no_count_but_does_light_the_tray_badge` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
+| `WindowTests.test_it_is_not_an_app_and_is_not_counted_as_an_update` | `adapted` | `tests/tguilogic.nim` | Counts and tray tooltip only |
+| `WindowTests.test_alone_it_adds_no_count_but_does_light_the_tray_badge` | `adapted` | `tests/tguilogic.nim` | The tray tooltip does not name the AppGlider version |
 | `WindowTests.test_hint_states` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_background_failures_stay_silent` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_check_now_is_disabled_while_checking_and_never_runs_twice` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
@@ -1148,18 +1152,18 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `WindowTests.test_app_notifications_keep_their_own_entries` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_an_unchecked_session_keeps_the_announcement_it_remembers` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_updating_downloads_next_to_the_running_image_and_becomes_ready` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
-| `WindowTests.test_an_existing_login_entry_follows_the_update` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
-| `WindowTests.test_a_foreign_login_entry_is_left_alone` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
-| `WindowTests.test_a_foreign_menu_entry_is_left_alone_and_the_update_still_completes` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
+| `WindowTests.test_an_existing_login_entry_follows_the_update` | `ported` | `tests/tsettingshelpers.nim` |  |
+| `WindowTests.test_a_foreign_login_entry_is_left_alone` | `ported` | `tests/tsettingshelpers.nim` |  |
+| `WindowTests.test_a_foreign_menu_entry_is_left_alone_and_the_update_still_completes` | `adapted` | `tests/tsettingshelpers.nim` | The warning is returned; after a download the window does not show it |
 | `WindowTests.test_a_failed_update_changes_nothing_and_keeps_the_banner` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_a_cancelled_update_leaves_nothing_and_can_be_tried_again` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_the_download_shows_progress_in_the_footer` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_without_a_replaceable_image_the_button_only_opens_the_page` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_the_banner_button_is_disabled_while_any_task_runs` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_restart_now_waits_for_an_update_check_and_says_why` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
-| `WindowTests.test_restart_now_starts_the_new_image_waiting_for_the_lock_then_quits` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
-| `WindowTests.test_restart_now_starts_a_real_detached_process` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
-| `WindowTests.test_restart_now_stays_running_when_the_new_image_cannot_start` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
+| `WindowTests.test_restart_now_starts_the_new_image_waiting_for_the_lock_then_quits` | `adapted` | `tests/tsettingshelpers.nim` | Arguments, folder and environment seen by a real child; quitting is not run |
+| `WindowTests.test_restart_now_starts_a_real_detached_process` | `ported` | `tests/tsettingshelpers.nim` |  |
+| `WindowTests.test_restart_now_stays_running_when_the_new_image_cannot_start` | `adapted` | `tests/tsettingshelpers.nim` | Starting raises, which the window reports instead of quitting |
 | `WindowTests.test_restart_now_refuses_a_file_that_is_gone_or_not_an_appimage` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_restart_now_refuses_while_a_task_or_a_release_check_runs` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
 | `WindowTests.test_running_the_old_file_again_shows_the_ready_banner_not_a_download` | `deferred` | — | PySide6 self-update banner, Settings, About and tray UI (Phase 2/3 GUI) |
@@ -1183,13 +1187,13 @@ Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipp
 | `UninstallTests.test_each_answer_to_the_uninstall_question` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `UninstallTests.test_a_running_app_offers_force_close_before_asking` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `UninstallTests.test_forgetting_a_missing_copy_can_also_remove_the_card` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
-| `UninstallTests.test_the_menu_offers_exactly_one_way_out_for_each_state` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
+| `UninstallTests.test_the_menu_offers_exactly_one_way_out_for_each_state` | `ported` | `tests/tguilogic.nim` |  |
 | `UninstallTests.test_remove_from_library_is_refused_for_a_missing_copy` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `RollbackTests.test_rollback_holds_the_restored_version_when_ticked` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `RollbackTests.test_rollback_without_the_tick_sets_no_hold` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `MessageTests.test_update_all_summary_names_what_was_skipped` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `MessageTests.test_a_day_other_than_today_is_named` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
-| `MessageTests.test_a_bad_checksum_says_what_was_kept` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
+| `MessageTests.test_a_bad_checksum_says_what_was_kept` | `ported` | `tests/tworkmessages.nim` |  |
 | `MessageTests.test_a_second_launch_that_cannot_wake_the_first_is_reported` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `WindowBehaviourTests.test_the_banner_offers_choose_build_when_only_choices_wait` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |
 | `WindowBehaviourTests.test_check_for_updates_stays_enabled_with_no_apps_installed` | `deferred` | — | PySide6 main window and cross-page UX flows (Phase 2/3 GUI) |

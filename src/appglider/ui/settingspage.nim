@@ -7,6 +7,9 @@ import nimvcl
 import ../version
 import ../core/preferences
 import ./[drawhelpers, theme, tokens]
+import ./mainwindow/settingshelpers
+
+export settingshelpers.SpaceEntry, settingshelpers.CommandKind, settingshelpers.CommandResult
 
 const
   PagePad = 22'f32
@@ -39,18 +42,6 @@ const
   SpaceHint = "Each app keeps one earlier version for roll back; updating replaces it."
 
 type
-  SpaceEntry* = object
-    name*: string
-    activeBytes*, prevBytes*: int64
-
-  CommandKind* = enum
-    ckBefore, ckAfter
-
-  CommandResult* = object
-    problem*: string  ## why the command was refused, "" when accepted
-    text*: string     ## the command as saved
-    changed*: bool
-
   SettingsState* = object
     themeName*, accentName*: string
     closeToTray*, trayAvailable*, autostart*, notifyUpdates*: bool

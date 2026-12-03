@@ -61,13 +61,7 @@ proc startAppInstall*(win: MainWindow, app: App, isUpdate: bool) =
   win.progressMap[app.id] = none(int)
   win.rebuildRows()
 
-  var cachedRel = none(Release)
-  if inp.release.isSome:
-    if isUpdate:
-      if inp.installed.isSome and inp.release.get.newerThan(inp.installed.get.version):
-        cachedRel = inp.release
-    elif inp.info.isSome and inp.info.get.fresh():
-      cachedRel = inp.release
+  let cachedRel = cachedReleaseFor(inp, isUpdate)
 
   let job = WorkJob(
     kind: wkInstall,
@@ -104,16 +98,9 @@ proc startUpdateAll*(win: MainWindow) =
   if not win.prepareWorkSlot(): return
   var targets: seq[App]
   var versions = initTable[string, Option[string]]()
-  for row in win.allRows:
-    if row.installed.isSome and not row.app.manual and not row.app.holdUpdates and
-        row.status.mode == "update":
-      targets.add row.app
-      versions[row.app.id] = row.installed.get.version
-  if targets.len == 0:
-    for row in win.allRows:
-      if row.installed.isSome and not row.app.manual and not row.app.holdUpdates:
-        targets.add row.app
-        versions[row.app.id] = row.installed.get.version
+  for row in updateAllTargets(win.allRows):
+    targets.add row.app
+    versions[row.app.id] = row.installed.get.version
   if targets.len == 0:
     free(win.workCancel)
     win.workCancel = nil
@@ -217,39 +204,33 @@ proc openRowOverflowMenu(win: MainWindow, row: RowItem, formX, formY: float32) =
 
   let targetWin = win
   let r = row
-  win.rowMenu.addItem("Open details", proc(_: MenuItem) =
-    targetWin.openAppPage(r.app))
-  if r.installed.isSome:
-    win.rowMenu.addItem("Launch", proc(_: MenuItem) =
-      targetWin.launchApp(r))
-  win.rowMenu.addItem(
-    if r.pinned: "Unpin" else: "Pin to top",
-    proc(_: MenuItem) = targetWin.togglePin(r.app.id))
-
   let effectiveFilter = if win.activePage == npUpdates: lfUpdates else: win.activeFilter
-  if canReorder(effectiveFilter, win.searchEdit.text):
-    win.rowMenu.addItem("Move up", proc(_: MenuItem) = targetWin.moveApp(r.app.id, -1))
-    win.rowMenu.addItem("Move down", proc(_: MenuItem) = targetWin.moveApp(r.app.id, 1))
-
-  if r.installed.isSome and not r.app.manual:
-    win.rowMenu.addItem(
-      if r.app.holdUpdates: "Resume updates" else: "Hold updates",
-      proc(_: MenuItem) = targetWin.toggleHold(r))
-
-  if r.hasPrevious:
-    win.rowMenu.addItem("Roll back", proc(_: MenuItem) =
-      targetWin.startAction(wkRollback, r.app))
-
-  # The same removal the app page offers: Uninstall | Forget missing copy | Remove from library
-  win.rowMenu.addSeparator()
-  if r.installed.isSome:
-    win.rowMenu.addItem("Uninstall", proc(_: MenuItem) =
-      targetWin.startAction(wkUninstall, r.app))
-  elif r.status.state == "missing":
-    win.rowMenu.addItem("Forget missing copy", proc(_: MenuItem) =
-      targetWin.startAction(wkForgetMissing, r.app))
-  else:
-    win.rowMenu.addItem("Remove from library", proc(_: MenuItem) =
-      targetWin.startAction(wkRemoveRepo, r.app))
+  for entry in rowMenuEntries(r, canReorder(effectiveFilter, win.searchEdit.text)):
+    case entry.kind
+    of rmDetails:
+      win.rowMenu.addItem(entry.caption, proc(_: MenuItem) = targetWin.openAppPage(r.app))
+    of rmLaunch:
+      win.rowMenu.addItem(entry.caption, proc(_: MenuItem) = targetWin.launchApp(r))
+    of rmPin:
+      win.rowMenu.addItem(entry.caption, proc(_: MenuItem) = targetWin.togglePin(r.app.id))
+    of rmSeparator:
+      win.rowMenu.addSeparator()
+    of rmMoveUp:
+      win.rowMenu.addItem(entry.caption, proc(_: MenuItem) = targetWin.moveApp(r.app.id, -1))
+    of rmMoveDown:
+      win.rowMenu.addItem(entry.caption, proc(_: MenuItem) = targetWin.moveApp(r.app.id, 1))
+    of rmHold:
+      win.rowMenu.addItem(entry.caption, proc(_: MenuItem) = targetWin.toggleHold(r))
+    of rmRollback:
+      win.rowMenu.addItem(entry.caption, proc(_: MenuItem) =
+        targetWin.startAction(wkRollback, r.app))
+    of rmRemoval:
+      let kind =
+        case removalKind(r)
+        of rakUninstall: wkUninstall
+        of rakForgetMissing: wkForgetMissing
+        else: wkRemoveRepo
+      win.rowMenu.addItem(entry.caption, proc(_: MenuItem) =
+        targetWin.startAction(kind, r.app))
 
   discard win.rowMenu.popup(win, max(8'f32, formX - 160), formY)

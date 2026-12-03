@@ -3,16 +3,17 @@
 ## UpdatesBanner and LibraryList, embedded Phase 3 views, desktop integration
 ## (TrayIcon + D-Bus Notifier), and background work delivered via `runOnUi`.
 
-import std/[algorithm, locks, math, monotimes, options, os, sets, strtabs, strutils, tables, times]
+import std/[locks, math, monotimes, options, os, sets, strutils, tables, times]
 from sdl3 import openURL
-from std/posix import nil
 import nimvcl
-import ../core/[cancel, catalog, catalogfile, preferences, qtini, storage]
+import ../core/[cancel, catalog, catalogfile, preferences, qtini]
 import ../github/[assets, download, http, icons, releaseinfo, status]
-import ../install/[appimage, hooks, launchoptions, library, manual, place, processes,
+import ../install/[appimage, hooks, launchoptions, library, manual, place,
                    records, selfupdate, shortcuts, updateall]
 import ./[addpage, appstatus, notes, settingspage, theme]
 import ./[banners, drawhelpers, filterheader, librarylist, metrics, refreshbutton, sidebar]
+import ./[notices, viewlogic]
+import ./mainwindow/settingshelpers
 import ./apppage except CardRadius, ButtonRadius
 
 export banners, filterheader, librarylist, metrics, refreshbutton, sidebar
@@ -32,7 +33,6 @@ type
     avSettings
 
 include mainwindow/jobs
-include mainwindow/settingshelpers
 
 # --------------------------------------------------------------- MainWindow
 
@@ -275,8 +275,7 @@ form MainWindow:
     let showSelf = self.selfUpdateVersion.len > 0 and not self.selfUpdateDismissed
     let img = selfupdate.runningImage()
     self.selfUpdateBanner.version = self.selfUpdateVersion
-    self.selfUpdateBanner.canSelfUpdate =
-      self.selfUpdateReadyPath.len > 0 or (img.isSome and selfupdate.canReplace(img.get))
+    self.selfUpdateBanner.canSelfUpdate = selfUpdateInPlace(self.selfUpdateReadyPath, img)
     self.selfUpdateBanner.visible = showSelf
     self.selfUpdateBanner.invalidate()
 
@@ -327,13 +326,7 @@ form MainWindow:
     let row = rowOpt.get
     let app = row.app
     let inp = self.statusMap.getOrDefault(app.id)
-    var markdown = ""
-    if inp.release.isSome and inp.release.get.notes.len > 0:
-      markdown = inp.release.get.notes
-    elif inp.info.isSome:
-      let ch = inp.info.get.choice(app.includePrereleases)
-      if ch.isSome and ch.get.release.isSome:
-        markdown = ch.get.release.get.notes
+    let markdown = releaseNotesMarkdown(inp, app)
     # The page clips the full notes itself; "more" means more lines than the preview has.
     # They are parsed again only when they change, not on every refresh or progress tick.
     let notesKey = app.id & "\0" & markdown
@@ -354,13 +347,7 @@ form MainWindow:
         discard
     let prev = previousCopy(row.installed)
     let prevVer = if prev.isSome: prev.get.version else: ""
-    var latestVer = ""
-    if inp.release.isSome:
-      latestVer = inp.release.get.version
-    elif inp.info.isSome:
-      let ch = inp.info.get.choice(app.includePrereleases)
-      if ch.isSome:
-        latestVer = ch.get.version
+    let latestVer = latestKnownVersion(inp, app)
     let iconPath = if self.lib != nil: self.lib.iconPath(app) else: ""
     let backLabel = if self.activePage == npUpdates: "Updates" else: "Library"
     self.appPage.showApp(
@@ -382,12 +369,9 @@ form MainWindow:
     if self.trayIcon == nil or not self.trayIcon.available:
       return
     let updCount = updatesCount(self.allRows)
-    let tip =
-      if updCount > 0: "AppGlider · Updates: " & $updCount
-      else: "AppGlider"
-    self.trayIcon.setTooltip(tip)
+    self.trayIcon.setTooltip(trayTooltip(updCount))
 
-    let wantUpdIcon = updCount > 0 or self.selfUpdateVersion.len > 0
+    let wantUpdIcon = trayWantsBadge(updCount, self.selfUpdateVersion)
     if wantUpdIcon != self.trayHasUpdates:
       self.trayHasUpdates = wantUpdIcon
       if wantUpdIcon and self.trayUpdateIconPath.len > 0 and fileExists(self.trayUpdateIconPath):
@@ -396,27 +380,23 @@ form MainWindow:
         self.trayIcon.setIcon(self.trayIconPath)
 
     if self.trayCheckItem != nil:
-      self.trayCheckItem.setCaption(
-        if self.checking: "Checking for updates…" else: "Check for updates")
+      self.trayCheckItem.setCaption(trayCheckLabel(self.checking))
       self.trayCheckItem.setEnabled(not self.checking)
 
     let busy = self.updatingAll or self.workingAppId.len > 0 or self.actionRunning
     if self.trayUpdateItem != nil:
-      let updLabel = if updCount > 0: "Update all (" & $updCount & ")" else: "Update all"
-      self.trayUpdateItem.setCaption(updLabel)
-      self.trayUpdateItem.setEnabled(updCount > 0 and not busy)
+      self.trayUpdateItem.setCaption(trayUpdateAllLabel(updCount))
+      self.trayUpdateItem.setEnabled(trayUpdateAllEnabled(updCount, busy))
 
     if self.trayAppsMenu != nil:
       # Cheap key first: icon lookups read files, so they run only when the menu changes.
       # Icon changes clear `trayAppsKey` to force a rebuild.
       var key: seq[string]
-      var installedRows: seq[RowItem]
-      for r in self.allRows:
-        if r.installed.isSome:
-          installedRows.add r
-          let hasUpd = r.status.mode == "update"
-          key.add r.app.id & "|" & r.app.name & "|" & (if hasUpd: "1" else: "0") & "|" &
-                  r.installed.get.path
+      let installedRows = trayRows(self.allRows)
+      for r in installedRows:
+        let hasUpd = r.status.mode == "update"
+        key.add r.app.id & "|" & r.app.name & "|" & (if hasUpd: "1" else: "0") & "|" &
+                r.installed.get.path
       if key != self.trayAppsKey:
         self.trayAppsKey = key
         self.trayIcon.clearChildren(self.trayAppsMenu)
@@ -424,9 +404,7 @@ form MainWindow:
         let win = self
         for r in installedRows:
           let itemRow = r
-          let label =
-            if r.status.mode == "update": r.app.name & " · update available"
-            else: r.app.name
+          let label = trayAppLabel(r)
           let ico = if self.lib != nil: self.lib.iconPath(r.app) else: ""
           discard self.trayIcon.addItem(self.trayAppsMenu, label, proc() =
             win.launchApp(itemRow), iconPath = ico)
@@ -478,10 +456,7 @@ form MainWindow:
     self.syncTrayMenu()
 
     let onUpdates = self.activePage == npUpdates
-    var instCount = 0
-    for r in self.allRows:
-      if r.installed.isSome or r.status.state == "missing":
-        inc instCount
+    let instCount = installedCount(self.allRows)
     self.headerBar.title = if onUpdates: "Updates" else: "Library"
     self.headerBar.showPills = not onUpdates
     self.headerBar.filter = self.activeFilter
@@ -501,15 +476,7 @@ form MainWindow:
     let query = self.searchEdit.text
     let visibleRows = filterRows(self.allRows, effectiveFilter, query)
     let reorderOk = canReorder(effectiveFilter, query)
-    let emptyMsg =
-      if query.strip().len > 0:
-        "No apps match \"" & query.strip() & "\"."
-      elif onUpdates:
-        "All installed apps are up to date."
-      elif self.allRows.len == 0:
-        "Your library is empty. Add a GitHub repository to get started."
-      else:
-        "No installed apps yet."
+    let emptyMsg = emptyListMessage(self.allRows.len, onUpdates, query)
     self.libraryList.setRows(visibleRows, reorderOk, emptyMsg)
     self.syncOpenAppPage()
 
@@ -555,25 +522,12 @@ form MainWindow:
     let missingRecs = self.lib.missing(recs)
     let client = self.lib.client()
     for app in self.allApps:
-      var inp = self.statusMap.getOrDefault(app.id)
-      inp.installed = if app.id in scanned: some(scanned[app.id]) else: none(Installed)
-      inp.missing = if app.id in missingRecs: some(missingRecs[app.id]) else: none(Installed)
-      if not app.manual:
-        if inp.info.isSome and inp.info.get.buildVariant != app.buildVariant:
-          inp.info = none(ReleaseInfo)
-        if inp.info.isNone:
-          let cached = client.cachedInfo(app, self.lib.cacheDir)
-          if cached.isSome:
-            inp.info = cached
-        if inp.info.isSome:
-          let ch = inp.info.get.choice(app.includePrereleases)
-          if ch.isSome:
-            inp.release = ch.get.release
-            inp.error = ch.get.error
-          else:
-            inp.release = none(Release)
-            inp.error = ""
-      self.statusMap[app.id] = inp
+      let current = app
+      self.statusMap[app.id] = refreshedInputs(
+        self.statusMap.getOrDefault(app.id), app,
+        if app.id in scanned: some(scanned[app.id]) else: none(Installed),
+        if app.id in missingRecs: some(missingRecs[app.id]) else: none(Installed),
+        proc (): Option[ReleaseInfo] = client.cachedInfo(current, self.lib.cacheDir))
     self.rebuildRows()
 
   proc setSidebarStatus*(self: MainWindow, checkedText, githubText: string, alert = false) =
@@ -624,31 +578,20 @@ form MainWindow:
     let ordered = orderApps(self.allApps, self.pinnedIds, self.customOrderIds)
     var ids: seq[string]
     for a in ordered: ids.add a.id
-    let pos = ids.find(appId)
-    if pos < 0: return
-    let target = pos + delta
-    if target notin 0 ..< ids.len: return
-    # Keep pinned and unpinned sections separate
-    if (ids[pos] in self.pinnedIds) != (ids[target] in self.pinnedIds): return
-    swap(ids[pos], ids[target])
-    self.customOrderIds = ids
+    let moved = movedOrder(ids, self.pinnedIds, appId, delta)
+    if moved.isNone: return
+    self.customOrderIds = moved.get
     setCustomOrder(self.settings, self.customOrderIds)
     self.saveSettingsSafe()
     self.rebuildRows()
 
   proc reorderApp(self: MainWindow, fromId, toId: string) =
-    if fromId == toId: return
     let ordered = orderApps(self.allApps, self.pinnedIds, self.customOrderIds)
     var ids: seq[string]
     for a in ordered: ids.add a.id
-    let fromPos = ids.find(fromId)
-    let toPos = ids.find(toId)
-    if fromPos < 0 or toPos < 0 or fromPos == toPos: return
-    if (ids[fromPos] in self.pinnedIds) != (ids[toPos] in self.pinnedIds): return
-    let moved = ids[fromPos]
-    ids.delete(fromPos)
-    ids.insert(moved, toPos)
-    self.customOrderIds = ids
+    let moved = reorderedOrder(ids, self.pinnedIds, fromId, toId)
+    if moved.isNone: return
+    self.customOrderIds = moved.get
     setCustomOrder(self.settings, self.customOrderIds)
     self.saveSettingsSafe()
     self.rebuildRows()
@@ -755,17 +698,10 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
   win.settingsPath = settingsPath
   win.pinnedIds = pinnedApps(settings)
   win.customOrderIds = customOrder(settings)
-  let savedRect = settings.getStr("window/nim-rect")
-  if savedRect.len > 0:
-    let parts = savedRect.split(',')
-    if parts.len == 2:
-      try:
-        let rw = clamp(parseInt(parts[0].strip()), 860, 3840)
-        let rh = clamp(parseInt(parts[1].strip()), 560, 2160)
-        win.width = float32(rw)
-        win.height = float32(rh)
-      except ValueError:
-        discard
+  let savedSize = savedWindowSize(settings.getStr("window/nim-rect"))
+  if savedSize.isSome:
+    win.width = float32(savedSize.get.width)
+    win.height = float32(savedSize.get.height)
   win.libraryList.iconPathFn = proc(app: App): string =
     if win.lib != nil: win.lib.iconPath(app) else: ""
   if lib != nil and lib.defaultIcon.len > 0 and fileExists(lib.defaultIcon):

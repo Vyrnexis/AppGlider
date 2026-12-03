@@ -274,12 +274,7 @@ proc workWorker(job: WorkJob) {.thread.} =
     of wkMoveSelf:
       var msg = WorkResultMsg(kind: wkMoveSelf, done: true, source: job.source)
       try:
-        let target = job.folder / extractFilename(job.source)
-        if fileExists(target) and not selfupdate.sameFile(target, job.source) and
-            replaceable(target) and processes.running(target):
-          raise newException(ValueError,
-            "The copy of AppGlider in " & job.folder & " is running. Close it first.")
-        msg.path = placeAppImage(job.source, job.folder, job.cancel, replace = true)
+        msg.path = copySelfInto(job.source, job.folder, job.cancel)
       except CatchableError as e:
         msg.error = e.msg
       runOnUi(msg, onWorkResult)

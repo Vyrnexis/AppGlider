@@ -2,25 +2,15 @@
 
 proc applyInstallCommand(win: MainWindow, kind: CommandKind,
                          text: string): CommandResult =
-  var commands = preferences.installCommands(win.settings)
-  let previous = if kind == ckBefore: commands.before else: commands.after
-  result.text = text.strip()
-  let problem = commandProblem(result.text)
-  if problem.len > 0:
-    let reason =
-      if problem.startsWith("Check the quotes"): "check the quotes."
-      else: problem
-    result.problem = "Not saved: " & reason & " The previous command is still used."
-    return
-  if result.text == previous: return
-  if kind == ckBefore: commands.before = result.text
-  else: commands.after = result.text
+  let (outcome, commands) = planInstallCommand(
+    preferences.installCommands(win.settings), kind, text)
+  if not outcome.changed: return outcome
   setInstallCommands(win.settings, commands)
   win.saveSettingsSafe()
   if win.lib != nil:
     win.lib.setInstallCommands(
       hooks.InstallCommands(before: commands.before, after: commands.after))
-  result.changed = true
+  outcome
 
 proc readersBusy(win: MainWindow): bool =
   ## An icon lookup, repository lookup or the startup sweep is still running.
@@ -44,14 +34,8 @@ proc applyInstallFolder(win: MainWindow, text: string): string =
   let (folder, problem) = checkedFolder(text)
   if problem.len > 0: return problem
   if folder != current:
-    if not dirExists(folder):
-      return "Not applied: that folder does not exist. Create it first, or use Browse."
-    if win.workBusy:
-      return "Wait for the current install or update to finish, then try again."
-    if win.checking:
-      return "Wait for the update check to finish, then try again."
-    if win.readersBusy:
-      return "Wait for the current task to finish, then try again."
+    let refusal = folderChangeProblem(folder, win.workBusy, win.checking, win.readersBusy)
+    if refusal.len > 0: return refusal
     setInstallFolder(win.settings, folder)
     win.saveSettingsSafe()
     if win.lib != nil:
@@ -73,11 +57,7 @@ proc moveSelf(win: MainWindow) =
   let image = running.get
   let folder = expandTilde(installFolder(win.settings, win.lib.appsDir))
   let target = folder / extractFilename(image)
-  var question = "AppGlider copies itself to " & folder &
-    " and restarts from the new copy. The old file, " & image & ", is then removed."
-  if fileExists(target):
-    question.add " The copy of " & extractFilename(image) &
-      " already in that folder is replaced."
+  let question = moveSelfQuestion(folder, image, fileExists(target))
   if messageDlg(question, mtConfirmation, {mbYes, mbNo}, mbNo,
                 "Move AppGlider here?") != mrYes:
     return
@@ -114,21 +94,18 @@ proc onInspectResult(msg: InspectResultMsg) {.nimcall.} =
 proc inspectWorker(job: InspectJob) {.thread.} =
   var msg = InspectResultMsg(gen: job.gen, path: job.path)
   {.cast(gcsafe).}:
-    let fname = extractFilename(job.path)
     try:
       msg.sizeText = formatBytes(getFileSize(job.path))
     except OSError:
       discard
     try:
       let info = place.describeAppImage(job.path, job.cancel)
-      msg.name = if info.name.len > 0: info.name else: place.nameFromFile(fname)
-      msg.version = if info.version.len > 0: info.version else: place.versionFromName(fname)
       msg.icon = info.icon
-      # Details from the file name only: the copy is read once it is in the library.
-      msg.identify = info.note.len > 0
-      msg.note =
-        if info.note.len > 0: info.note
-        else: "AppGlider will copy this file into your library."
+      let shown = pickedDetails(job.path, info)
+      msg.name = shown.name
+      msg.version = shown.version
+      msg.identify = shown.identify
+      msg.note = shown.note
     except Cancelled:
       return  # only quitting cancels a read, and `stopBackgroundWork` joins this thread
     except CatchableError as e:
