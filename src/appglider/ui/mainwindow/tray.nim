@@ -128,7 +128,11 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
     if size.isSome:
       win.settings.setStr("window/nim-rect", size.get)
       win.saveSettingsSafe()
-    if closeToTray(win.settings) and tray.available and not win.quitting:
+    # A quit request (SIGTERM, SIGINT) clears stayAliveWhenHidden for the close, so the
+    # window is not just hidden then and background work stops before shutdown.
+    if Application.stayAliveWhenHidden and closeToTray(win.settings) and
+        tray.available and not win.quitting:
       action = caHide
     else:
+      win.quitting = true
       win.stopBackgroundWork()
