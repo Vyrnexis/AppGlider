@@ -443,6 +443,25 @@ suite "metadata and the ETag cache":
       check c.etagFileLoads == before + 1
       check parseJson(readFile(dir / "etags.json"))[latestUrl]["etag"].getStr == "\"abc\""
 
+  test "304 cache hits do not re-validate cached bodies":
+    withClient(c, dir):
+      fake.route(latestKey, etagReply(v1), reply(304), reply(304))
+      check c.readMetadata(latestUrl) == v1
+      let afterSave = c.etagJsonValidations
+      check afterSave == 1
+      check c.readMetadata(latestUrl) == v1
+      check c.readMetadata(latestUrl) == v1
+      check c.etagJsonValidations == afterSave
+
+      let other = fake.newTestClient(dir)
+      defer: free(other)
+      fake.route(latestKey, reply(304), reply(304))
+      check other.readMetadata(latestUrl) == v1
+      let afterLoad = other.etagJsonValidations
+      check afterLoad == 1
+      check other.readMetadata(latestUrl) == v1
+      check other.etagJsonValidations == afterLoad
+
   test "the cache file keeps Python's shape":
     withClient(c, dir):
       fake.route(latestKey, etagReply(v1))

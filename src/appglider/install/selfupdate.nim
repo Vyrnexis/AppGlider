@@ -303,10 +303,11 @@ proc cleanup*(settings: var QtIni, image = runningImage(), settingsFile = "") =
   if image.isNone or (ready.len == 0 and old.len == 0):
     return
   let img = image.get
-  if ready.len > 0 and not sameFile(ready, img) and not lexists(ready):
-    forget(settings)  # the new file vanished, so the old one must not be removed for it
-    if settingsFile.len > 0:
-      settings.save(settingsFile)
+  if ready.len > 0 and not sameFile(ready, img):
+    if not lexists(ready):
+      forget(settings)  # the new file vanished, so the old one must not be removed for it
+      if settingsFile.len > 0:
+        settings.save(settingsFile)
     return
   var waiting = false
   let moved = selfMoved(settings)

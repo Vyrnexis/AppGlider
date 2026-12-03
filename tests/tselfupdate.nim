@@ -603,9 +603,8 @@ suite "CleanupTests":
 
   test "a file that is still running is kept and remembered":
     withCleanupEnv:
-      let other = make("AppGlider-0.9.0-x86_64.AppImage", "other")
       isRunningFlag = true
-      setRec(old, other)  # the recorded new file is not the one running now
+      forget(settings, ReadyKey, selfupdate.VersionKey)
       cleanup(settings, currentImage)
       check fileExists(old)
       check keys()[ReplacedKey] == old
@@ -641,12 +640,10 @@ suite "CleanupTests":
 
   test "a vanished old file clears its record":
     withCleanupEnv:
-      let other = make("AppGlider-0.9.0-x86_64.AppImage", "other")
-      setRec(old, other)
+      forget(settings, ReadyKey, selfupdate.VersionKey)
       removeFile(old)
       cleanup(settings, currentImage)
       check ReplacedKey notin keys()
-      check ReadyKey in keys()
 
   test "a vanished new file forgets everything and deletes nothing":
     withCleanupEnv:
@@ -670,6 +667,32 @@ suite "CleanupTests":
       forget(settings)
       cleanup(settings, currentImage)
       check fileExists(old)
+
+  test "starting the old image while ready is pending keeps replaced and the old file":
+    withCleanupEnv:
+      cleanup(settings, some(old))
+      check fileExists(old)
+      check fileExists(image)
+      check keys() == {ReplacedKey: old, ReadyKey: image, VersionKey: "0.9.1"}.toTable
+
+  test "starting the ready image after starting the old one deletes the old file and clears keys":
+    withCleanupEnv:
+      cleanup(settings, some(old))
+      check fileExists(old)
+      check keys()[ReplacedKey] == old
+      cleanup(settings, some(image))
+      check not fileExists(old)
+      check fileExists(image)
+      check keys().len == 0
+
+  test "a third copy in the same folder while ready is pending deletes nothing":
+    withCleanupEnv:
+      let third = make("AppGlider-0.7.0-x86_64.AppImage", "third")
+      cleanup(settings, some(third))
+      check fileExists(old)
+      check fileExists(image)
+      check fileExists(third)
+      check keys() == {ReplacedKey: old, ReadyKey: image, VersionKey: "0.9.1"}.toTable
 
 suite "ReadyTests":
   setup:

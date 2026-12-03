@@ -10,6 +10,8 @@
 
 import std/[httpcore, json, locks, math, monotimes, options, os, parsexml,
             posix, streams, strutils, tables, times, unicode, uri]
+when defined(appgliderTesting):
+  import std/atomics
 import ../core/[cancel, catalog, storage]
 import ../core/catalogfile as catalogfile
 import ./versions
@@ -93,7 +95,7 @@ type
     inode: uint64
 
   EtagEntry = object
-    url, etag, body: string
+    url, etag, body, json: string
     size: int
 
   ClientState = object
@@ -110,6 +112,7 @@ type
     etagLoads: int
     when defined(appgliderTesting):
       testPort: int
+      etagValidations: Atomic[int]
 
   GitHubClient* = ptr ClientState
     ## Allocate with `newGitHubClient`, release with `free`.
@@ -317,6 +320,10 @@ when defined(appgliderTesting):
     ## How many times etags.json was parsed (it is read again only when it changes).
     withLock c.lock:
       result = c.etagLoads
+
+  proc etagJsonValidations*(c: GitHubClient): int =
+    ## How many times an ETag entry body was validated as JSON.
+    c.etagValidations.load()
 
 proc retryUntil*(c: GitHubClient, host: string): float =
   ## When requests to `host` may resume, or 0.
@@ -543,8 +550,10 @@ proc `==`(a, b: FileStamp): bool =
   a.ok == b.ok and a.mtimeSec == b.mtimeSec and a.mtimeNsec == b.mtimeNsec and
     a.size == b.size and a.inode == b.inode
 
-proc validJson(body: string): bool =
+proc validJson(c: GitHubClient, body: string): bool =
   ## True for a body that is UTF-8 and complete JSON.
+  when defined(appgliderTesting):
+    discard c.etagValidations.fetchAdd(1)
   if validateUtf8(body) != -1: return false
   try:
     discard parseJson(body)
@@ -552,12 +561,14 @@ proc validJson(body: string): bool =
   except CatchableError:
     false
 
-proc entryJson(e: EtagEntry): string =
+proc entryJson(url, etag, body: string): string =
   ## The entry as it is written in etags.json.
-  escapeJson(e.url) & ": {\"etag\": " & escapeJson(e.etag) & ", \"body\": " &
-    escapeJson(e.body) & "}"
+  escapeJson(url) & ": {\"etag\": " & escapeJson(etag) & ", \"body\": " &
+    escapeJson(body) & "}"
 
-proc entrySize(e: EtagEntry): int = e.entryJson.len + 2
+proc makeEntry(url, etag, body: string): EtagEntry =
+  let json = entryJson(url, etag, body)
+  EtagEntry(url: url, etag: etag, body: body, json: json, size: json.len + 2)
 
 proc etagPath(c: GitHubClient): string = c.cacheDir / "etags.json"
 
@@ -587,9 +598,11 @@ proc loadEtags(c: GitHubClient) =
     for url, value in data:
       if value.isKind(JObject) and value.getOrDefault("etag").isKind(JString) and
           value.getOrDefault("body").isKind(JString):
-        var e = EtagEntry(url: url, etag: value["etag"].getStr, body: value["body"].getStr)
-        e.size = e.entrySize
-        c.etags.add e
+        let etag = value["etag"].getStr
+        let body = value["body"].getStr
+        if etag.len > 0 and etag.len <= 256 and body.len <= etagBodyLimit and
+            validJson(c, body):
+          c.etags.add makeEntry(url, etag, body)
   except CatchableError:
     c.etags = @[]
 
@@ -602,18 +615,16 @@ proc rememberEtag*(c: GitHubClient, url, etag, body: string) =
   ## Keeps an API body by its ETag so a later 304 (free of rate limit) can reuse
   ## it. At most 200 entries, 512 KiB each, and the file stays within the
   ## metadata limit.
+  if c.cacheDir.len == 0: return
+  let canStore = etag.len > 0 and etag.len <= 256 and body.len <= etagBodyLimit
+  if canStore and not validJson(c, body): return  # an unstorable answer only drops the old entry
+  let entry = if canStore: makeEntry(url, etag, body) else: EtagEntry()
   withLock c.lock:
-    if c.cacheDir.len == 0: return
     loadEtags(c)
     let at = c.findEtag(url)
-    let canStore = etag.len > 0 and etag.len <= 256 and body.len <= etagBodyLimit
     if not canStore and at < 0: return
-    if not validJson(body): return
     if at >= 0: c.etags.delete(at)
-    if canStore:
-      var e = EtagEntry(url: url, etag: etag, body: body)
-      e.size = e.entrySize
-      c.etags.add e
+    if canStore: c.etags.add entry
     var total = 0
     for e in c.etags: total += e.size
     while c.etags.len > 0 and (c.etags.len > etagEntries or total > c.metadataLimit):
@@ -622,7 +633,7 @@ proc rememberEtag*(c: GitHubClient, url, etag, body: string) =
     var text = "{"
     for i, e in c.etags:
       if i > 0: text.add ", "
-      text.add e.entryJson
+      text.add e.json
     text.add "}"
     try:
       atomicBytes(c.etagPath, text)
@@ -641,7 +652,7 @@ proc readMetadata*(c: GitHubClient, url: string, cancel: CancelToken = nil): str
     withLock c.lock:
       loadEtags(c)
       let at = c.findEtag(url)
-      if at >= 0 and validJson(c.etags[at].body):
+      if at >= 0:
         storedEtag = c.etags[at].etag
         storedBody = c.etags[at].body
         stored = true
