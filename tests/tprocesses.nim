@@ -287,3 +287,47 @@ suite "processes":
         check err.errorCode == int32(ESRCH)
         check osErrorMsg(OSErrorCode(ESRCH)) in err.msg
       check raised
+
+  test "a live file named like an unlinked one does not match the shorter name":
+    withTempRoot root:
+      let plain = root / "Foo"
+      let named = root / "Foo (deleted)"
+      copyFileWithPermissions(sleepBinary(), named)
+      let child = startProcess(named, args = ["30"], options = {})
+      defer:
+        killAndReap(child)
+      check waitSeen(named)
+      check not processes.running(plain)
+      check runningPaths([plain, named]) == [named].toHashSet
+      writeFile(plain, "")  # nor once a file of that name exists
+      check runningPaths([plain, named]) == [named].toHashSet
+
+  test "runningRoots answers for a symlinked folder under the name it was given":
+    withTempRoot root:
+      let realExe = root / "real" / "by-exe"
+      let realEnv = root / "real" / "by-env"
+      createDir(realExe)
+      createDir(realEnv)
+      let linkExe = root / "link-exe"
+      let linkEnv = root / "link-env"
+      createSymlink(realExe, linkExe)
+      createSymlink(realEnv, linkEnv)
+      let image = realExe / "App.AppImage"
+      copyFileWithPermissions(sleepBinary(), image)
+
+      let direct = startProcess(image, args = ["30"], options = {})
+      defer:
+        killAndReap(direct)
+      let started = startAppChild(realEnv / "App.AppImage")
+      defer:
+        killAndReap(started)
+      check waitSeen(image)
+
+      check runningRoots([linkExe, linkEnv]) == [linkExe, linkEnv].toHashSet
+
+  test "asking about nothing never lists the processes":
+    procScans = 0
+    check runningPaths([]).len == 0
+    check runningRoots([]).len == 0
+    check runningRoots(["", ""]).len == 0
+    check procScans == 0

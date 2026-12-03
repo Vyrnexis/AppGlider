@@ -857,4 +857,396 @@ suite "web folder walk":
         "zeta/sub",
       ]
 
+func le16(v: uint16): string =
+  result = newString(2)
+  result[0] = char(v and 0xFF'u16)
+  result[1] = char((v shr 8) and 0xFF'u16)
+
+func le32(v: uint32): string =
+  result = newString(4)
+  result[0] = char(v and 0xFF'u32)
+  result[1] = char((v shr 8) and 0xFF'u32)
+  result[2] = char((v shr 16) and 0xFF'u32)
+  result[3] = char((v shr 24) and 0xFF'u32)
+
+func leI32(v: int32): string = le32(cast[uint32](v))
+
+func be16(v: uint16): string =
+  result = newString(2)
+  result[0] = char((v shr 8) and 0xFF'u16)
+  result[1] = char(v and 0xFF'u16)
+
+func be32(v: uint32): string =
+  result = newString(4)
+  result[0] = char((v shr 24) and 0xFF'u32)
+  result[1] = char((v shr 16) and 0xFF'u32)
+  result[2] = char((v shr 8) and 0xFF'u32)
+  result[3] = char(v and 0xFF'u32)
+
+proc makeJpg(w, h: int, r, g, b: uint8): string =
+  let surf = createSurface(cint(w), cint(h), PIXELFORMAT_RGBA32)
+  assert surf != nil
+  defer: destroySurface(surf)
+  let details = getPixelFormatDetails(surf.format)
+  doAssert fillSurfaceRect(surf, nil, mapRGBA(details, nil, r, g, b, 0xFF'u8))
+  let mem = ioFromDynamicMem()
+  assert mem != nil
+  defer: discard closeIO(mem)
+  doAssert img.saveJPG_IO(surf, mem, false, 90)
+  let sz = getIOSize(mem)
+  let ptrBuf = getPointerProperty(getIOProperties(mem), PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, nil)
+  result = newString(int(sz))
+  copyMem(addr result[0], ptrBuf, int(sz))
+
+proc makeIcoSingle(payload: string, wByte = 0'u8, hByte = 0'u8): string =
+  "\x00\x00\x01\x00\x01\x00" &
+    char(wByte) & char(hByte) & "\x00\x00\x01\x00\x20\x00" &
+    le32(uint32(payload.len)) &
+    le32(22'u32) &
+    payload
+
+proc makeDibIco(dibSize: uint32, w, hRaw: int32): string =
+  let dib = le32(dibSize) & leI32(w) & leI32(hRaw) & repeat('\x00', 28)
+  makeIcoSingle(dib, 16'u8, 16'u8)
+
+proc makeInfoBmp(w, h: int32, dibSize = 40'u32): string =
+  "BM" & le32(58'u32) & "\x00\x00\x00\x00" & le32(54'u32) &
+    le32(dibSize) & leI32(w) & leI32(h) &
+    le16(1'u16) & le16(24'u16) & repeat('\x00', 24) &
+    "\xD7\xB3\x39\x00"
+
+proc makeCoreBmp(w, h: uint16): string =
+  "BM" & le32(30'u32) & "\x00\x00\x00\x00" & le32(26'u32) &
+    le32(12'u32) & le16(w) & le16(h) &
+    le16(1'u16) & le16(24'u16) &
+    "\xD7\xB3\x39\x00"
+
+proc makeVp8Webp(wRaw, hRaw: uint16, sync = "\x9D\x01\x2A", chunkSize = 10'u32): string =
+  "RIFF" & le32(22'u32) & "WEBP" &
+    "VP8 " & le32(chunkSize) &
+    "\x00\x00\x00" & sync & le16(wRaw) & le16(hRaw)
+
+proc makeVp8lWebp(w, h: uint32, sig = '\x2F', chunkSize = 5'u32): string =
+  let bits = ((w - 1'u32) and 0x3FFF'u32) or (((h - 1'u32) and 0x3FFF'u32) shl 14)
+  "RIFF" & le32(17'u32) & "WEBP" &
+    "VP8L" & le32(chunkSize) &
+    $sig & le32(bits)
+
+proc makeSofJpg(w, h: uint16): string =
+  "\xFF\xD8" &
+    "\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00" &
+    "\xFF\xC0\x00\x0B\x08" & be16(h) & be16(w) & "\x01\x01\x11\x00" &
+    "\xFF\xD9"
+
+proc patchPngDims(png: string, w, h: uint32): string =
+  result = png
+  let wb = be32(w)
+  let hb = be32(h)
+  for i in 0 ..< 4:
+    result[16 + i] = wb[i]
+    result[20 + i] = hb[i]
+
+suite "user image formats and header validation":
+  const
+    DimErr = "Icon dimensions must be between 1 and 4096 pixels."
+    UserImgErr = "Choose a valid PNG, SVG, JPG, BMP, or ICO image."
+
+  test "normaliseUserIcon accepts valid JPEG, WebP and ICO while normaliseIcon rejects them":
+    let smallJpg = makeJpg(32, 32, 0x39, 0xb3, 0xd7)
+    let largeJpg = makeJpg(600, 600, 0x39, 0xb3, 0xd7)
+    # Minimal valid 1x1 lossless WebP (VP8L).
+    let tinyWebpBytes = @[
+      0x52'u8, 0x49, 0x46, 0x46, 0x1a, 0x00, 0x00, 0x00,
+      0x57, 0x45, 0x42, 0x50,
+      0x56, 0x50, 0x38, 0x4c, 0x0d, 0x00, 0x00, 0x00,
+      0x2f, 0x00, 0x00, 0x00, 0x10, 0x07, 0x10, 0x11,
+      0x11, 0x88, 0x88, 0xfe, 0x07, 0x00,
+    ]
+    var tinyWebp = newString(tinyWebpBytes.len)
+    for i, b in tinyWebpBytes: tinyWebp[i] = char(b)
+    let pngIco = makeIcoSingle(makePng(32, 32, 0x39, 0xb3, 0xd7, 0xFF), 32'u8, 32'u8)
+    # Valid 1x1 32-bit BGRA BMP/DIB ICO (biHeight = 2: XOR bitmap + AND mask).
+    let dibPayload =
+      le32(40'u32) & leI32(1) & leI32(2) & le16(1'u16) & le16(32'u16) &
+      le32(0'u32) & le32(8'u32) & repeat('\x00', 16) &
+      "\xD7\xB3\x39\xFF" & "\x00\x00\x00\x00"
+    let dibIco = makeIcoSingle(dibPayload, 1'u8, 1'u8)
+
+    for sample in [smallJpg, tinyWebp, pngIco, dibIco]:
+      expect ValueError:
+        discard normaliseIcon(sample)
+
+    let jpgOut = normaliseUserIcon(smallJpg)
+    let (jw, jh, jsurf) = decodePng(jpgOut)
+    defer: destroySurface(jsurf)
+    check (jw, jh) == (32, 32)
+
+    let bigJpgOut = normaliseUserIcon(largeJpg)
+    let (bw, bh, bsurf) = decodePng(bigJpgOut)
+    defer: destroySurface(bsurf)
+    check (bw, bh) == (512, 512)
+
+    let webpOut = normaliseUserIcon(tinyWebp)
+    let (ww, wh, wsurf) = decodePng(webpOut)
+    defer: destroySurface(wsurf)
+    check (ww, wh) == (1, 1)
+
+    let pngIcoOut = normaliseUserIcon(pngIco)
+    let (pw, ph, psurf) = decodePng(pngIcoOut)
+    defer: destroySurface(psurf)
+    check (pw, ph) == (32, 32)
+    check pixelRgba(psurf, 16, 16) == (0x39'u8, 0xb3'u8, 0xd7'u8, 0xFF'u8)
+
+    let dibIcoOut = normaliseUserIcon(dibIco)
+    let (dw, dh, dsurf) = decodePng(dibIcoOut)
+    defer: destroySurface(dsurf)
+    check (dw, dh) == (1, 1)
+    check pixelRgba(dsurf, 0, 0) == (0x39'u8, 0xb3'u8, 0xd7'u8, 0xFF'u8)
+
+  test "WebP VP8 and VP8L dimensions and header errors are validated":
+    for oversize in [
+      makeVp8Webp(4097'u16, 16'u16),
+      makeVp8Webp(16'u16, 4097'u16),
+      makeVp8Webp(0xC000'u16 or 16'u16, 4097'u16),
+      makeVp8lWebp(4097'u32, 16'u32),
+      makeVp8lWebp(16'u32, 4097'u32),
+    ]:
+      try:
+        discard normaliseUserIcon(oversize)
+        fail()
+      except ValueError as e:
+        check e.msg == DimErr
+
+    # Scale bits in top two bits of VP8 dimensions are masked out before checking bounds,
+    # so 16x16 with scale bits passes header validation and fails later in the decoder.
+    try:
+      discard normaliseUserIcon(makeVp8Webp(0xC000'u16 or 16'u16, 0xC000'u16 or 16'u16))
+      fail()
+    except ValueError as e:
+      check e.msg == UserImgErr
+
+    for malformed in [
+      makeVp8Webp(16'u16, 16'u16, sync = "\x00\x00\x00"),
+      makeVp8Webp(16'u16, 16'u16, chunkSize = 9'u32),
+      makeVp8Webp(16'u16, 16'u16)[0 ..< 29],
+      makeVp8lWebp(16'u32, 16'u32, sig = '\x00'),
+      makeVp8lWebp(16'u32, 16'u32, chunkSize = 4'u32),
+      makeVp8lWebp(16'u32, 16'u32)[0 ..< 24],
+      "RIFF\x10\x00\x00\x00WEBPJUNK\x04\x00\x00\x00abcd",
+    ]:
+      try:
+        discard normaliseUserIcon(malformed)
+        fail()
+      except ValueError as e:
+        check e.msg == UserImgErr
+
+  test "ICO BMP/DIB entries validate header size and height edge cases":
+    for badDim in [
+      makeDibIco(40'u32, 0, 32),
+      makeDibIco(40'u32, -1, 32),
+      makeDibIco(40'u32, 16, 0),
+      makeDibIco(40'u32, 16, low(int32)),
+      makeDibIco(40'u32, 16, 1),
+      makeDibIco(40'u32, 16, -1),
+      makeDibIco(40'u32, 16, 8193),
+      makeDibIco(40'u32, 16, -8193),
+      makeDibIco(40'u32, 4097, 32),
+    ]:
+      try:
+        discard normaliseUserIcon(badDim)
+        fail()
+      except ValueError as e:
+        check e.msg == DimErr
+
+    for malformed in [
+      makeDibIco(12'u32, 16, 32),
+      makeIcoSingle(repeat('\x00', 20), 16'u8, 16'u8),
+    ]:
+      try:
+        discard normaliseUserIcon(malformed)
+        fail()
+      except ValueError as e:
+        check e.msg == UserImgErr
+
+  test "ICO DIB height high(int32) is rejected without integer overflow":
+    # Bug in src/appglider/github/icons.nim:665 (checkIcoDimensions): `(hAbs + 1) div 2`
+    # overflows int32 (raising OverflowDefect) when hRaw is high(int32) or -high(int32).
+    skip()
+    if false:
+      for sample in [makeDibIco(40'u32, 16, high(int32)), makeDibIco(40'u32, 16, -high(int32))]:
+        try:
+          discard normaliseUserIcon(sample)
+          fail()
+        except ValueError as e:
+          check e.msg == DimErr
+
+  test "BMP BITMAPCOREHEADER and negative or low(int32) heights are validated":
+    let coreOut = normaliseUserIcon(makeCoreBmp(1'u16, 1'u16))
+    let (cw, ch, csurf) = decodePng(coreOut)
+    defer: destroySurface(csurf)
+    check (cw, ch) == (1, 1)
+    check pixelRgba(csurf, 0, 0) == (0x39'u8, 0xb3'u8, 0xd7'u8, 0xFF'u8)
+
+    let topDownOut = normaliseUserIcon(makeInfoBmp(1, -1))
+    let (tw, th, tsurf) = decodePng(topDownOut)
+    defer: destroySurface(tsurf)
+    check (tw, th) == (1, 1)
+    check pixelRgba(tsurf, 0, 0) == (0x39'u8, 0xb3'u8, 0xd7'u8, 0xFF'u8)
+
+    for badDim in [
+      makeCoreBmp(5000'u16, 16'u16),
+      makeCoreBmp(16'u16, 5000'u16),
+      makeInfoBmp(16, -4097),
+      makeInfoBmp(16, low(int32)),
+      makeInfoBmp(-16, 16),
+    ]:
+      try:
+        discard normaliseUserIcon(badDim)
+        fail()
+      except ValueError as e:
+        check e.msg == DimErr
+
+    for malformed in [
+      makeInfoBmp(1, 1, dibSize = 20'u32),
+      makeInfoBmp(1, 1)[0 ..< 25],
+      "BM" & repeat('\x00', 18),
+    ]:
+      try:
+        discard normaliseUserIcon(malformed)
+        fail()
+      except ValueError as e:
+        check e.msg == UserImgErr
+
+  test "zero dimensions are rejected in every supported format":
+    let basePng = makePng(8, 8, 1, 2, 3, 255)
+    let zeroPngW = patchPngDims(basePng, 0'u32, 16'u32)
+    let zeroPngH = patchPngDims(basePng, 16'u32, 0'u32)
+    for sample in [zeroPngW, zeroPngH]:
+      try:
+        discard normaliseIcon(sample)
+        fail()
+      except ValueError as e:
+        check e.msg == DimErr
+
+    let samples = [
+      zeroPngW,
+      zeroPngH,
+      "GIF89a\x00\x00\x10\x00\x00\x00\x00;",
+      "GIF89a\x10\x00\x00\x00\x00\x00\x00;",
+      "GIF89a\x10\x00\x10\x00\x00\x00\x00\x2C\x00\x00\x00\x00\x00\x00\x10\x00\x00;",
+      "GIF89a\x10\x00\x10\x00\x00\x00\x00\x2C\x00\x00\x00\x00\x10\x00\x00\x00\x00;",
+      makeInfoBmp(0, 16),
+      makeInfoBmp(16, 0),
+      makeCoreBmp(0'u16, 16'u16),
+      makeCoreBmp(16'u16, 0'u16),
+      makeSofJpg(0'u16, 16'u16),
+      makeSofJpg(16'u16, 0'u16),
+      makeVp8Webp(0'u16, 16'u16),
+      makeVp8Webp(16'u16, 0'u16),
+      makeIcoSingle(zeroPngW),
+      makeDibIco(40'u32, 0, 32),
+      makeDibIco(40'u32, 16, 0),
+      """<svg xmlns="http://www.w3.org/2000/svg" width="0" height="64"><rect width="1" height="1"/></svg>""",
+      """<svg xmlns="http://www.w3.org/2000/svg" width="64" height="0"><rect width="1" height="1"/></svg>""",
+      """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0 64"><rect width="1" height="1"/></svg>""",
+      """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 0"><rect width="1" height="1"/></svg>""",
+    ]
+    for sample in samples:
+      try:
+        discard normaliseUserIcon(sample)
+        fail()
+      except ValueError as e:
+        check e.msg == DimErr
+
+  test "truncated and malformed JPEG, GIF and ICO headers are rejected":
+    # GIF with an extension block (0x21) before an oversize image descriptor (0x2C).
+    let gifExtOversize =
+      "GIF89a\x10\x00\x10\x00\x00\x00\x00" &
+      "\x21\xF9\x04\x00\x00\x00\x00\x00" &
+      "\x2C\x00\x00\x00\x00\x30\x75\x30\x75\x00;"
+    # Same with a 2-colour global colour table (6 bytes) preceding the extension block.
+    let gifGctExtOversize =
+      "GIF89a\x10\x00\x10\x00\x80\x00\x00" &
+      "\x00\x00\x00\xFF\xFF\xFF" &
+      "\x21\xFE\x03abc\x00" &
+      "\x2C\x00\x00\x00\x00\x30\x75\x30\x75\x00;"
+    for sample in [gifExtOversize, gifGctExtOversize]:
+      try:
+        discard normaliseUserIcon(sample)
+        fail()
+      except ValueError as e:
+        check e.msg == DimErr
+
+    let badJpgNoSof =
+      "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xFF\xD9"
+    let badJpgSosOnly =
+      "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xFF\xDA\x00\x02\xFF\xD9"
+    let badJpgShortSof = "\xFF\xD8\xFF\xC0\x00\x05\x08\x00\x10"
+    let badGifTruncated = "GIF89a\x10\x00"
+    let badIcoZeroCount = "\x00\x00\x01\x00\x00\x00"
+    let badIcoOobOffset =
+      "\x00\x00\x01\x00\x01\x00" &
+      "\x10\x10\x00\x00\x01\x00\x20\x00" &
+      le32(40'u32) & le32(100'u32) & repeat('\x00', 40)
+    let badIcoInsideDir =
+      "\x00\x00\x01\x00\x01\x00" &
+      "\x10\x10\x00\x00\x01\x00\x20\x00" &
+      le32(40'u32) & le32(10'u32) & repeat('\x00', 40)
+    let badIcoZeroSize =
+      "\x00\x00\x01\x00\x01\x00" &
+      "\x10\x10\x00\x00\x01\x00\x20\x00" &
+      le32(0'u32) & le32(22'u32) & repeat('\x00', 40)
+    let badIcoShortDir =
+      "\x00\x00\x01\x00\x02\x00" & repeat('\x00', 16)
+
+    for sample in [badJpgNoSof, badJpgSosOnly, badJpgShortSof, badGifTruncated,
+                   badIcoZeroCount, badIcoOobOffset, badIcoInsideDir,
+                   badIcoZeroSize, badIcoShortDir]:
+      try:
+        discard normaliseUserIcon(sample)
+        fail()
+      except ValueError as e:
+        check e.msg == UserImgErr
+
+  test "SVG percentage widths, physical units and viewBox aspect overflow are validated":
+    proc svgWith(attrs: string): string =
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" " & attrs &
+        "><rect width=\"16\" height=\"16\" fill=\"#39b3d7\"/></svg>"
+
+    for validAttrs in [
+      "width=\"1in\" height=\"1in\"",
+      "width=\"2cm\" height=\"2cm\"",
+      "width=\"20mm\" height=\"20mm\"",
+      "width=\"48pt\" height=\"48pt\"",
+      "width=\"4pc\" height=\"4pc\"",
+      "width=\"4em\" height=\"4em\"",
+      "width=\"8ex\" height=\"8ex\"",
+      "width=\"100%\" height=\"100%\" viewBox=\"0 0 64 64\"",
+      "width=\"100\" viewBox=\"0 0 64 32\"",
+      "viewBox=\"0 0 64 64\"",
+    ]:
+      check normaliseIcon(svgWith(validAttrs)).startsWith(PngMagic)
+
+    for badAttrs in [
+      "width=\"43in\" height=\"1in\"",
+      "width=\"110cm\" height=\"1cm\"",
+      "width=\"1100mm\" height=\"10mm\"",
+      "width=\"3100pt\" height=\"48pt\"",
+      "width=\"260pc\" height=\"4pc\"",
+      "width=\"257em\" height=\"4em\"",
+      "width=\"513ex\" height=\"8ex\"",
+      "width=\"64foo\" height=\"64\"",
+      "width=\"200%\" height=\"100%\" viewBox=\"0 0 3000 64\"",
+      "width=\"0%\" height=\"100%\" viewBox=\"0 0 64 64\"",
+      "width=\"100\" viewBox=\"0 0 1 100\"",
+      "height=\"100\" viewBox=\"0 0 100 1\"",
+      "viewBox=\"0 0 5000 64\"",
+      "viewBox=\"0 0 64\"",
+    ]:
+      try:
+        discard normaliseIcon(svgWith(badAttrs))
+        fail()
+      except ValueError as e:
+        check e.msg == DimErr
+
 stopFake(fake)

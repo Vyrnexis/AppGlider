@@ -92,6 +92,40 @@ proc hasZombieChildren(): bool =
   let w = posix.waitpid(Pid(-1), status, WNOHANG)
   w > 0
 
+proc isZombie(pid: Pid): bool =
+  try:
+    let stat = readFile("/proc/" & $pid & "/stat")
+    result = stat[stat.rfind(')') + 2] == 'Z'
+  except IOError, OSError:
+    result = false
+
+proc stopChild(pid: Pid, ownGroup = true) =
+  ## Kills and reaps a child the test did not see reaped. A child that is already
+  ## reaped is left alone, so a reused pid is never signalled.
+  var status: cint = 0
+  if posix.waitpid(pid, status, WNOHANG) == 0:
+    if ownGroup: discard posix.killpg(pid, SIGKILL)
+    discard posix.kill(pid, SIGKILL)
+    discard posix.waitpid(pid, status, 0)
+
+proc isReaped(pid: Pid): bool =
+  ## Whether nothing is left to wait for: neither a running child nor a zombie.
+  var status: cint = 0
+  posix.waitpid(pid, status, WNOHANG) == -1 and errno == ECHILD
+
+proc runCaptured(spec: ProcSpec): tuple[res: RunResult, output: string] =
+  var child = start(spec)
+  defer: stopChild(child.pid, spec.newSession)
+  var output = ""
+  result.res = child.wait(10.0, nil, proc (data: openArray[char]) =
+    for ch in data: output.add(ch))
+  result.output = output
+
+proc shellSpec(command: string, output = omNull, logPath = "", cwd = "",
+               newSession = true): ProcSpec =
+  ProcSpec(argv: @["/bin/sh", "-c", command], env: baseEnv(), cwd: cwd,
+           output: output, logPath: logPath, newSession: newSession)
+
 type
   CancelWatch = object
     marker: string
@@ -251,6 +285,138 @@ suite "subprocess fd hygiene":
         let lines = captured.splitLines()
         check not lines.anyIt(it.startsWith($lowFd & "="))
         check not lines.anyIt(it.startsWith($highFd & "="))
+
+suite "subprocess arguments, log file and environment":
+  test "an empty argv raises OSError with EINVAL":
+    var raised = false
+    try:
+      discard start(ProcSpec(env: baseEnv(), output: omNull, newSession: true))
+    except OSError as err:
+      raised = true
+      check err.errorCode == int32(EINVAL)
+    check raised
+    check not hasZombieChildren()
+
+  test "omAppendFile adds to an existing log without truncating it":
+    withTempRoot root:
+      let log = root / "app.log"
+      writeFile(log, "earlier line\n")
+      for word in ["first", "second"]:
+        let ran = runCaptured(shellSpec("echo " & word, omAppendFile, log))
+        check ran.res.exitCode == 0
+      check readFile(log) == "earlier line\nfirst\nsecond\n"
+
+  test "a log that cannot be opened raises OSError and starts nothing":
+    withTempRoot root:
+      let ranMarker = root / "ran"
+      var cases = @[(root / "missing-folder" / "app.log", ENOENT), (root, EISDIR)]
+      if posix.getuid() != 0:  # root writes read-only files too
+        let readOnly = root / "read-only.log"
+        writeFile(readOnly, "kept")
+        doAssert posix.chmod(readOnly.cstring, Mode(0o444)) == 0
+        cases.add((readOnly, EACCES))
+      for (log, code) in cases:
+        var raised = false
+        try:
+          var child = start(shellSpec(": > '" & ranMarker & "'", omAppendFile, log))
+          stopChild(child.pid)
+        except OSError as err:
+          raised = true
+          check err.errorCode == int32(code)
+          check log in err.msg
+        check raised
+        check not hasZombieChildren()
+      check not fileExists(ranMarker)
+
+  test "the child gets only the environment in the spec":
+    let envProgram = findExe("env", followSymlinks = false)
+    require envProgram.len > 0
+    withEnv("APPGLIDER_PARENT_ONLY", "leaked"):
+      let ran = runCaptured(ProcSpec(
+        argv: @[envProgram], env: @[("ONLY_THIS", "yes")], output: omCapture,
+        newSession: true))
+      check ran.res.exitCode == 0
+      check ran.output == "ONLY_THIS=yes\n"
+
+  test "cwd is the child's working folder":
+    withTempRoot root:
+      let folder = root / "work folder"
+      createDir(folder)
+      let ran = runCaptured(shellSpec("pwd -P", omCapture, cwd = folder))
+      check ran.res.exitCode == 0
+      check ran.output == expandFilename(folder) & "\n"
+
+suite "subprocess exit status and lifecycle":
+  test "the exit code is the status, or minus the signal that ended the child":
+    check runCaptured(shellSpec("exit 42")).res.exitCode == 42
+    let killed = runCaptured(shellSpec("kill -9 $$")).res
+    check killed.exitCode == -int(SIGKILL)
+    check killed.exitCode == -9
+    check not killed.timedOut
+    check not killed.cancelled
+
+  test "an exception from onOutput kills the group and reaps the child":
+    withTempRoot root:
+      let grandPidFile = root / "grand.pid"
+      var child = start(shellSpec(
+        "sleep 30 &\necho $! > '" & grandPidFile & "'\necho ready\nwait", omCapture))
+      var grandPid = 0
+      defer:
+        stopChild(child.pid)
+        killLeftover(grandPid)
+      expect ValueError:
+        discard child.wait(10.0, nil, proc (data: openArray[char]) =
+          raise newException(ValueError, "output refused"))
+      grandPid = readPidFile(grandPidFile)
+      check grandPid > 0
+      check isReaped(child.pid)
+      check child.outFd == -1
+      if grandPid > 0 and waitProcessGone(Pid(grandPid)):
+        grandPid = 0
+      else:
+        fail()
+
+  test "waiting on a pid of zero or less reaps nothing and closes the pipe":
+    var bystander = start(shellSpec("exit 7", newSession = false))
+    defer: stopChild(bystander.pid, ownGroup = false)
+    let deadline = getMonoTime() + initDuration(seconds = 10)
+    while not isZombie(bystander.pid) and getMonoTime() < deadline:
+      sleep(5)
+    require isZombie(bystander.pid)  # exited, so a wait for "any child" would take it
+    for pid in [Pid(0), Pid(-1)]:
+      let fd = posix.open("/dev/null", O_RDONLY)
+      doAssert fd >= 0
+      var none = Started(pid: pid, outFd: fd)
+      let res = none.wait(1.0)
+      check res == RunResult()
+      check none.outFd == -1
+      check posix.fcntl(fd, F_GETFD) == -1
+    check bystander.wait(5.0).exitCode == 7
+
+  test "a timeout of zero or less ends a running child at once":
+    for timeout in [0.0, -5.0]:
+      var child = start(shellSpec("exec sleep 20"))
+      defer: stopChild(child.pid)
+      let began = getMonoTime()
+      let res = child.wait(timeout)
+      check res.timedOut
+      check not res.cancelled
+      check res.exitCode == -int(SIGKILL)
+      check (getMonoTime() - began).inMilliseconds < 5000
+      check isReaped(child.pid)
+
+  test "without newSession the child stays in this group and a timeout still kills it":
+    var own = start(shellSpec("exec sleep 20"))
+    defer: stopChild(own.pid)
+    check posix.getpgid(own.pid) == own.pid
+
+    var shared = start(shellSpec("exec sleep 20", newSession = false))
+    defer: stopChild(shared.pid, ownGroup = false)
+    check posix.getpgid(shared.pid) == posix.getpgrp()
+    check posix.getsid(shared.pid) == posix.getsid(Pid(0))
+    let res = shared.wait(0.1)
+    check res.timedOut
+    check res.exitCode == -int(SIGKILL)
 
 suite "subprocess capture, timeout and cancel":
   test "omCapture separates or merges stderr as requested":

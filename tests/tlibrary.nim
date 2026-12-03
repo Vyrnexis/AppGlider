@@ -2346,4 +2346,138 @@ suite "review regressions":
     check ("Icon=" & lib.iconPath(old)) in readFile(shortcut)
     check not lib.usesDefaultIcon(old)
 
+proc recordsAt(path, version: string): OrderedTable[string, Installed] =
+  result = initOrderedTable[string, Installed]()
+  result[app.id] = Installed(path: path, version: some(version), managed: true)
+
+type
+  RegistryJob = object
+    lib: Library
+    path: string
+    versions: ptr array[3, string]
+
+proc readThrice(job: RegistryJob) {.thread.} =
+  {.cast(gcsafe).}:
+    for i in 0 ..< 3:
+      job.versions[i] = job.lib.records[app.id].version.get("")
+
+proc writeVersion(job: RegistryJob) {.thread.} =
+  {.cast(gcsafe).}:
+    job.lib.saveRecords(recordsAt(job.path, "2.0.0"))
+
+suite "the parsed registry kept by each thread":
+  setup:
+    let e = newLibEnv(fake)
+    let lib = e.lib
+    let registry = lib.dataDir / "library.json"
+    let location = e.external / "photocraft.AppImage"
+    lib.saveRecords(recordsAt(location, "1.0.0"))
+  teardown:
+    e.close()
+
+  test "two libraries on one thread each read their own file":
+    let other = stock(makeTestLibrary(e.root / "second"))
+    defer: free(other)
+    other.saveRecords(recordsAt(location, "9.0.0"))
+    for _ in 0 ..< 2:
+      check lib.records[app.id].version == some("1.0.0")
+      check other.records[app.id].version == some("9.0.0")
+    # Two names of one file have the same stamp: only the path tells the cache apart.
+    let otherRegistry = other.dataDir / "library.json"
+    removeFile(otherRegistry)
+    createHardlink(registry, otherRegistry)
+    discard lib.records
+    let before = other.libraryParses
+    check other.records[app.id].version == some("1.0.0")
+    check other.libraryParses == before + 1
+
+  test "a registry deleted from outside is not answered from the cache":
+    check lib.records[app.id].version == some("1.0.0")
+    let saved = readFile(registry)
+    removeFile(registry)
+    check lib.records.len == 0
+    check lib.entries.len == 0
+    writeFile(registry, saved.replace("1.0.0", "3.0.0"))
+    check lib.records[app.id].version == some("3.0.0")
+
+  test "a worker thread parses the registry once for repeated reads":
+    check lib.records[app.id].version == some("1.0.0")
+    let before = lib.libraryParses
+    var versions: array[3, string]
+    for round in 1 .. 2:  # a new thread starts with nothing kept
+      var worker: Thread[RegistryJob]
+      createThread(worker, readThrice, RegistryJob(lib: lib, versions: addr versions))
+      joinThread(worker)
+      check versions == ["1.0.0", "1.0.0", "1.0.0"]
+      check lib.libraryParses == before + round
+    check lib.records[app.id].version == some("1.0.0")
+    check lib.libraryParses == before + 2  # this thread's copy outlived the workers
+
+  test "a thread with a kept copy sees what another thread saved":
+    check lib.records[app.id].version == some("1.0.0")
+    let before = lib.libraryParses
+    var worker: Thread[RegistryJob]
+    createThread(worker, writeVersion, RegistryJob(lib: lib, path: location))
+    joinThread(worker)
+    let afterWrite = lib.libraryParses
+    check afterWrite >= before
+    check lib.records[app.id].version == some("2.0.0")
+    check lib.libraryParses == afterWrite + 1
+
+suite "running apps across a library":
+  setup:
+    let e = newLibEnv(fake)
+    let lib = e.lib
+    var children: seq[Process]
+  teardown:
+    for child in children:
+      child.kill()
+      discard child.waitForExit()
+      child.close()
+    e.close()
+
+  test "running and idle apps are told apart in one pass":
+    let first = e.install("1.0.0", target = starter[0])
+    discard e.install("1.0.0", target = starter[1])
+    let third = e.install("1.0.0", target = starter[2])
+    children.add start(first.path)
+    children.add start(third.path)
+    procScans = 0
+    check lib.runningApps([starter[0], starter[1], starter[2]]) ==
+      [starter[0].id, starter[2].id].toHashSet
+    check procScans == 1
+    procScans = 0
+    check lib.runningApps([starter[1]]).len == 0
+    check procScans == 1
+
+  test "no installed app to ask about means no pass over the processes":
+    procScans = 0
+    check lib.runningApps(newSeq[App]()).len == 0
+    check lib.runningApps([starter[0], starter[1]]).len == 0
+    check procScans == 0
+
+  test "an app listed twice is answered once":
+    let installed = e.install("1.0.0")
+    children.add start(installed.path)
+    procScans = 0
+    check lib.runningApps([app, app]) == [app.id].toHashSet
+    check procScans == 1
+
+  test "an app whose ownership marker is missing or wrong is not reported":
+    let first = e.install("1.0.0", target = starter[0])
+    let second = e.install("1.0.0", target = starter[1])
+    children.add start(first.path)
+    children.add start(second.path)
+    let both = [starter[0], starter[1]]
+    check lib.runningApps(both) == [starter[0].id, starter[1].id].toHashSet
+    let marker = root(first) / ".appglider"
+    for damaged in ["", "not ours", "AppGlider\n" & starter[0].id & "\nsomeone/else\n"]:
+      writeFile(marker, damaged)
+      check lib.runningApps(both) == [starter[1].id].toHashSet
+    removeFile(marker)
+    check lib.runningApps(both) == [starter[1].id].toHashSet
+    procScans = 0
+    check lib.runningApps([starter[0]]).len == 0
+    check procScans == 0
+
 fake.stopFake()

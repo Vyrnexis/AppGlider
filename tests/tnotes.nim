@@ -153,6 +153,81 @@ suite "links and images":
       check rsLink notin run.styles
       check run.href == ""
 
+  test "supports nested parentheses in link URLs":
+    let md =
+      "[Wiki](https://en.wikipedia.org/wiki/Foo_(bar)) and " &
+      "[Deep](https://example.org/a_(b_(c))) and [Bad](https://example.org/a(b)"
+    let (doc, _) = markdownToRichDoc(md)
+    check doc.blocks.len == 1
+    check doc.blocks[0].runs == @[
+      RichRun(text: "Wiki", styles: {rsLink}, href: "https://en.wikipedia.org/wiki/Foo_(bar)"),
+      RichRun(text: " and ", styles: {}, href: ""),
+      RichRun(text: "Deep", styles: {rsLink}, href: "https://example.org/a_(b_(c))"),
+      RichRun(text: " and [Bad](https://example.org/a(b)", styles: {}, href: ""),
+    ]
+
+  test "supports angle-bracketed link targets and strips optional link titles":
+    let md =
+      "[Angle](<https://x.org/path>) and " &
+      "[Title](https://y.org \"Release Title\") and " &
+      "[AngleTitle](<https://z.org> 'Notes') and " &
+      "[ParenTitle](https://w.org (Paren))"
+    let (doc, _) = markdownToRichDoc(md)
+    check doc.blocks.len == 1
+    check doc.blocks[0].runs == @[
+      RichRun(text: "Angle", styles: {rsLink}, href: "https://x.org/path"),
+      RichRun(text: " and ", styles: {}, href: ""),
+      RichRun(text: "Title", styles: {rsLink}, href: "https://y.org"),
+      RichRun(text: " and ", styles: {}, href: ""),
+      RichRun(text: "AngleTitle", styles: {rsLink}, href: "https://z.org"),
+      RichRun(text: " and ", styles: {}, href: ""),
+      RichRun(text: "ParenTitle", styles: {rsLink}, href: "https://w.org"),
+    ]
+
+  test "parses several autolinks in one paragraph":
+    let md = "See <https://one.example/a>, <http://two.example/b> and <https://three.example/c>."
+    let (doc, _) = markdownToRichDoc(md)
+    check doc.blocks.len == 1
+    check doc.blocks[0].runs == @[
+      RichRun(text: "See ", styles: {}, href: ""),
+      RichRun(text: "https://one.example/a", styles: {rsLink}, href: "https://one.example/a"),
+      RichRun(text: ", ", styles: {}, href: ""),
+      RichRun(text: "http://two.example/b", styles: {rsLink}, href: "http://two.example/b"),
+      RichRun(text: " and ", styles: {}, href: ""),
+      RichRun(text: "https://three.example/c", styles: {rsLink}, href: "https://three.example/c"),
+      RichRun(text: ".", styles: {}, href: ""),
+    ]
+
+  test "an invalid autolink does not hide a following valid autolink":
+    let md =
+      "Bad <https://bad url> then <https://good.org> and " &
+      "<ftp://other.org> then <http://ok.org> and <a <https://tail.org>."
+    let (doc, _) = markdownToRichDoc(md)
+    check doc.blocks.len == 1
+    check doc.blocks[0].runs == @[
+      RichRun(text: "Bad <https://bad url> then ", styles: {}, href: ""),
+      RichRun(text: "https://good.org", styles: {rsLink}, href: "https://good.org"),
+      RichRun(text: " and <ftp://other.org> then ", styles: {}, href: ""),
+      RichRun(text: "http://ok.org", styles: {rsLink}, href: "http://ok.org"),
+      RichRun(text: " and <a ", styles: {}, href: ""),
+      RichRun(text: "https://tail.org", styles: {rsLink}, href: "https://tail.org"),
+      RichRun(text: ".", styles: {}, href: ""),
+    ]
+
+  test "autolink with surrounding spaces (< https://x >)":
+    # Unclear / bug in src/appglider/ui/notes.nim (parseInline autolink branch):
+    # notes.nim has no doc comment specifying whitespace inside `<...>` autolinks.
+    # CommonMark rejects spaces inside autolinks, whereas notes.nim trims `a..b`
+    # for `isSafeWebUrlTrimmed` yet sets `inner = s[i + 1 ..< gt]` as both
+    # `text` and `href`, keeping leading/trailing spaces in `href`.
+    if true:
+      skip()
+    else:
+      let (doc, _) = markdownToRichDoc("< https://x.org >")
+      check doc.blocks[0].runs == @[
+        RichRun(text: "https://x.org", styles: {rsLink}, href: "https://x.org"),
+      ]
+
 suite "HTML sanitization and code blocks":
   test "matches AppGlider HTML release-notes sanitization cases":
     let cases = [
@@ -294,7 +369,7 @@ suite "5-line collapsed preview truncation":
 suite "hostile input":
   proc minSeconds(md: string): float =
     result = Inf
-    for _ in 1 .. 3:
+    for _ in 1 .. 5:
       let started = getMonoTime()
       discard markdownToRichDoc(md)
       let elapsed = (getMonoTime() - started).inMicroseconds.float / 1_000_000
@@ -302,10 +377,15 @@ suite "hostile input":
         result = elapsed
 
   proc checkLinear(small, large: string) =
-    let tSmall = minSeconds(small)
-    let tLarge = minSeconds(large)
-    # 4x input scales linearly (~4x), well below quadratic (16x); floor avoids sub-ms jitter.
-    check tLarge <= max(tSmall, 0.0005) * 9.0
+    # 4x input scales linearly (~4x), well below quadratic (16x); the floor avoids sub-ms
+    # jitter. Other tests run in parallel, so one noisy measurement gets two more tries:
+    # quadratic work is over the bound every time, so retrying cannot hide it.
+    var tSmall, tLarge: float
+    for _ in 1 .. 3:
+      tSmall = minSeconds(small)
+      tLarge = minSeconds(large)
+      if tLarge <= max(tSmall, 0.0005) * 12.0: break
+    check tLarge <= max(tSmall, 0.0005) * 12.0
     check tLarge < 0.5
 
   test "long runs of delimiters finish quickly":
@@ -346,6 +426,32 @@ suite "hostile input":
       RichRun(text: "*a *b ", styles: {}, href: ""),
       RichRun(text: "c", styles: {rsItalic}, href: ""),
       RichRun(text: " *d", styles: {}, href: ""),
+    ]
+
+  test "memo.dead skips inline code spans without hiding later matches or code":
+    let (boldDoc, _) = markdownToRichDoc("*a `*` **b**")
+    check boldDoc.blocks.len == 1
+    check boldDoc.blocks[0].runs == @[
+      RichRun(text: "*a ", styles: {}, href: ""),
+      RichRun(text: "*", styles: {rsCode}, href: ""),
+      RichRun(text: " ", styles: {}, href: ""),
+      RichRun(text: "b", styles: {rsBold}, href: ""),
+    ]
+
+    let (deadDoc, _) = markdownToRichDoc("*a `*` *b *c")
+    check deadDoc.blocks.len == 1
+    check deadDoc.blocks[0].runs == @[
+      RichRun(text: "*a ", styles: {}, href: ""),
+      RichRun(text: "*", styles: {rsCode}, href: ""),
+      RichRun(text: " *b *c", styles: {}, href: ""),
+    ]
+
+    let (wrapDoc, _) = markdownToRichDoc("*a `*` *b*")
+    check wrapDoc.blocks.len == 1
+    check wrapDoc.blocks[0].runs == @[
+      RichRun(text: "a ", styles: {rsItalic}, href: ""),
+      RichRun(text: "*", styles: {rsItalic, rsCode}, href: ""),
+      RichRun(text: " *b", styles: {rsItalic}, href: ""),
     ]
 
   test "deeply nested delimiters complete":

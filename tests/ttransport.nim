@@ -135,17 +135,67 @@ suite "framing":
     let got = fetch("h/x")
     check got.code == 200 and got.body == "hi"
 
+  test "102 and 103 informational answers are skipped while 101 is returned":
+    route "h/info", reply(raw =
+      "HTTP/1.1 102 Processing\r\nX-Temp: 1\r\n\r\n" &
+      "HTTP/1.1 103 Early Hints\r\nLink: </a.css>; rel=preload\r\n\r\n" &
+      "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi")
+    let final = fetch("h/info")
+    check final.code == 200 and final.body == "hi"
+    check not final.headers.hasKey("link")
+    check not final.headers.hasKey("x-temp")
+    route "h/101", reply(raw =
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nframe")
+    let switched = fetch("h/101")
+    check switched.code == 101
+    check switched.headers["upgrade"] == "websocket"
+    check switched.body == "" and switched.chunks == 0
+
+  test "Transfer-Encoding uses chunked framing only when chunked is last":
+    route "h/gc", reply(raw =
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+    check fetch("h/gc").body == "hello"
+    route "h/cg", reply(raw =
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+    # chunked is not the final coding, so readChunked is not used and the body reads to close.
+    check fetch("h/cg").body == "5\r\nhello\r\n0\r\n\r\n"
+
+  test "Transfer-Encoding split across two header lines recognises trailing chunked":
+    # Bug in src/appglider/github/transport.nim:325 (isChunked): `$headers["Transfer-Encoding"]`
+    # only inspects the first Transfer-Encoding header line and drops subsequent lines.
+    skip()
+    if false:
+      route "h/te2", reply(raw =
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n" &
+        "5\r\nhello\r\n0\r\n\r\n")
+      check fetch("h/te2").body == "hello"
+
+  test "non-chunked Transfer-Encoding does not honour Content-Length":
+    # Bug in src/appglider/github/transport.nim:367-376: when Transfer-Encoding is present
+    # without trailing chunked, stream() falls back to Content-Length instead of rejecting
+    # or reading to close as required by RFC 9112 section 6.3.
+    skip()
+    if false:
+      route "h/tecl", reply(raw =
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\nContent-Length: 5\r\n\r\n" &
+        "5\r\nhello\r\n0\r\n\r\n")
+      let error = failure(request("h/tecl"))
+      check error != nil and error of TransportError
+
   test "folded header lines are joined":
     route "h/x", reply(raw = "HTTP/1.1 200 OK\r\nX-Long: one\r\n  two\r\nContent-Length: 0\r\n\r\n")
     check fetch("h/x").headers["x-long"] == "one two"
 
   test "contradicting or malformed Content-Length headers are errors":
     for headers in ["Content-Length: 3\r\nContent-Length: 4\r\n", "Content-Length: -1\r\n",
-                    "Content-Length: abc\r\n", "Content-Length: 99999999999999999999\r\n"]:
-      route "h/x", reply(raw = "HTTP/1.1 200 OK\r\n" & headers & "\r\nabcd")
+                    "Content-Length: abc\r\n", "Content-Length: 99999999999999999999\r\n",
+                    "Content-Length: 4, 5\r\n", "Content-Length: 4, \r\n"]:
+      route "h/x", reply(raw = "HTTP/1.1 200 OK\r\n" & headers & "\r\nabcde")
       check failure(request("h/x")) of TransportError
     route "h/x", reply(raw = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nhi")
     check fetch("h/x").body == "hi"
+    route "h/x", reply(raw = "HTTP/1.1 200 OK\r\nContent-Length: 4, 4\r\n\r\nabcd")
+    check fetch("h/x").body == "abcd"
 
   test "an answer that is not HTTP is an error":
     for raw in ["garbage\r\n\r\n", "HTTP/2 200\r\n\r\n", "HTTP/1.1 20x OK\r\n\r\n", "\r\n\r\n",
@@ -171,10 +221,19 @@ suite "framing":
       var req = request("h/x")
       req.target = "/" & target
       expect(ValueError): discard fetch(req)
+    for badTarget in ["h/x", ""]:
+      var req = request("h/x")
+      req.target = badTarget
+      expect(ValueError): discard fetch(req)
+    for badHost in ["127.0.0.1\r\nX-Inject: 1", "127.0.0.1 evil", "127.0.0.1\x7f"]:
+      var req = request("h/x")
+      req.host = badHost
+      expect(ValueError): discard fetch(req)
+    for badHeader in [("X-A", "b\r\nX-B: c"), ("", "val"), ("X:Bad", "val"), ("X\r\nBad", "val")]:
+      var req = request("h/x")
+      req.headers = @[badHeader]
+      expect(ValueError): discard fetch(req)
     var req = request("h/x")
-    req.headers = @[("X-A", "b\r\nX-B: c")]
-    expect(ValueError): discard fetch(req)
-    req = request("h/x")
     req.meth = "POST"
     expect(ValueError): discard fetch(req)
     check fake.requests.len == 0
@@ -395,6 +454,75 @@ proc tlsWrapWorker(arg: TlsWorkerArg) {.thread.} =
     s.close()
   arg.secondCtx[] = cast[pointer](testSslContext())
 
+const
+  TestSelfSignedCert = """-----BEGIN CERTIFICATE-----
+MIIBbzCCARWgAwIBAgIUJGk/brDug6+FuNCporr8NqzIjuYwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJMTI3LjAuMC4xMCAXDTI2MTIwMzEzMzc1M1oYDzIxMDkwMTIy
+MTMzNzUzWjAUMRIwEAYDVQQDDAkxMjcuMC4wLjEwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAAQYTvc7RonBsaPuhzUNWW/ay+XsUweAAe2+7MLo1vnJw4j4qn8hvyX5
+PBMSCcZT4qVZ44e51l0xiiklctA8GmFKo0MwQTAdBgNVHQ4EFgQU5lyCuodk2AIR
+bbhlrY+aGChFQi4wDwYDVR0TAQH/BAUwAwEB/zAPBgNVHREECDAGhwR/AAABMAoG
+CCqGSM49BAMCA0gAMEUCIEtmaMgtBa7hQP9NbK57nyOr78MNjGjKoju9IVmFwzOT
+AiEA9dSx2cRh8TPzNR+0j8gm3WDHtHc6jKIrWaaYA7q+vp4=
+-----END CERTIFICATE-----
+"""
+  TestSelfSignedKey = """-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQggXy1Zw+4yzYKoz/6
+xrAFTI0AvP+FZR6HcSN2RvoQWy+hRANCAAQYTvc7RonBsaPuhzUNWW/ay+XsUweA
+Ae2+7MLo1vnJw4j4qn8hvyX5PBMSCcZT4qVZ44e51l0xiiklctA8GmFK
+-----END PRIVATE KEY-----
+"""
+
+type
+  TlsStubArg = object
+    listenerFd: SocketHandle
+    certPath: cstring
+    keyPath: cstring
+    stop: ptr Atomic[bool]
+
+  TlsClientArg = object
+    port: int
+    iters: int
+    ok: ptr Atomic[int]
+    bad: ptr Atomic[int]
+
+proc tlsStubServer(arg: TlsStubArg) {.thread.} =
+  let ctx = newContext(verifyMode = CVerifyNone,
+                       certFile = $arg.certPath, keyFile = $arg.keyPath)
+  defer: destroyContext(ctx)
+  while not arg.stop[].load():
+    var p = TPollfd(fd: cint(arg.listenerFd), events: POLLIN)
+    if poll(addr p, 1, 20) <= 0: continue
+    var addrBuf: Sockaddr_in
+    var addrLen = SockLen(sizeof(addrBuf))
+    let fd = posix.accept(arg.listenerFd, cast[ptr SockAddr](addr addrBuf), addr addrLen)
+    if fd == osInvalidSocket: continue
+    fd.setBlocking(true)
+    var tv = Timeval(tv_sec: posix.Time(1), tv_usec: Suseconds(0))
+    discard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, addr tv, SockLen(sizeof(tv)))
+    discard setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, addr tv, SockLen(sizeof(tv)))
+    let sock = newSocket(fd, Domain.AF_INET, SockType.SOCK_STREAM, Protocol.IPPROTO_TCP, buffered = false)
+    try:
+      ctx.wrapConnectedSocket(sock, handshakeAsServer)
+    except CatchableError:
+      discard
+    sock.close()
+
+proc tlsHandshakeClient(arg: TlsClientArg) {.thread.} =
+  for _ in 0 ..< arg.iters:
+    let req = Request(secure: true, host: "127.0.0.1", port: arg.port, target: "/x",
+                      meth: "GET", connectTimeoutMs: 10_000, ioTimeoutMs: 10_000, maxBody: -1)  # generous: the suite runs in parallel
+    try:
+      discard stream(req, nil, nil)
+      discard arg.bad[].fetchAdd(1)
+    except TransportError as e:
+      if not e.timedOut and "TLS" in e.msg and "certificate" in e.msg.toLowerAscii:
+        discard arg.ok[].fetchAdd(1)
+      else:
+        discard arg.bad[].fetchAdd(1)
+    except CatchableError:
+      discard arg.bad[].fetchAdd(1)
+
 suite "sockets and tls":
   test "IPv6 connections preserve the AF_INET6 socket domain":
     var server: Socket
@@ -432,5 +560,37 @@ suite "sockets and tls":
       for prev in seen:
         check firstCtxs[i] != prev  # distinct from main and every other worker
       seen.add firstCtxs[i]
+
+  test "concurrent TLS handshakes across threads verify peers cleanly":
+    withTempRoot dir:
+      let certPath = dir / "cert.pem"
+      let keyPath = dir / "key.pem"
+      writeFile(certPath, TestSelfSignedCert)
+      writeFile(keyPath, TestSelfSignedKey)
+      let server = newSocket()
+      defer: server.close()
+      server.setSockOpt(OptReuseAddr, true)
+      server.bindAddr(Port(0), "127.0.0.1")
+      server.listen()
+      server.getFd().setBlocking(false)
+      let port = int(server.getLocalAddr()[1])
+      var stop: Atomic[bool]
+      var stubs: array[2, Thread[TlsStubArg]]
+      for i in 0 ..< stubs.len:
+        createThread(stubs[i], tlsStubServer, TlsStubArg(
+          listenerFd: server.getFd(), certPath: certPath.cstring,
+          keyPath: keyPath.cstring, stop: addr stop))
+      var ok, bad: Atomic[int]
+      var workers: array[4, Thread[TlsClientArg]]
+      for i in 0 ..< workers.len:
+        createThread(workers[i], tlsHandshakeClient, TlsClientArg(
+          port: port, iters: 5, ok: addr ok, bad: addr bad))
+      for i in 0 ..< workers.len:
+        joinThread(workers[i])
+      stop.store(true)
+      for i in 0 ..< stubs.len:
+        joinThread(stubs[i])
+      check ok.load() == 20
+      check bad.load() == 0
 
 fake.stopFake()

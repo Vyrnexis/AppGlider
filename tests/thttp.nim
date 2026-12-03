@@ -539,6 +539,93 @@ suite "metadata and the ETag cache":
       check c.readMetadata(latestUrl) == v1
       check fake.requests[^1].header("if-none-match") == ""
 
+  test "etags.json over metadataLimit is ignored before reading":
+    withClient(c, dir):
+      c.setMetadataLimit(500)
+      let padded = $(%*{latestUrl: {"etag": "\"old\"", "body": "{}"}}) & repeat(' ', 600)
+      writeFile(dir / "etags.json", padded)
+      check getFileSize(dir / "etags.json") > 500
+      fake.route(latestKey, etagReply(v1, "\"fresh\""))
+      check c.readMetadata(latestUrl) == v1
+      check fake.requests[0].header("if-none-match") == ""
+      check c.etagFileLoads == 0
+      check parseJson(readFile(dir / "etags.json"))[latestUrl]["etag"].getStr == "\"fresh\""
+
+  test "etags.json with invalid UTF-8 or a non-object root is ignored":
+    for bad in ["\xFF\xFE",
+                "{\"" & latestUrl & "\": {\"etag\": \"\\\"e\\\"\", \"body\": \"\xFF\"}}",
+                "[]", "5", "\"text\"", "true", "null"]:
+      withClient(c, dir):
+        writeFile(dir / "etags.json", bad)
+        fake.route(latestKey, reply(200, v1))
+        check c.readMetadata(latestUrl) == v1
+        check fake.requests[0].header("if-none-match") == ""
+
+  test "disk etag entries with empty or oversize etag or oversize body are skipped":
+    withClient(c, dir):
+      let maxEtag = repeat('b', 256)
+      let hugeBody = "\"" & repeat('x', etagBodyLimit - 1) & "\""
+      check hugeBody.len == etagBodyLimit + 1
+      writeFile(dir / "etags.json", $(%*{
+        apiRoot & "/empty": {"etag": "", "body": "{}"},
+        apiRoot & "/long": {"etag": repeat('a', 257), "body": "{}"},
+        apiRoot & "/max": {"etag": maxEtag, "body": "{\"m\": 1}"},
+        apiRoot & "/huge": {"etag": "\"h\"", "body": hugeBody},
+        apiRoot & "/good": {"etag": "\"ok\"", "body": "{\"ok\": 1}"},
+      }))
+      for name in ["empty", "long", "huge"]:
+        fake.route("api.github.com/" & name, reply(200, v1))
+        check c.readMetadata(apiRoot & "/" & name) == v1
+        check fake.requests[^1].header("if-none-match") == ""
+      fake.route("api.github.com/max", reply(304))
+      check c.readMetadata(apiRoot & "/max") == "{\"m\": 1}"
+      check fake.requests[^1].header("if-none-match") == maxEtag
+      fake.route("api.github.com/good", reply(304))
+      check c.readMetadata(apiRoot & "/good") == "{\"ok\": 1}"
+      check fake.requests[^1].header("if-none-match") == "\"ok\""
+
+  test "updating a cached ETag moves it to most-recent for LRU eviction":
+    withClient(c, dir):
+      for number in 0 ..< etagEntries:
+        c.rememberEtag(apiRoot & "/" & $number, "\"e\"", "{}")
+      c.rememberEtag(apiRoot & "/0", "\"refreshed\"", "{\"v\": 2}")
+      c.rememberEtag(apiRoot & "/" & $etagEntries, "\"e\"", "{}")
+      let entries = parseJson(readFile(dir / "etags.json"))
+      check entries.len == etagEntries
+      check (apiRoot & "/0") in entries
+      check entries[apiRoot & "/0"]["etag"].getStr == "\"refreshed\""
+      check (apiRoot & "/1") notin entries
+      check (apiRoot & "/" & $etagEntries) in entries
+
+  test "an oversize ETag drops the previously cached entry":
+    withClient(c, dir):
+      c.rememberEtag(latestUrl, "\"old\"", v1)
+      check latestUrl in parseJson(readFile(dir / "etags.json"))
+      c.rememberEtag(latestUrl, repeat('x', 257), v1)
+      check latestUrl notin parseJson(readFile(dir / "etags.json"))
+      c.rememberEtag(latestUrl, "\"old2\"", v1)
+      fake.route(latestKey,
+                 reply(200, """{"tag_name": "v2"}""", {"ETag": repeat('y', 257)}),
+                 reply(200, v1))
+      check c.readMetadata(latestUrl) == """{"tag_name": "v2"}"""
+      check latestUrl notin parseJson(readFile(dir / "etags.json"))
+      check c.readMetadata(latestUrl) == v1
+      check fake.requests[^1].header("if-none-match") == ""
+    withClient(c2, dir2):
+      c2.rememberEtag(latestUrl, repeat('x', 257), v1)
+      check not fileExists(dir2 / "etags.json")
+
+  test "external deletion of etags.json invalidates the in-memory cache":
+    withClient(c, dir):
+      fake.route(latestKey, etagReply(v1, "\"v1\""),
+                 etagReply("""{"tag_name": "v2"}""", "\"v2\""))
+      check c.readMetadata(latestUrl) == v1
+      check fileExists(dir / "etags.json")
+      removeFile(dir / "etags.json")
+      check c.readMetadata(latestUrl) == """{"tag_name": "v2"}"""
+      check fake.requests[1].header("if-none-match") == ""
+      check parseJson(readFile(dir / "etags.json"))[latestUrl]["etag"].getStr == "\"v2\""
+
   test "an oversized answer is reported as too large":
     withClient(c, dir):
       fake.route(latestKey, reply(200, repeat(' ', maxMetadata + 1), {"ETag": "\"tag\""}))

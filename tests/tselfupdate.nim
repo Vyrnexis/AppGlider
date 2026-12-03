@@ -832,4 +832,157 @@ suite "MoveSelfCleanupTests":
       finally:
         resetHooks()
 
+suite "PendingAndPersistenceTests":
+  const
+    RunningName = "AppGlider-0.8.1-x86_64.AppImage"
+    OlderName = "AppGlider-0.7.0-x86_64.AppImage"
+    PendingName = "AppGlider-0.9.0-x86_64.AppImage"
+    NextName = "AppGlider-0.9.1-x86_64.AppImage"
+
+  setup:
+    resetHooks()
+    testRunningHook = proc (p: string): bool = false
+
+  teardown:
+    resetHooks()
+
+  template withPendingEnv(body: untyped) =
+    withTempRoot root:
+      let apps {.inject.} = root / "apps"
+      let downloads {.inject.} = root / "Downloads"
+      createDir(apps)
+      createDir(downloads)
+      proc make(path: string): string {.inject.} =
+        writeFile(path, appimageBytes(path))
+        path
+      let image {.inject.} = make(apps / RunningName)
+      let conf {.inject.} = root / "s.ini"
+      var settings {.inject.} = initQtIni()
+      body
+
+  proc stored(conf: string): seq[string] =
+    let saved = loadQtIni(conf)
+    for key in [ReplacedKey, ReadyKey, selfupdate.VersionKey, MovedKey]:
+      if saved.contains(key): result.add key
+
+  test "a new record removes the file an earlier update still had to replace":
+    withPendingEnv:
+      let older = make(apps / OlderName)
+      let next = make(apps / NextName)
+      settings.setSelfReplaced(older)
+      record(settings, Downloaded(old: image, new: next, version: "0.9.1"))
+      check not fileExists(older)
+      check fileExists(image)
+      check fileExists(next)
+
+  test "after a move the file left in the other folder is removed by the next record":
+    withPendingEnv:
+      let left = make(downloads / OlderName)
+      let next = make(apps / NextName)
+      recordMove(settings, left, image)
+      record(settings, Downloaded(old: image, new: next, version: "0.9.1"))
+      check not fileExists(left)
+      check fileExists(image)
+      check not settings.contains(MovedKey)
+
+  test "without a move a replaced file in another folder is left alone":
+    withPendingEnv:
+      let elsewhere = make(downloads / OlderName)
+      settings.setSelfReplaced(elsewhere)
+      record(settings, Downloaded(old: image, new: make(apps / NextName), version: "0.9.1"))
+      check fileExists(elsewhere)
+
+  test "a pending file that is running is not removed":
+    withPendingEnv:
+      let older = make(apps / OlderName)
+      let pending = make(apps / PendingName)
+      settings.setSelfReplaced(older)
+      settings.setSelfReady(pending)
+      testRunningHook = proc (p: string): bool = p == pending
+      record(settings, Downloaded(old: image, new: make(apps / NextName), version: "0.9.1"))
+      check fileExists(pending)
+      check not fileExists(older)
+
+  test "a pending file that is the file being kept under another name is not removed":
+    withPendingEnv:
+      let next = make(apps / NextName)
+      let alias = apps / PendingName
+      createHardlink(next, alias)
+      settings.setSelfReady(alias)
+      record(settings, Downloaded(old: image, new: next, version: "0.9.1"))
+      check fileExists(alias)
+      check fileExists(next)
+
+  test "recording a move removes an update that was never started":
+    withPendingEnv:
+      let pending = make(apps / PendingName)
+      let moved = make(downloads / RunningName)
+      record(settings, Downloaded(old: image, new: pending, version: "0.9.0"))
+      recordMove(settings, image, moved, conf)
+      check not fileExists(pending)
+      check fileExists(image)
+      check fileExists(moved)
+      check selfReady(loadQtIni(conf)) == moved
+
+  test "cleanup saves the settings when the new file vanished":
+    withPendingEnv:
+      let older = make(apps / OlderName)
+      record(settings, Downloaded(old: older, new: apps / NextName, version: "0.9.1"), conf)
+      check stored(conf) == @[ReplacedKey, ReadyKey, selfupdate.VersionKey]
+      cleanup(settings, some(image), conf)
+      check stored(conf).len == 0
+      check fileExists(older)
+
+  test "a dangling link where the new file should be keeps the records":
+    withPendingEnv:
+      let older = make(apps / OlderName)
+      let link = apps / NextName
+      createSymlink(root / "nowhere", link)
+      record(settings, Downloaded(old: older, new: link, version: "0.9.1"), conf)
+      cleanup(settings, some(image), conf)
+      check selfReady(settings) == link
+      check selfReplaced(settings) == older
+      check stored(conf) == @[ReplacedKey, ReadyKey, selfupdate.VersionKey]
+      check symlinkExists(link)
+      check fileExists(older)
+
+  test "cleanup saves that the update arrived while the old file still runs":
+    withPendingEnv:
+      let older = make(apps / OlderName)
+      record(settings, Downloaded(old: older, new: image, version: "0.9.1"), conf)
+      testRunningHook = proc (p: string): bool = p == older
+      cleanup(settings, some(image), conf)
+      check stored(conf) == @[ReplacedKey]
+      check selfReplaced(loadQtIni(conf)) == older
+      check fileExists(older)
+
+  test "a symbolic link is not offered as a ready update":
+    withPendingEnv:
+      let target = make(downloads / NextName)
+      let link = apps / NextName
+      createSymlink(target, link)
+      record(settings, Downloaded(old: image, new: link, version: "0.9.1"), conf)
+      check readyUpdate(settings, some(image), TestVersion, conf).isNone
+      check not settings.contains(ReadyKey)
+      check symlinkExists(link)
+      check fileExists(target)
+
+  test "a file not named like an AppGlider release is not offered":
+    withPendingEnv:
+      let other = make(apps / "Other-0.9.1-x86_64.AppImage")
+      record(settings, Downloaded(old: image, new: other, version: "0.9.1"), conf)
+      check readyUpdate(settings, some(image), TestVersion, conf).isNone
+      check not settings.contains(ReadyKey)
+      check fileExists(other)
+
+  test "a ready update that is forgotten is forgotten in the settings file too":
+    withPendingEnv:
+      let next = make(apps / NextName)
+      record(settings, Downloaded(old: image, new: next, version: "0.9.1"), conf)
+      check readyUpdate(settings, some(image), TestVersion, conf).isSome
+      check stored(conf) == @[ReplacedKey, ReadyKey, selfupdate.VersionKey]
+      removeFile(next)
+      check readyUpdate(settings, some(image), TestVersion, conf).isNone
+      check stored(conf).len == 0
+
 stopFake(fake)
