@@ -4,8 +4,10 @@
 ## connects with a timeout, wraps the socket in TLS with peer and hostname
 ## verification, parses the status line and headers (size-capped), and hands
 ## the body to a callback chunk by chunk, so the caller can hash it, write it to
-## a file, count it or cancel. The body is framed by Content-Length, chunked
-## encoding, or the end of the connection. Redirects are not followed here.
+## a file, count it or cancel. The body is framed by chunked encoding,
+## Content-Length, or the end of the connection. A Transfer-Encoding whose final
+## coding is not chunked is refused (earlier codings are not decoded; AppGlider asks
+## for identity). Redirects are not followed here.
 ##
 ## Every wait is bounded: the connect (all addresses together), the TLS
 ## handshake, and each read. Plain http exists only in test builds.
@@ -321,9 +323,17 @@ proc contentLength(headers: HttpHeaders): int64 =
       result = n
 
 proc isChunked(headers: HttpHeaders): bool =
+  ## Whether chunked is the final transfer coding. Several header lines form one
+  ## list, so that is the last coding of the last line; empty list elements are
+  ## ignored (RFC 9110 section 5.6.1).
   if not headers.hasKey("Transfer-Encoding"): return false
-  let last = ($headers["Transfer-Encoding"]).split(',')[^1].strip.toLowerAscii
-  last == "chunked"
+  let values = seq[string](headers["Transfer-Encoding"])
+  for i in countdown(values.high, 0):
+    let codings = values[i].split(',')
+    for j in countdown(codings.high, 0):
+      let coding = codings[j].strip
+      if coding.len > 0: return coding.toLowerAscii == "chunked"
+  false
 
 # ------------------------------------------------------------------ request
 
@@ -364,7 +374,11 @@ proc stream*(req: Request, onHead: HeadCallback, onChunk: ChunkCallback): Respon
   let ok = result.code in 200 .. 299
   var sink = Sink(cap: if ok: req.maxBody else: int64(errorBodyCap), strict: ok,
                   onChunk: onChunk)
-  if result.headers.isChunked:
+  if result.headers.hasKey("Transfer-Encoding"):
+    # Transfer-Encoding overrides Content-Length (RFC 9112 section 6.3). Without
+    # chunked as the final coding the body could not be decoded, so it is refused.
+    if not result.headers.isChunked:
+      raise fail("The server answered with an unsupported transfer encoding.")
     conn.readChunked(sink)
   else:
     let length = contentLength(result.headers)

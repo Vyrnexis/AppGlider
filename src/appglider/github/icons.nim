@@ -660,7 +660,9 @@ proc checkIcoDimensions(data: string) =
       if w <= 0 or hRaw == 0 or hRaw == low(int32):
         raise newException(ValueError, DimError)
       let hAbs = if hRaw < 0: -hRaw else: hRaw
-      if hAbs < 2:
+      # The height covers the image and its mask. Bounding it here also keeps the
+      # rounding-up division below from overflowing int32.
+      if hAbs < 2 or hAbs > int32(2 * MaxIconDimension):
         raise newException(ValueError, DimError)
       checkSignedDimensions(w, (hAbs + 1) div 2)
     else:

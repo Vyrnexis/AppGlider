@@ -215,18 +215,14 @@ suite "links and images":
     ]
 
   test "autolink with surrounding spaces (< https://x >)":
-    # Unclear / bug in src/appglider/ui/notes.nim (parseInline autolink branch):
-    # notes.nim has no doc comment specifying whitespace inside `<...>` autolinks.
-    # CommonMark rejects spaces inside autolinks, whereas notes.nim trims `a..b`
-    # for `isSafeWebUrlTrimmed` yet sets `inner = s[i + 1 ..< gt]` as both
-    # `text` and `href`, keeping leading/trailing spaces in `href`.
-    if true:
-      skip()
-    else:
-      let (doc, _) = markdownToRichDoc("< https://x.org >")
-      check doc.blocks[0].runs == @[
-        RichRun(text: "https://x.org", styles: {rsLink}, href: "https://x.org"),
-      ]
+    # As in CommonMark, an autolink cannot contain whitespace.
+    for md in ["< https://x.org >", "< https://x.org>", "<https://x.org >"]:
+      let (doc, _) = markdownToRichDoc(md)
+      check doc.blocks[0].runs == @[RichRun(text: md, styles: {}, href: "")]
+    let (doc, _) = markdownToRichDoc("<https://x.org>")
+    check doc.blocks[0].runs == @[
+      RichRun(text: "https://x.org", styles: {rsLink}, href: "https://x.org"),
+    ]
 
 suite "HTML sanitization and code blocks":
   test "matches AppGlider HTML release-notes sanitization cases":

@@ -351,7 +351,7 @@ type
     ## unmatched delimiters are not scanned to the end over and over.
     dead: array[Delim, seq[bool]]  ## scan positions that lead to no closer
     brackets, parens: seq[int]     ## per opener: its closer, -1 none, 0 unknown
-    nextGt, gtTrimEnd, nextUrlStop: int  ## forward caches for `<...>` autolinks
+    nextGt, nextUrlStop: int       ## forward caches for `<...>` autolinks
 
 proc appendRun(runs: var seq[RichRun], text: string, styles: set[RichRunStyle], href: string) =
   if text.len == 0:
@@ -469,21 +469,12 @@ proc parseBracketed(s: string, openBracket: int, memo: var InlineMemo): tuple[ok
 
   (true, s[openBracket + 1 ..< i], rawTarget, j + 1)
 
-proc findNextGt(s: string, after: int, nextGt, gtTrimEnd: var int): int =
+proc findNextGt(s: string, after: int, nextGt: var int): int =
   if nextGt == -1:
     return -1
   if after > nextGt:
     nextGt = s.find('>', after)
-    gtTrimEnd = -1
   nextGt
-
-proc getGtTrimEnd(s: string, gt: int, gtTrimEnd: var int): int =
-  if gtTrimEnd < 0:
-    var b = gt
-    while b > 0 and s[b - 1] in Whitespace:
-      dec b
-    gtTrimEnd = b
-  gtTrimEnd
 
 proc findNextUrlStop(s: string, fromPos: int, nextStop: var int): int =
   if nextStop == -1:
@@ -559,23 +550,17 @@ proc parseInline(s: string, styles: set[RichRunStyle], href: string, runs: var s
         i = link.nextPos
         continue
 
-    # Autolink `<https://...>` or `<http://...>`
+    # Autolink `<https://...>` or `<http://...>`; as in CommonMark, it holds no whitespace.
     if c == '<':
-      let gt = findNextGt(s, i + 1, memo.nextGt, memo.gtTrimEnd)
-      if gt > i + 1:
-        var a = i + 1
-        while a < gt and s[a] in Whitespace:
-          inc a
-        if hasHttpPrefix(s, a, gt):
-          let b = getGtTrimEnd(s, gt, memo.gtTrimEnd)
-          if a < b:
-            let stop = findNextUrlStop(s, a, memo.nextUrlStop)
-            if (stop < 0 or stop >= b) and isSafeWebUrlTrimmed(s, a, b):
-              let inner = s[i + 1 ..< gt]
-              flushBuf()
-              appendRun(runs, inner, styles + {rsLink}, inner)
-              i = gt + 1
-              continue
+      let gt = findNextGt(s, i + 1, memo.nextGt)
+      if gt > i + 1 and hasHttpPrefix(s, i + 1, gt):
+        let stop = findNextUrlStop(s, i + 1, memo.nextUrlStop)
+        if (stop < 0 or stop >= gt) and isSafeWebUrlTrimmed(s, i + 1, gt):
+          let inner = s[i + 1 ..< gt]
+          flushBuf()
+          appendRun(runs, inner, styles + {rsLink}, inner)
+          i = gt + 1
+          continue
 
     # Bold + Italic `***...***`
     if mayNest and c == '*' and i + 2 < s.len and s[i + 1] == '*' and s[i + 2] == '*':

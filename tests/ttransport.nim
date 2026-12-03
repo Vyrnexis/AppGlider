@@ -3,6 +3,7 @@
 ## (plain http, test builds only) and raw local sockets.
 
 import std/[atomics, httpcore, nativesockets, net, os, posix, strutils, unittest]
+from std/openssl import ERR_clear_error, SSL_accept, SSL_free, SSL_new, SSL_set_fd
 import appglider/github/transport
 import ./[fakegithub, helpers]
 
@@ -157,30 +158,39 @@ suite "framing":
     check fetch("h/gc").body == "hello"
     route "h/cg", reply(raw =
       "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
-    # chunked is not the final coding, so readChunked is not used and the body reads to close.
-    check fetch("h/cg").body == "5\r\nhello\r\n0\r\n\r\n"
+    # RFC 9112 section 6.3: chunked is not the final coding, so the chunk framing does
+    # not apply. The RFC would read to close, but that would hand the caller a body it
+    # cannot decode (only identity is asked for), so the answer is refused.
+    let error = failure(request("h/cg"))
+    check error != nil and error of TransportError and "unsupported transfer encoding" in error.msg
 
   test "Transfer-Encoding split across two header lines recognises trailing chunked":
-    # Bug in src/appglider/github/transport.nim:325 (isChunked): `$headers["Transfer-Encoding"]`
-    # only inspects the first Transfer-Encoding header line and drops subsequent lines.
-    skip()
-    if false:
-      route "h/te2", reply(raw =
-        "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n" &
-        "5\r\nhello\r\n0\r\n\r\n")
-      check fetch("h/te2").body == "hello"
+    route "h/te2", reply(raw =
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n" &
+      "5\r\nhello\r\n0\r\n\r\n")
+    check fetch("h/te2").body == "hello"
+
+  test "empty Transfer-Encoding list elements are ignored":
+    # RFC 9110 section 5.6.1: a trailing comma or a blank header line adds nothing.
+    route "h/te3", reply(raw =
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, \r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+    check fetch("h/te3").body == "hello"
+    route "h/te4", reply(raw =
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: ,\r\n\r\n" &
+      "5\r\nhello\r\n0\r\n\r\n")
+    check fetch("h/te4").body == "hello"
+    route "h/te5", reply(raw =
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: ,\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+    let error = failure(request("h/te5"))
+    check error != nil and error of TransportError and "unsupported transfer encoding" in error.msg
 
   test "non-chunked Transfer-Encoding does not honour Content-Length":
-    # Bug in src/appglider/github/transport.nim:367-376: when Transfer-Encoding is present
-    # without trailing chunked, stream() falls back to Content-Length instead of rejecting
-    # or reading to close as required by RFC 9112 section 6.3.
-    skip()
-    if false:
-      route "h/tecl", reply(raw =
-        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\nContent-Length: 5\r\n\r\n" &
-        "5\r\nhello\r\n0\r\n\r\n")
-      let error = failure(request("h/tecl"))
-      check error != nil and error of TransportError
+    # RFC 9112 section 6.3: Transfer-Encoding overrides Content-Length.
+    route "h/tecl", reply(raw =
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\nContent-Length: 5\r\n\r\n" &
+      "5\r\nhello\r\n0\r\n\r\n")
+    let error = failure(request("h/tecl"))
+    check error != nil and error of TransportError and "unsupported transfer encoding" in error.msg
 
   test "folded header lines are joined":
     route "h/x", reply(raw = "HTTP/1.1 200 OK\r\nX-Long: one\r\n  two\r\nContent-Length: 0\r\n\r\n")
@@ -498,15 +508,20 @@ proc tlsStubServer(arg: TlsStubArg) {.thread.} =
     let fd = posix.accept(arg.listenerFd, cast[ptr SockAddr](addr addrBuf), addr addrLen)
     if fd == osInvalidSocket: continue
     fd.setBlocking(true)
-    var tv = Timeval(tv_sec: posix.Time(1), tv_usec: Suseconds(0))
+    var tv = Timeval(tv_sec: posix.Time(10), tv_usec: Suseconds(0))
     discard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, addr tv, SockLen(sizeof(tv)))
     discard setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, addr tv, SockLen(sizeof(tv)))
-    let sock = newSocket(fd, Domain.AF_INET, SockType.SOCK_STREAM, Protocol.IPPROTO_TCP, buffered = false)
-    try:
-      ctx.wrapConnectedSocket(sock, handshakeAsServer)
-    except CatchableError:
-      discard
-    sock.close()
+    # Drive SSL_accept directly instead of std/net.wrapConnectedSocket: when the
+    # client rejects our cert and sends an unknown-ca alert, std/net's raiseSSLError
+    # formats it with ERR_error_string(err, nil), whose process-global static buffer
+    # races with the client thread formatting "certificate verify failed".
+    let ssl = SSL_new(ctx.context)
+    if ssl != nil:
+      discard SSL_set_fd(ssl, fd)
+      discard SSL_accept(ssl)
+      ERR_clear_error()
+      SSL_free(ssl)
+    fd.close()
 
 proc tlsHandshakeClient(arg: TlsClientArg) {.thread.} =
   for _ in 0 ..< arg.iters:

@@ -1069,16 +1069,12 @@ suite "user image formats and header validation":
         check e.msg == UserImgErr
 
   test "ICO DIB height high(int32) is rejected without integer overflow":
-    # Bug in src/appglider/github/icons.nim:665 (checkIcoDimensions): `(hAbs + 1) div 2`
-    # overflows int32 (raising OverflowDefect) when hRaw is high(int32) or -high(int32).
-    skip()
-    if false:
-      for sample in [makeDibIco(40'u32, 16, high(int32)), makeDibIco(40'u32, 16, -high(int32))]:
-        try:
-          discard normaliseUserIcon(sample)
-          fail()
-        except ValueError as e:
-          check e.msg == DimErr
+    for sample in [makeDibIco(40'u32, 16, high(int32)), makeDibIco(40'u32, 16, -high(int32))]:
+      try:
+        discard normaliseUserIcon(sample)
+        fail()
+      except ValueError as e:
+        check e.msg == DimErr
 
   test "BMP BITMAPCOREHEADER and negative or low(int32) heights are validated":
     let coreOut = normaliseUserIcon(makeCoreBmp(1'u16, 1'u16))
