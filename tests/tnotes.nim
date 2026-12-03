@@ -330,3 +330,19 @@ suite "hostile input":
     check text.startsWith("[")
     check "x](https://a.io)" in text
     check text.count("](https://a.io)") == levels - 16
+
+  test "many unmatched angle brackets finish in linear time":
+    for md in [
+      "<".repeat(19_999) & ">",
+      "<".repeat(20_000) & ">",
+      "<".repeat(20_000),
+      "<".repeat(10_000) & " ".repeat(9_999) & ">",
+      "<https://a ".repeat(1_800) & ">",
+      "<https://:80".repeat(1_600) & ">",
+    ]:
+      check seconds(md) < 0.2
+    let (doc, _) = markdownToRichDoc("<".repeat(19_999) & ">")
+    check plainText(doc) == "<".repeat(19_999) & ">"
+    let (linkDoc, _) = markdownToRichDoc("<<<https://example.com>")
+    check linkDoc.blocks[0].runs[^1] ==
+      RichRun(text: "https://example.com", styles: {rsLink}, href: "https://example.com")

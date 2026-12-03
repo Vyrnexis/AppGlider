@@ -19,6 +19,11 @@ proc fileMode(path: string): cint =
   doAssert stat(path.cstring, info) == 0
   cint(info.st_mode) and 0o777
 
+proc acquireHeld(dataDir: string): Instance =
+  var opt = acquire(dataDir)
+  doAssert opt.isSome
+  opt.take()
+
 suite "instance":
   test "socket path matches Python sha256 prefix for data dir":
     withTempRoot runtimeDir:
@@ -35,7 +40,7 @@ suite "instance":
       let runtimeDir = root / "run"
       createDir(runtimeDir)
       withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
-        var first = acquire(dataDir).get()
+        var first = acquireHeld(dataDir)
         defer: first.release()
 
         check first.listenFd >= 0
@@ -58,8 +63,7 @@ suite "instance":
         check not fileExists(socketPath(dataDir))
         var second = acquire(dataDir)
         check second.isSome
-        var s = second.get()
-        s.release()
+        second.get.release()
 
   test "a running instance that does not answer is reported":
     withTempRoot root:
@@ -67,7 +71,7 @@ suite "instance":
       let runtimeDir = root / "run"
       createDir(runtimeDir)
       withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
-        var first = acquire(dataDir).get()
+        var first = acquireHeld(dataDir)
         defer: first.release()
         check acquire(dataDir).isNone
         check not wakeOther(dataDir, timeoutMs = 200)
@@ -78,7 +82,7 @@ suite "instance":
       let runtimeDir = root / "run"
       createDir(runtimeDir)
       withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
-        var first = acquire(dataDir).get()
+        var first = acquireHeld(dataDir)
         defer: first.release()
         check acquire(dataDir).isNone
         var pfd = TPollfd(fd: first.listenFd, events: POLLIN, revents: 0)
@@ -91,7 +95,7 @@ suite "instance":
       let runtimeDir = root / "run"
       createDir(runtimeDir)
       withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
-        var first = acquire(dataDir).get()
+        var first = acquireHeld(dataDir)
         defer: first.release()
 
         var wakeOk = true
@@ -115,14 +119,14 @@ suite "instance":
         withEnvVar("TMPDIR", shared):
           let folder = shared / ("appglider-" & $getuid())
           check parentDir(socketPath(dataDir)) == folder
-          var first = acquire(dataDir).get()
+          var first = acquireHeld(dataDir)
           check fileMode(folder) == 0o700
           check fileMode(first.socketPath) == 0o600
           first.release()
 
           # A folder others can use (or a symlink someone planted) is never trusted.
           doAssert posix.chmod(folder.cstring, 0o777) == 0
-          var again = acquire(dataDir).get()
+          var again = acquireHeld(dataDir)
           check again.listenFd < 0
           check not fileExists(socketPath(dataDir))
           check not wakeOther(dataDir, timeoutMs = 200)
@@ -132,7 +136,7 @@ suite "instance":
           removeDir(folder)
           createSymlink(dataDir, folder)
           check not privateFolderIsSafe(folder)
-          var afterLink = acquire(dataDir).get()
+          var afterLink = acquireHeld(dataDir)
           check afterLink.listenFd < 0
           afterLink.release()
 
@@ -143,16 +147,15 @@ suite "instance":
       let runtimeDir = root / "run"
       createDir(runtimeDir)
       withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
-        var first = acquire(one).get()
-        var other = acquire(two).get()
+        var first = acquireHeld(one)
+        var other = acquireHeld(two)
         check acquire(one).isNone
         check acquire(two).isNone
         other.release()
         first.release()
         var again = acquire(one)
         check again.isSome
-        var a = again.get()
-        a.release()
+        again.get.release()
 
   test "stale socket file from a crashed process is replaced on acquire":
     withTempRoot root:
@@ -162,10 +165,31 @@ suite "instance":
       withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
         let stale = socketPath(dataDir)
         writeFile(stale, "stale")
-        var inst = acquire(dataDir).get()
+        var inst = acquireHeld(dataDir)
         defer: inst.release()
         check inst.listenFd >= 0
         check fileMode(stale) == 0o600
+
+  test "Instance is non-copyable and releases descriptors on destruction":
+    check not compiles((var x, y: Instance; `=copy`(x, y)))
+    withTempRoot root:
+      let dataDir = root / "data"
+      let runtimeDir = root / "run"
+      createDir(runtimeDir)
+      withEnvVar("XDG_RUNTIME_DIR", runtimeDir):
+        var sock = ""
+        block:
+          var inst = acquireHeld(dataDir)
+          sock = inst.socketPath
+          check inst.listenFd >= 0
+          var st: Stat
+          check posix.stat(sock.cstring, st) == 0
+          check acquire(dataDir).isNone
+        var stAfter: Stat
+        check posix.stat(sock.cstring, stAfter) != 0
+        var reacquired = acquire(dataDir)
+        check reacquired.isSome
+        reacquired.get.release()
 
 suite "instance after update":
   test "waits for the previous instance to quit, then takes the lock":
@@ -175,7 +199,7 @@ suite "instance after update":
       let saved = getEnv("XDG_RUNTIME_DIR")
       putEnv("XDG_RUNTIME_DIR", runtime)
       defer: putEnv("XDG_RUNTIME_DIR", saved)
-      var first = acquire(root / "data").get
+      var first = acquireHeld(root / "data")
       check acquireAfterUpdate(root / "data", waitMs = 300).isNone
       first.release()
       var second = acquireAfterUpdate(root / "data", waitMs = 300)

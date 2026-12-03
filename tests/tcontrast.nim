@@ -1,8 +1,9 @@
 ## WCAG AA contrast and colour token tests, ported from Python's test_contrast.py.
 
-import std/unittest
+import std/[options, os, posix, unittest]
 import appglider/core/preferences
-import appglider/ui/tokens
+import appglider/ui/[theme, tokens]
+import ./helpers
 
 const
   AA = 4.5
@@ -114,3 +115,65 @@ suite "theme contrast":
         for (groundName, backdrop) in grounds:
           checkContrast(label & " primary focus ring on " & groundName, tokens.text, backdrop, NonText)
         checkContrast(label & " danger focus ring on dangerPanel", accent, dangerPanel, NonText)
+
+suite "system theme detection":
+  test "parseBusctlColorScheme parses portal responses":
+    check parseBusctlColorScheme("v u 1\n") == some(true)
+    check parseBusctlColorScheme("v u 2\n") == some(false)
+    check parseBusctlColorScheme("v u 0\n").isNone
+    check parseBusctlColorScheme("u 1") == some(true)
+    check parseBusctlColorScheme("u 2") == some(false)
+    check parseBusctlColorScheme("u 0").isNone
+    check parseBusctlColorScheme("").isNone
+    check parseBusctlColorScheme("Call failed: Service unknown").isNone
+
+  test "parseGsettingsColorScheme parses GNOME responses":
+    check parseGsettingsColorScheme("'prefer-dark'\n") == some(true)
+    check parseGsettingsColorScheme("'prefer-light'\n") == some(false)
+    check parseGsettingsColorScheme("'default'\n").isNone
+    check parseGsettingsColorScheme("prefer-light") == some(false)
+    check parseGsettingsColorScheme("").isNone
+    check parseGsettingsColorScheme("No such schema").isNone
+
+  test "detectSystemDark queries portal, falls back to gsettings, then defaults to dark":
+    withTempRoot root:
+      let binDir = root / "bin"
+      createDir(binDir)
+      let busctlPath = binDir / "busctl"
+      let gsettingsPath = binDir / "gsettings"
+      let oldPath = getEnv("PATH")
+      putEnv("PATH", binDir)
+      defer: putEnv("PATH", oldPath)
+
+      proc writeTool(path, body: string) =
+        writeFile(path, "#!/bin/sh\n" & body)
+        discard posix.chmod(path.cstring, 0o755)
+
+      # Missing tools -> default dark
+      check detectSystemDark()
+      check buildAppTheme("System", "Blue").dark
+
+      # Portal reports light (u 2) -> light, without needing gsettings
+      writeTool(busctlPath, "echo 'v u 2'\n")
+      check not detectSystemDark()
+      check not buildAppTheme("System", "Blue").dark
+      check buildAppTheme("Dark", "Blue").dark
+
+      # Portal reports no preference (u 0), gsettings reports prefer-light -> light
+      writeTool(busctlPath, "echo 'v u 0'\n")
+      writeTool(gsettingsPath, "echo \"'prefer-light'\"\n")
+      check not detectSystemDark()
+
+      # Portal fails, gsettings reports prefer-dark -> dark
+      writeTool(busctlPath, "exit 1\n")
+      writeTool(gsettingsPath, "echo \"'prefer-dark'\"\n")
+      check detectSystemDark()
+
+      # Portal fails, gsettings reports default -> dark
+      writeTool(gsettingsPath, "echo \"'default'\"\n")
+      check detectSystemDark()
+
+      # Portal reports dark (u 1) -> dark even if gsettings says prefer-light
+      writeTool(busctlPath, "echo 'v u 1'\n")
+      writeTool(gsettingsPath, "echo \"'prefer-light'\"\n")
+      check detectSystemDark()

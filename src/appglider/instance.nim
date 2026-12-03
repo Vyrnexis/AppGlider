@@ -27,6 +27,19 @@ type
     lockFd: cint
     sockFd: cint
     sockPath: string
+    active: bool
+
+proc `=copy`*(dest: var Instance, src: Instance) {.error.}
+
+proc `=destroy`*(i: Instance) =
+  if i.active:
+    if i.sockFd >= 0:
+      discard posix.close(i.sockFd)
+      if i.sockPath.len > 0:
+        discard posix.unlink(i.sockPath.cstring)
+    if i.lockFd >= 0:
+      discard posix.close(i.lockFd)
+  `=destroy`(i.sockPath)
 
 proc flock(fd: cint, operation: cint): cint {.importc: "flock", header: "<sys/file.h>".}
 proc accept4(fd: SocketHandle, address: ptr SockAddr,
@@ -146,7 +159,12 @@ proc acquire*(dataDir: string): Option[Instance] =
     raiseOSError(OSErrorCode(err), lockPath)
   let path = socketPath(dataDir)
   let sockFd = startListening(path)
-  some(Instance(lockFd: lockFd, sockFd: sockFd, sockPath: if sockFd >= 0: path else: ""))
+  some(Instance(
+    lockFd: lockFd,
+    sockFd: sockFd,
+    sockPath: if sockFd >= 0: path else: "",
+    active: true,
+  ))
 
 const
   AfterUpdateWaitMs* = 15_000
@@ -165,6 +183,9 @@ proc acquireAfterUpdate*(dataDir: string, waitMs = AfterUpdateWaitMs): Option[In
 
 proc release*(i: var Instance) =
   ## Closes the listening socket and lock descriptor and removes the socket file.
+  if not i.active:
+    return
+  i.active = false
   if i.sockFd >= 0:
     discard posix.close(i.sockFd)
     i.sockFd = -1
@@ -174,6 +195,13 @@ proc release*(i: var Instance) =
   if i.lockFd >= 0:
     discard posix.close(i.lockFd)
     i.lockFd = -1
+
+proc take*(opt: var Option[Instance]): Instance =
+  ## Moves the `Instance` out of `opt`, leaving `opt` empty (`none`).
+  if opt.isNone:
+    raise newException(UnpackDefect, "Can't obtain a value from a `none`")
+  result = move(opt.get)
+  opt = none(Instance)
 
 proc sameUser*(connFd: cint, expectedUid: Uid = getuid()): bool =
   ## True when the peer connected to `connFd` runs as `expectedUid`.

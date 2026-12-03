@@ -1,9 +1,10 @@
 ## AppGlider UI theme: maps pure-Nim design tokens and accent roles onto
 ## nimvcl `Color` and `Theme` values.
 
-import std/[math, strutils]
+import std/[math, options, strtabs, strutils]
 import nimvcl
 import ../core/preferences
+import ../install/[appimage, subprocess]
 import ./tokens
 
 export tokens.ThemeTokens, tokens.DarkTokens, tokens.LightTokens
@@ -32,17 +33,94 @@ proc canonicalAccent(name: string): string =
       return n
   ""
 
+proc parseBusctlColorScheme*(output: string): Option[bool] =
+  ## Parses `busctl ... ReadOne ... org.freedesktop.appearance color-scheme` output:
+  ## `u 1` -> dark (`some(true)`), `u 2` -> light (`some(false)`),
+  ## `u 0` or unrecognized -> `none(bool)`.
+  let parts = output.strip().splitWhitespace()
+  if parts.len >= 2 and parts[^2] == "u":
+    case parts[^1]
+    of "1": return some(true)
+    of "2": return some(false)
+    else: discard
+  none(bool)
+
+proc parseGsettingsColorScheme*(output: string): Option[bool] =
+  ## Parses `gsettings get org.gnome.desktop.interface color-scheme` output:
+  ## `'prefer-dark'` -> `some(true)`, `'prefer-light'` -> `some(false)`,
+  ## `'default'` or unrecognized -> `none(bool)`.
+  let cleaned = output.strip().strip(chars = {'\'', '"'}).toLowerAscii
+  case cleaned
+  of "prefer-dark": some(true)
+  of "prefer-light": some(false)
+  else: none(bool)
+
+proc runColorSchemeQuery(program: string, args: openArray[string]): string =
+  let exe = whichProgram(program)
+  if exe.len == 0:
+    return ""
+  var env: seq[(string, string)]
+  for k, v in cleanEnvironment().pairs:
+    env.add (k, v)
+  var captured = ""
+  const MaxCaptureBytes = 4096
+  try:
+    var child = start(ProcSpec(
+      argv: @[exe] & @args,
+      env: env,
+      output: omCapture,
+      mergeStderr: false,
+      newSession: true,
+    ))
+    let res = child.wait(1.0, onOutput = proc(data: openArray[char]) =
+      if captured.len < MaxCaptureBytes:
+        let take = min(data.len, MaxCaptureBytes - captured.len)
+        for i in 0 ..< take:
+          captured.add data[i])
+    if res.timedOut or res.cancelled or res.exitCode != 0:
+      return ""
+    captured
+  except OSError, IOError:
+    ""
+
+proc detectSystemDark*(): bool =
+  ## Detects desktop dark/light preference via XDG portal, then gsettings,
+  ## falling back to Dark when neither reports a preference.
+  let portalOut = runColorSchemeQuery("busctl", [
+    "--user", "call",
+    "org.freedesktop.portal.Desktop",
+    "/org/freedesktop/portal/desktop",
+    "org.freedesktop.portal.Settings",
+    "ReadOne", "ss",
+    "org.freedesktop.appearance", "color-scheme",
+  ])
+  let portalChoice = parseBusctlColorScheme(portalOut)
+  if portalChoice.isSome:
+    return portalChoice.get
+
+  let gnomeOut = runColorSchemeQuery("gsettings", [
+    "get", "org.gnome.desktop.interface", "color-scheme",
+  ])
+  let gnomeChoice = parseGsettingsColorScheme(gnomeOut)
+  if gnomeChoice.isSome:
+    return gnomeChoice.get
+
+  true
+
 proc buildAppTheme*(themeName, accentName: string): AppTheme =
   ## Builds an `AppTheme` from theme and accent names, handling `"Dark"`,
-  ## `"Light"`, `"System"` (defaults to Dark), and retired theme/accent names.
+  ## `"Light"`, `"System"` (follows the desktop, defaulting to Dark),
+  ## and retired theme/accent names.
   var accent = canonicalAccent(accentName)
   let tLower = themeName.strip().toLowerAscii
   var dark = true
   case tLower
   of "light":
     dark = false
-  of "dark", "system", "":
+  of "dark":
     dark = true
+  of "system", "":
+    dark = detectSystemDark()
   of "forest":
     dark = true
     if accent.len == 0:

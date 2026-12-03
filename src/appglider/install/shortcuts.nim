@@ -11,6 +11,7 @@ import ../core/[cancel, catalog, shlex, storage]
 import ./[appimage, desktopentry, launchoptions, records, subprocess]
 
 const
+  AppId* = "io.github.vyrnexis.AppGlider"
   AutostartFlag* = "--tray"
   MetadataMarker* = "X-AppGlider-Metadata=2"  ## raised when entries change, so older ones are rewritten
   NameSuffix* = " (AppGlider)"
@@ -585,6 +586,40 @@ proc writeLauncherIcon(ctx: ShortcutContext): string =
     raise oserr("The shortcut icon path is a symbolic link; it was left untouched.")
   atomicBytes(result, ctx.taskbarIcon)
 
+proc hasStartupWmClass(all: seq[string], wmClass: string): bool =
+  let wanted = "StartupWMClass=" & wmClass
+  for line in all:
+    if line == wanted:
+      return true
+  false
+
+proc withStartupWmClass(text, wmClass: string): string =
+  ## Inserts or updates `StartupWMClass=` inside `[Desktop Entry]`.
+  var inMain = false
+  var inserted = false
+  var outParts: seq[string] = @[]
+  for line in splitLines(text, keepEnds = true):
+    let stripped = line.strip(leading = false, chars = {'\r', '\n'})
+    if stripped.startsWith("["):
+      if inMain and not inserted:
+        outParts.add "StartupWMClass=" & wmClass & "\n"
+        inserted = true
+      inMain = stripped == "[Desktop Entry]"
+      outParts.add line
+    elif inMain and stripped.startsWith("StartupWMClass="):
+      if not inserted:
+        outParts.add "StartupWMClass=" & wmClass & "\n"
+        inserted = true
+    elif inMain and stripped == OwnerLine and not inserted:
+      outParts.add "StartupWMClass=" & wmClass & "\n"
+      inserted = true
+      outParts.add line
+    else:
+      outParts.add line
+  if inMain and not inserted:
+    outParts.add "StartupWMClass=" & wmClass & "\n"
+  outParts.join("")
+
 proc createLauncherShortcut*(ctx: ShortcutContext, arguments: openArray[string]): string =
   ## Writes AppGlider's own menu entry and returns its path.
   let command = launcherExec(arguments)
@@ -597,7 +632,7 @@ proc createLauncherShortcut*(ctx: ShortcutContext, arguments: openArray[string])
     "[Desktop Entry]\nType=Application\nName=AppGlider\n" &
     "Comment=Install, update and launch Linux AppImages\n" &
     "Exec=" & command & "\nIcon=" & icon & "\nTerminal=false\n" &
-    "Categories=Utility;\nX-AppGlider=true\n")
+    "Categories=Utility;\nStartupWMClass=" & AppId & "\nX-AppGlider=true\n")
   shortcut
 
 proc refreshLauncherShortcut*(ctx: ShortcutContext, arguments: openArray[string],
@@ -612,7 +647,13 @@ proc refreshLauncherShortcut*(ctx: ShortcutContext, arguments: openArray[string]
     let current = execLine(all)
     if ownedText(all):
       ctx.refreshLauncherIcon()
-      if current == launcherExec(arguments) or not needsRewrite(current, arguments, packaged):
+      let hasWmClass = hasStartupWmClass(all, AppId)
+      if current == launcherExec(arguments):
+        if hasWmClass:
+          return shortcut
+      elif not needsRewrite(current, arguments, packaged):
+        if not hasWmClass:
+          atomicBytes(shortcut, withStartupWmClass(readText(shortcut), AppId))
         return shortcut
   ctx.createLauncherShortcut(arguments)
 

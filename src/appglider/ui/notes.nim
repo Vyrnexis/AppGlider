@@ -48,51 +48,76 @@ const
 
 # ------------------------------------------------------------------ URL safety
 
-proc isSafeWebUrl*(url: string): bool =
-  ## Returns true only for `http://` and `https://` URLs with a non-empty host
-  ## and no whitespace or control characters.
-  let s = url.strip()
-  if s.len == 0:
+proc startsWithAsciiIgnoreCase(s: string, start, stop: int, prefix: string): bool =
+  if stop - start < prefix.len:
     return false
-  for c in s:
-    if ord(c) <= 0x20 or ord(c) == 0x7F:
+  for k in 0 ..< prefix.len:
+    if toLowerAscii(s[start + k]) != prefix[k]:
       return false
-  let lower = s.toLowerAscii
+  true
+
+proc hasHttpPrefix(s: string, start, stop: int): bool =
+  startsWithAsciiIgnoreCase(s, start, stop, "https://") or
+    startsWithAsciiIgnoreCase(s, start, stop, "http://")
+
+proc isSafeWebUrlTrimmed(s: string, a, b: int): bool =
+  ## Checks `http://` / `https://` URLs with a non-empty host on an already
+  ## trimmed, control-char-free slice `s[a ..< b]`.
   var restStart = 0
-  if lower.startsWith("https://"):
-    restStart = 8
-  elif lower.startsWith("http://"):
-    restStart = 7
+  if startsWithAsciiIgnoreCase(s, a, b, "https://"):
+    restStart = a + 8
+  elif startsWithAsciiIgnoreCase(s, a, b, "http://"):
+    restStart = a + 7
   else:
     return false
-  if restStart >= s.len:
+  if restStart >= b:
     return false
 
-  var authEnd = s.len
-  for i in restStart ..< s.len:
-    if s[i] in {'/', '?', '#'}:
-      authEnd = i
+  var authEnd = b
+  for k in restStart ..< b:
+    if s[k] in {'/', '?', '#'}:
+      authEnd = k
       break
-  var authority = s[restStart ..< authEnd]
-  if authority.len == 0:
+  if authEnd <= restStart:
     return false
 
   # Strip optional userinfo (`user:pass@host`)
-  let atPos = authority.rfind('@')
-  if atPos >= 0:
-    authority = authority[atPos + 1 .. ^1]
-  if authority.len == 0:
+  var hostStart = restStart
+  for k in countdown(authEnd - 1, restStart):
+    if s[k] == '@':
+      hostStart = k + 1
+      break
+  if hostStart >= authEnd:
     return false
 
   # IPv6 literal `[::1]` or `[::1]:8080`
-  if authority[0] == '[':
-    let closeBracket = authority.find(']')
-    return closeBracket > 1
+  if s[hostStart] == '[':
+    for k in hostStart + 1 ..< authEnd:
+      if s[k] == ']':
+        return k - hostStart > 1
+    return false
 
   # Strip optional `:port`
-  let colonPos = authority.find(':')
-  let host = if colonPos >= 0: authority[0 ..< colonPos] else: authority
-  host.len > 0
+  for k in hostStart ..< authEnd:
+    if s[k] == ':':
+      return k > hostStart
+  true
+
+proc isSafeWebUrl*(url: string): bool =
+  ## Returns true only for `http://` and `https://` URLs with a non-empty host
+  ## and no whitespace or control characters.
+  var a = 0
+  while a < url.len and url[a] in Whitespace:
+    inc a
+  var b = url.len
+  while b > a and url[b - 1] in Whitespace:
+    dec b
+  if a >= b:
+    return false
+  for k in a ..< b:
+    if ord(url[k]) <= 0x20 or ord(url[k]) == 0x7F:
+      return false
+  isSafeWebUrlTrimmed(url, a, b)
 
 # --------------------------------------------------------------- normalization
 
@@ -326,6 +351,7 @@ type
     ## unmatched delimiters are not scanned to the end over and over.
     dead: array[Delim, seq[bool]]  ## scan positions that lead to no closer
     brackets, parens: seq[int]     ## per opener: its closer, -1 none, 0 unknown
+    nextGt, gtTrimEnd, nextUrlStop: int  ## forward caches for `<...>` autolinks
 
 proc appendRun(runs: var seq[RichRun], text: string, styles: set[RichRunStyle], href: string) =
   if text.len == 0:
@@ -443,6 +469,33 @@ proc parseBracketed(s: string, openBracket: int, memo: var InlineMemo): tuple[ok
 
   (true, s[openBracket + 1 ..< i], rawTarget, j + 1)
 
+proc findNextGt(s: string, after: int, nextGt, gtTrimEnd: var int): int =
+  if nextGt == -1:
+    return -1
+  if after > nextGt:
+    nextGt = s.find('>', after)
+    gtTrimEnd = -1
+  nextGt
+
+proc getGtTrimEnd(s: string, gt: int, gtTrimEnd: var int): int =
+  if gtTrimEnd < 0:
+    var b = gt
+    while b > 0 and s[b - 1] in Whitespace:
+      dec b
+    gtTrimEnd = b
+  gtTrimEnd
+
+proc findNextUrlStop(s: string, fromPos: int, nextStop: var int): int =
+  if nextStop == -1:
+    return -1
+  if fromPos > nextStop:
+    nextStop = -1
+    for k in fromPos ..< s.len:
+      if ord(s[k]) <= 0x20 or ord(s[k]) == 0x7F:
+        nextStop = k
+        break
+  nextStop
+
 proc parseInline(s: string, styles: set[RichRunStyle], href: string, runs: var seq[RichRun],
                  depth = 0) =
   var i = 0
@@ -508,14 +561,21 @@ proc parseInline(s: string, styles: set[RichRunStyle], href: string, runs: var s
 
     # Autolink `<https://...>` or `<http://...>`
     if c == '<':
-      let gt = s.find('>', i + 1)
+      let gt = findNextGt(s, i + 1, memo.nextGt, memo.gtTrimEnd)
       if gt > i + 1:
-        let inner = s[i + 1 ..< gt]
-        if isSafeWebUrl(inner):
-          flushBuf()
-          appendRun(runs, inner, styles + {rsLink}, inner)
-          i = gt + 1
-          continue
+        var a = i + 1
+        while a < gt and s[a] in Whitespace:
+          inc a
+        if hasHttpPrefix(s, a, gt):
+          let b = getGtTrimEnd(s, gt, memo.gtTrimEnd)
+          if a < b:
+            let stop = findNextUrlStop(s, a, memo.nextUrlStop)
+            if (stop < 0 or stop >= b) and isSafeWebUrlTrimmed(s, a, b):
+              let inner = s[i + 1 ..< gt]
+              flushBuf()
+              appendRun(runs, inner, styles + {rsLink}, inner)
+              i = gt + 1
+              continue
 
     # Bold + Italic `***...***`
     if mayNest and c == '*' and i + 2 < s.len and s[i + 1] == '*' and s[i + 2] == '*':

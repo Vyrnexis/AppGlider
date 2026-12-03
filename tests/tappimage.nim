@@ -300,6 +300,22 @@ suite "update information":
     check githubRepoFromUpdateInfo("gh-releases-zsync|../bad|repo|latest|*").isNone
     check githubRepoFromUpdateInfo("gh-releases-zsync|owner|").isNone
     check githubRepoFromUpdateInfo("").isNone
+    # Invalid GitHub owner/repo shapes rejected by validRepo
+    check githubRepoFromUpdateInfo("gh-releases-zsync|-owner|repo|latest|*").isNone
+    check githubRepoFromUpdateInfo("gh-releases-zsync|bad_owner|repo|latest|*").isNone
+    check githubRepoFromUpdateInfo("gh-releases-zsync|bad.owner|repo|latest|*").isNone
+    check githubRepoFromUpdateInfo("gh-releases-zsync|" & "a".repeat(40) & "|repo|latest|*").isNone
+    check githubRepoFromUpdateInfo("gh-releases-zsync|a/b|repo|latest|*").isNone
+    check githubRepoFromUpdateInfo("gh-releases-zsync|owner|..|latest|*").isNone
+    check githubRepoFromUpdateInfo("gh-releases-zsync|owner|" & "a".repeat(101) & "|latest|*").isNone
+    check githubRepoFromUpdateInfo("gh-releases-zsync|owner|a/b|latest|*").isNone
+    # Valid GitHub owner/repo shapes still accepted
+    check githubRepoFromUpdateInfo("gh-releases-zsync|tangency-labs|solid.craft_2|latest|*").get ==
+      "tangency-labs/solid.craft_2"
+    let maxOwner = "a".repeat(39)
+    let maxRepo = "b".repeat(100)
+    check githubRepoFromUpdateInfo("gh-releases-zsync|" & maxOwner & "|" & maxRepo & "|latest|*").get ==
+      maxOwner & "/" & maxRepo
 
   test "readUpdateInfo extracts .upd_info from ELF64 and ignores non-ELF files":
     withTempRoot root:

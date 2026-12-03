@@ -294,8 +294,7 @@ proc main(): int =
 
   defer:
     if inst.isSome:
-      var held = inst.get
-      held.release()
+      inst.get.release()
     if lib != nil: free(lib)
     if client != nil: free(client)
     if demoRoot.len > 0:
@@ -323,7 +322,7 @@ proc main(): int =
     confPath = xdgConfig / "AppGlider" / "AppGlider.conf"
 
     if normalMode:
-      Application.appId = "io.github.vyrnexis.AppGlider"
+      Application.appId = AppId
       inst =
         if opts.afterUpdate: instance.acquireAfterUpdate(dataDir)
         else: instance.acquire(dataDir)
@@ -409,10 +408,10 @@ proc main(): int =
   if normalMode:
     mainForm.setupDesktopIntegration(lib.defaultIcon)
     if inst.isSome:
-      let heldInst = inst.get
+      let heldInst = addr inst.get
       wakeTimer = newTimer(mainForm, interval = 200)
       wakeTimer.onTimer = proc(_: Timer) =
-        if heldInst.acceptWake():
+        if heldInst[].acceptWake():
           mainForm.bringToFront()
       wakeTimer.enabled = true
     if opts.tray:

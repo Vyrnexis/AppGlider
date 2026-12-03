@@ -713,7 +713,7 @@ suite "launcher shortcut":
     let text = readFile(shortcut)
     check "Name=AppGlider\n" in text
     check desktopExec(args) in text
-    check "Categories=Utility;\nX-AppGlider=true\n" in text
+    check "Categories=Utility;\nStartupWMClass=" & AppId & "\nX-AppGlider=true\n" in text
     check readFile(e.ctx.dataDir / "icons" / "appglider.png") == Icon
     check e.ctx.createLauncherShortcut(args) == shortcut
     check entries(e.ctx.desktopDir) == @[shortcut]
@@ -780,6 +780,27 @@ suite "launcher shortcut":
     discard e.ctx.refreshLauncherShortcut([image], packaged = true)
     check readFile(icon) == Icon
     check readFile(shortcut) == before
+
+  test "refresh adds StartupWMClass when an existing entry lacks it":
+    let e = newEnv()
+    defer: e.cleanup()
+    let image = e.root / "AppGlider.AppImage"
+    writeFile(image, "image")
+    let launcher = e.ctx.desktopDir / "appglider.desktop"
+    discard e.ctx.createLauncherShortcut([image])
+    let wmLine = "StartupWMClass=" & AppId & "\n"
+    writeFile(launcher, readFile(launcher).replace(wmLine, ""))
+    check "StartupWMClass=" notin readFile(launcher)
+    discard e.ctx.refreshLauncherShortcut([image], packaged = true)
+    check wmLine in readFile(launcher)
+
+    # Even when a dev run keeps an existing working packaged Exec, StartupWMClass is added.
+    writeFile(launcher, readFile(launcher).replace(wmLine, ""))
+    check "StartupWMClass=" notin readFile(launcher)
+    discard e.ctx.refreshLauncherShortcut(["/dev/nim", "-m", "appglider"], packaged = false)
+    let updated = readFile(launcher)
+    check wmLine in updated
+    check desktopExec([image]) in updated
 
   test "refresh still refuses foreign shortcuts":
     let e = newEnv()

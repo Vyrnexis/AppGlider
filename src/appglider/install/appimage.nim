@@ -1,6 +1,7 @@
 ## Checks and environment shared by installing, launching and reading AppImages.
 
 import std/[options, os, posix, strtabs, strutils, unicode]
+import ../core/catalog
 import ../github/versions
 
 const
@@ -330,14 +331,10 @@ proc githubRepoFromUpdateInfo*(info: string): Option[string] =
     return none(string)
   let owner = parts[1].strip()
   let repo = parts[2].strip()
-  if owner.len == 0 or repo.len == 0 or owner in [".", ".."] or repo in [".", ".."]:
+  let candidate = owner & "/" & repo
+  if not validRepo(candidate):
     return none(string)
-  const Allowed = Letters + Digits + {'-', '_', '.'}
-  for ch in owner:
-    if ch notin Allowed: return none(string)
-  for ch in repo:
-    if ch notin Allowed: return none(string)
-  some(owner & "/" & repo)
+  some(candidate)
 
 proc posixPathParts(path: string): tuple[isAbs: bool, parts: seq[string]] =
   result.isAbs = path.startsWith("/")
