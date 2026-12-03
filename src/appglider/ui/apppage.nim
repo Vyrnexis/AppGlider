@@ -2,11 +2,11 @@
 ## Displays an app's header, release notes (What's new), Versions, Preferences
 ## and danger-styled Manage panel, matching `docs/design.md`.
 
-import std/[math, options, os, strutils]
+import std/[math, options, os]
 import nimvcl
 import ../core/catalog
 import ../install/[launchoptions, records]
-import ./[appstatus, theme, tokens]
+import ./[appstatus, drawhelpers, theme, tokens]
 
 const
   PagePad* = 22'f32
@@ -152,53 +152,6 @@ method doMouseWheel*(r: NotesView, shift: ShiftState, dx, dy: float32,
   procCall doMouseWheel(Control(r), shift, dx, dy, handled)
 
 # --------------------------------------------------------- small draw helpers
-
-proc blendedBg(fgHex, bgHex: string, alpha: float): Color =
-  parseColor(blend(fgHex, bgHex, alpha))
-
-proc stateColorHex(at: AppTheme, state: string): string =
-  case state
-  of "ok": at.tokens.ok
-  of "update", "build": at.tokens.warn
-  of "held": at.tokens.held
-  of "failed", "missing": at.tokens.danger
-  of "busy", "preview": at.accentText.toHex
-  else: at.tokens.muted
-
-proc stateColor(at: AppTheme, state: string): Color =
-  case state
-  of "ok": at.ok
-  of "update", "build": at.warn
-  of "held": at.held
-  of "failed", "missing": at.danger
-  of "busy", "preview": at.accentText
-  else: at.muted
-
-proc primaryButtonLabel(mode: string): string =
-  case mode
-  of "update": "Update"
-  of "build": "Choose build"
-  of "launch": "Launch"
-  of "install": "Install"
-  of "reinstall": "Reinstall"
-  of "replace": "Replace…"
-  of "cancel": "Cancel"
-  else: "Launch"
-
-proc appInitial(name: string): string =
-  for ch in name:
-    if ch in {'A'..'Z', 'a'..'z', '0'..'9'}:
-      return $ch.toUpperAscii
-  if name.len > 0: $name[0] else: "A"
-
-proc badgePaletteColor(at: AppTheme, appId: string): string =
-  const darkPalette = ["#8fb3ff", "#6fcf97", "#f0b860", "#c7a6ff", "#4fc8c8", "#ff8a8a"]
-  const lightPalette = ["#3563d8", "#1f8a4c", "#9a6512", "#7044c4", "#0f7c80", "#b22b2b"]
-  var h = 0'u32
-  for ch in appId:
-    h = h * 31'u32 + uint32(ord(ch))
-  let idx = int(h mod uint32(darkPalette.len))
-  if at.dark: darkPalette[idx] else: lightPalette[idx]
 
 proc isBusy(status: AppStatus): bool =
   status.mode == "cancel" or status.text == Waiting

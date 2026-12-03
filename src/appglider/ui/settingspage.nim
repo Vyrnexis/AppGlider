@@ -6,7 +6,7 @@ import std/[algorithm, math, options, strutils]
 import nimvcl
 import ../version
 import ../core/preferences
-import ./[theme, tokens]
+import ./[drawhelpers, theme, tokens]
 
 const
   PagePad = 22'f32
@@ -175,22 +175,6 @@ type
     githubBtn, issuesBtn, websiteBtn: Button
 
 # ------------------------------------------------------------------ helpers
-
-proc blendedBg(fgHex, bgHex: string, alpha: float): Color =
-  parseColor(blend(fgHex, bgHex, alpha))
-
-proc formatBytes(bytes: int64): string =
-  let b = max(bytes, 0'i64)
-  if b < 1024:
-    return $b & " B"
-  let kb = float(b) / 1024.0
-  if kb < 1024.0:
-    return formatFloat(kb, ffDecimal, 1) & " KB"
-  let mb = kb / 1024.0
-  if mb < 1024.0:
-    return formatFloat(mb, ffDecimal, 1) & " MB"
-  let gb = mb / 1024.0
-  formatFloat(gb, ffDecimal, 2) & " GB"
 
 proc drawStripedAccentRect(c: Canvas, rect: RectF, at: AppTheme, radius = 3'f32) =
   ## Paints a kept-copy bar segment using diagonal accent stripes over a light
