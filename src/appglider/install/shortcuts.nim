@@ -355,8 +355,10 @@ proc desktopMetadata*(ctx: ShortcutContext, app: App, path: string): Option[Desk
     return none(DesktopMetadata)
   some(metadataFromGroups(cached.get[1]))
 
-proc updateDesktopDatabase*(ctx: ShortcutContext) =
+proc updateDesktopDatabase*(ctx: ShortcutContext, cancel: CancelToken = nil) =
   ## Asks the desktop to notice file types in the entries; a missing tool is fine.
+  ## Setting `cancel` stops the tool, or keeps it from starting.
+  if cancel.isCancelled: return
   let tool = whichProgram("update-desktop-database")
   if tool.len == 0: return
   var env: seq[(string, string)]
@@ -369,7 +371,7 @@ proc updateDesktopDatabase*(ctx: ShortcutContext) =
       output: omNull,
       newSession: true,
     ))
-    discard child.wait(float(databaseMillis) / 1000.0)
+    discard child.wait(float(databaseMillis) / 1000.0, cancel)
   except OSError, IOError:
     discard
 
@@ -532,7 +534,7 @@ proc refreshShortcuts*(ctx: ShortcutContext, cancel: CancelToken = nil): int =
       if wrote: inc result
     except OSError, IOError, ValueError:
       continue
-  if result > 0: ctx.updateDesktopDatabase()
+  if result > 0: ctx.updateDesktopDatabase(cancel)
 
 proc refreshShortcutNames*(ctx: ShortcutContext, cancel: CancelToken = nil): int =
   ## Adds or drops the name suffix on AppGlider's menu entries as other apps come and go.
@@ -560,7 +562,7 @@ proc refreshShortcutNames*(ctx: ShortcutContext, cancel: CancelToken = nil): int
       if wrote: inc result
     except OSError, IOError, ValueError:
       continue
-  if result > 0: ctx.updateDesktopDatabase()
+  if result > 0: ctx.updateDesktopDatabase(cancel)
 
 # --- AppGlider's own launcher and autostart entries -----------------------------------
 

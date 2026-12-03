@@ -665,6 +665,27 @@ suite "desktop database":
       e.ctx.updateDesktopDatabase()
     check epochTime() - started < 5
 
+  test "a cancelled token stops a hanging tool or keeps it from starting":
+    let e = newEnv()
+    defer: e.cleanup()
+    let bin = e.root / "bin"
+    let marker = e.root / "started"
+    createDir(bin)
+    discard script(bin, "update-desktop-database", ": > \"" & marker & "\"\nsleep 30\n")
+    let token = newCancelToken()
+    defer: token.free()
+    let started = epochTime()
+    var canceller: Thread[(CancelToken, string)]
+    withPath(bin & ":" & getEnv("PATH")):
+      createThread(canceller, cancelOnceStarted, (token, marker))
+      e.ctx.updateDesktopDatabase(token)
+      joinThread(canceller)
+      check fileExists(marker)
+      removeFile(marker)
+      e.ctx.updateDesktopDatabase(token)
+    check not fileExists(marker)
+    check epochTime() - started < 5
+
   test "the tool runs directly with a cleaned environment":
     let e = newEnv()
     defer: e.cleanup()

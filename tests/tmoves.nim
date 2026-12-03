@@ -87,6 +87,11 @@ suite "library moves":
     check again.scan()[old.id].version == some("26.44.1")
     discard lib.remove(again.apps[0])
     check again.scan().len == 0
+    check lib.takeMoves() == @[(old.name, old.repo, newRepo)]
+    check lib.moves().len == 0
+    check lib.takeMoves().len == 0
+    discard lib.moveRepository(old.id, old.repo)
+    check lib.moves().len == 1
     lib.clearMoves()
     check lib.moves().len == 0
 

@@ -290,6 +290,10 @@ proc moves*(lib: Library): seq[(string, string, string)] =
 proc clearMoves*(lib: Library) =
   withLock lib.memLock: lib.moves.setLen(0)
 
+proc takeMoves*(lib: Library): seq[(string, string, string)] =
+  ## The moves not yet shown, which then count as shown.
+  withLock lib.memLock: swap(result, lib.moves)
+
 proc isRunning*(lib: Library, path: string): bool =
   when defined(appgliderTesting):
     if lib.runningCheck != nil: return lib.runningCheck(path)
@@ -660,7 +664,8 @@ proc writeMenuEntry*(lib: Library, app: App, path: string): string =
   let ctx = lib.shortcuts
   ctx.writeShortcut(app, path, ctx.foreignNames())
 
-proc updateDesktopDatabase*(lib: Library) = lib.shortcuts.updateDesktopDatabase()
+proc updateDesktopDatabase*(lib: Library, cancel: CancelToken = nil) =
+  lib.shortcuts.updateDesktopDatabase(cancel)
 
 proc setLaunchOptions*(lib: Library, appId: string, options: LaunchOptions,
                        refreshDatabase = true) =
@@ -739,7 +744,8 @@ proc currentApp(lib: Library, appId: string): App =
     if app.id == appId: return app
   raise newException(ValueError, "This repository is not in the library.")
 
-proc setIcon*(lib: Library, app: App, data: Option[string], refreshDatabase = true) =
+proc setIcon*(lib: Library, app: App, data: Option[string], refreshDatabase = true,
+              cancel: CancelToken = nil) =
   ## Saves a picture as the app's icon; none removes any custom icon so `iconPath`
   ## falls back to the app's bundled icon or AppGlider's default. When the app is
   ## installed and has a menu shortcut of ours, rewrites the shortcut so the desktop
@@ -769,7 +775,7 @@ proc setIcon*(lib: Library, app: App, data: Option[string], refreshDatabase = tr
       except OSError, IOError, ValueError:
         discard
   if shortcutUpdated and refreshDatabase:
-    lib.updateDesktopDatabase()
+    lib.updateDesktopDatabase(cancel)
 
 # --- repositories ------------------------------------------------------------------------
 
@@ -1510,7 +1516,7 @@ proc install*(lib: Library, app: App, release: Release, cancel: CancelToken,
           raise newException(ValueError,
             app.name & " was installed, but its shortcut could not be saved: " &
             getCurrentExceptionMsg())
-      lib.updateDesktopDatabase()
+      lib.updateDesktopDatabase(cancel)
       ok = true
   finally:
     if stage.len > 0:

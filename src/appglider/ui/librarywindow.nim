@@ -65,6 +65,7 @@ type
   RepoLookupJob = object
     lib: Library
     app: App
+    cancel: CancelToken
 
   RunningScanJob = object
     lib: Library
@@ -80,6 +81,7 @@ type
     lib: Library
     url: string
     source: string
+    cancel: CancelToken
 
   CatalogFetchResultMsg = object
     source: string
@@ -139,6 +141,14 @@ type
     wkInstall
     wkUpdateAll
     wkProbeBuild
+    wkRollback
+    wkUninstall
+    wkForceClose
+    wkRemoveRepo
+    wkForgetMissing
+    wkAddFile
+    wkReplaceFile
+    wkMoveSelf
 
   WorkJob = object
     kind: WorkKind
@@ -149,6 +159,11 @@ type
     apps: seq[App]
     versions: Table[string, Option[string]]
     cancel: CancelToken
+    source: string  ## wkAddFile, wkReplaceFile, wkMoveSelf: the file to copy
+    folder: string  ## wkMoveSelf: where it goes
+    version: string  ## wkAddFile, wkReplaceFile
+    icon: Option[string]  ## wkAddFile
+    identify: bool  ## wkAddFile: read the details from the copy
 
   WorkResultMsg = object
     kind: WorkKind
@@ -173,6 +188,39 @@ type
     firstWarning: string
     stopped: string
     multiBuildChoices: seq[tuple[appId: string, choices: seq[tuple[pattern, name: string]]]]
+    manual: bool  ## the action's app was added from a file
+    note: string  ## the action's extra note (uninstall, add file)
+    path: string  ## wkMoveSelf: the placed copy
+    source: string  ## wkMoveSelf: the AppImage that was copied
+    iconApplied: bool  ## wkInstall: the AppImage's own icon was saved
+    findIcon: bool  ## wkInstall: still the default icon, look for one on GitHub
+
+  InspectJob = object
+    path: string
+    gen: int
+    cancel: CancelToken
+
+  InspectResultMsg = object
+    gen: int
+    path: string
+    name: string
+    version: string
+    sizeText: string
+    note: string
+    icon: Option[string]
+    identify: bool  ## the details came from the file name, not from inside the file
+    error: string
+
+  DesktopDbJob = object
+    lib: Library
+    cancel: CancelToken
+
+  DesktopDbMsg = object
+    done: bool
+
+  StartupJob = object
+    lib: Library
+    cancel: CancelToken
 
 # --------------------------------------------------------- small draw helpers
 
@@ -1395,16 +1443,31 @@ form MainWindow:
   var checkCancel: CancelToken = nil
   var checkThread: Thread[RefreshJob]
   var checkThreadStarted: bool = false
+  var lookupCancel: CancelToken = nil
   var lookupThread: Thread[RepoLookupJob]
   var lookupThreadStarted: bool = false
+  var catalogCancel: CancelToken = nil
   var catalogThread: Thread[CatalogFetchJob]
   var catalogThreadStarted: bool = false
+  var inspectCancel: CancelToken = nil
+  var inspectThread: Thread[InspectJob]
+  var inspectStarted: bool = false
+  var inspectGen: int = 0
+  var inspectPending: string  ## a file picked while another was still being read
+  var startupCancel: CancelToken = nil
+  var startupThread: Thread[StartupJob]
+  var startupStarted: bool = false
+  var desktopDbCancel: CancelToken = nil
+  var desktopDbThread: Thread[DesktopDbJob]
+  var desktopDbStarted: bool = false
+  var desktopDbAgain: bool = false
   var iconCancel: CancelToken = nil
   var iconThread: Thread[IconFetchJob]
   var iconThreadStarted: bool = false
   var iconCandidatesCache: Table[string, seq[IconCandidate]]
   var iconCandidateIdx: Table[string, int]
   var pickedLocalIcon: Option[string]
+  var pickedIdentify: bool = false  ## the picked file's details came from its name only
   var selfCheckCancel: CancelToken = nil
   var selfCheckThread: Thread[SelfUpdateJob]
   var selfCheckThreadStarted: bool = false
@@ -1414,6 +1477,7 @@ form MainWindow:
   var selfUpdating: bool = false
   var workingAppId: string
   var updatingAll: bool = false
+  var actionRunning: bool = false  ## a library action (uninstall, roll back…) on the work slot
   var workCancel: CancelToken = nil
   var workThread: Thread[WorkJob]
   var workThreadStarted: bool = false
@@ -1685,7 +1749,7 @@ form MainWindow:
         if self.checking: "Checking for updates…" else: "Check for updates")
       self.trayCheckItem.setEnabled(not self.checking)
 
-    let busy = self.updatingAll or self.workingAppId.len > 0
+    let busy = self.updatingAll or self.workingAppId.len > 0 or self.actionRunning
     if self.trayUpdateItem != nil:
       let updLabel = if updCount > 0: "Update all (" & $updCount & ")" else: "Update all"
       self.trayUpdateItem.setCaption(updLabel)
@@ -1876,24 +1940,6 @@ form MainWindow:
       self.sidebar.invalidate()
     self.setActiveView(avApp)
     self.syncOpenAppPage()
-
-  proc promptReplaceFile(self: MainWindow, app: App) =
-    if self.lib == nil: return
-    let dlg = newOpenDialog(self)
-    dlg.title = "Replace AppImage for " & app.name
-    dlg.filters = @[("AppImage files", "AppImage;appimage"), ("All files", "*")]
-    let win = self
-    let targetApp = app
-    dlg.execute(proc(ok: bool, files: seq[string]) =
-      if not ok or files.len == 0: return
-      let src = files[0]
-      let ver = place.versionFromName(extractFilename(src))
-      try:
-        manual.replaceFile(win.lib, targetApp, src, ver)
-        win.loadFromLibrary()
-        win.showNotice("Replaced " & targetApp.name & ".")
-      except CatchableError as e:
-        win.showNotice(e.msg))
 
   proc launchApp(self: MainWindow, row: RowItem) =
     if self.lib != nil and row.installed.isSome:
@@ -2095,6 +2141,21 @@ proc startRunningScan(self: MainWindow, fromTimer = false) =
                RunningScanJob(lib: win.lib, apps: apps, gen: win.runScanGen))
   win.runScanStarted = true
 
+proc takeMovesNote(win: MainWindow): string =
+  ## A sentence for each repository that moved on GitHub since the last note, or "".
+  if win.lib == nil: return ""
+  var parts: seq[string]
+  for (name, _, newRepo) in win.lib.takeMoves():
+    parts.add name & " moved to " & newRepo & " on GitHub; AppGlider now uses the new address."
+  parts.join(" ")
+
+proc withMovesNote(win: MainWindow, message: string): string =
+  ## `message`, followed by any repository move not reported yet.
+  let moved = win.takeMovesNote()
+  if moved.len == 0: message
+  elif message.len == 0: moved
+  else: message & " " & moved
+
 proc onCheckResult(msg: CheckResultMsg) {.nimcall.} =
   let win = gActiveWindow
   if win == nil: return
@@ -2112,7 +2173,12 @@ proc onCheckResult(msg: CheckResultMsg) {.nimcall.} =
       elif msg.githubLabel.len > 0: msg.githubLabel
       else: win.sidebar.githubText
     win.setSidebarStatus(checkedTxt, ghTxt, alert = msg.offline)
-    win.rebuildRows()
+    let moved = win.takeMovesNote()
+    if moved.len > 0:
+      win.loadFromLibrary()  # a moved app now has its new address
+      win.showNotice(moved)
+    else:
+      win.rebuildRows()
     if win.notifier != nil and notifyUpdates(win.settings):
       var waiting = initOrderedTable[string, string]()
       for r in win.allRows:
@@ -2168,7 +2234,8 @@ proc checkOneApp(lib: Library, app: App, cancel: CancelToken, force: bool,
   if app.manual:
     return true
   try:
-    let info = lib.discoverReleases(app, cancel, force = force, cheap = true)
+    let info = lib.followingMoves(app, proc (cur: App): ReleaseInfo =
+      lib.discoverReleases(cur, cancel, force = force, cheap = true))
     let ch = info.choice(app.includePrereleases)
     let rel = if ch.isSome: ch.get.release else: none(Release)
     let err = if ch.isSome: ch.get.error else: ""
@@ -2266,7 +2333,7 @@ proc onRepoLookupResult(msg: RepoLookupResultMsg) {.nimcall.} =
 proc repoLookupWorker(job: RepoLookupJob) {.thread.} =
   {.cast(gcsafe).}:
     try:
-      let info = job.lib.discoverReleases(job.app, nil, force = false, cheap = false)
+      let info = job.lib.discoverReleases(job.app, job.cancel, force = false, cheap = false)
       let ch =
         if info.stable.isSome: info.stable
         elif info.preview.isSome: info.preview
@@ -2277,7 +2344,9 @@ proc repoLookupWorker(job: RepoLookupJob) {.thread.} =
       var foundIcons: seq[IconCandidate]
       if job.lib.client() != nil:
         try:
-          foundIcons = icons.discoverIcons(job.lib.client(), job.app)
+          foundIcons = icons.discoverIcons(job.lib.client(), job.app, job.cancel)
+        except Cancelled:
+          return
         except CatchableError:
           discard
       runOnUi(RepoLookupResultMsg(
@@ -2287,6 +2356,8 @@ proc repoLookupWorker(job: RepoLookupJob) {.thread.} =
         description: job.app.description,
         iconCandidates: foundIcons,
       ), onRepoLookupResult)
+    except Cancelled:
+      discard  # a newer lookup replaced this one, or the window is closing
     except CatchableError as e:
       runOnUi(RepoLookupResultMsg(
         repo: job.app.repo,
@@ -2308,10 +2379,16 @@ proc startRepoLookup(win: MainWindow, address, customName: string) =
   if win.lib == nil:
     win.addPage.showRepoLookup(app.repo, app.name, "", app.description)
     return
+  if win.lookupCancel != nil:
+    win.lookupCancel.cancel()
   if win.lookupThreadStarted:
     joinThread(win.lookupThread)
     win.lookupThreadStarted = false
-  createThread(win.lookupThread, repoLookupWorker, RepoLookupJob(lib: win.lib, app: app))
+  if win.lookupCancel != nil:
+    free(win.lookupCancel)
+  win.lookupCancel = newCancelToken()
+  createThread(win.lookupThread, repoLookupWorker,
+               RepoLookupJob(lib: win.lib, app: app, cancel: win.lookupCancel))
   win.lookupThreadStarted = true
 
 proc onSelfUpdateResult(msg: SelfUpdateResultMsg) {.nimcall.} =
@@ -2353,6 +2430,8 @@ proc selfUpdateWorker(job: SelfUpdateJob) {.thread.} =
 
 proc startSelfUpdateCheck(win: MainWindow) =
   if win.lib == nil: return
+  if win.selfCheckCancel != nil:
+    win.selfCheckCancel.cancel()
   if win.selfCheckThreadStarted:
     joinThread(win.selfCheckThread)
     win.selfCheckThreadStarted = false
@@ -2495,10 +2574,108 @@ proc openBuildChoicePicker(win: MainWindow, app: App,
                            choices: seq[tuple[pattern, name: string]],
                            autoInstall = true, isUpdate = false)
 
+proc unpin(win: MainWindow, appId: string) =
+  ## Drops a pin left behind by an app that is no longer in the library.
+  if appId in win.pinnedIds:
+    win.pinnedIds.excl appId
+    setPinnedApps(win.settings, win.pinnedIds)
+    win.saveSettingsSafe()
+
+proc leaveAppPage(win: MainWindow, appId: string) =
+  ## Goes back to the list when the app page shows an app that left the library.
+  if win.openAppId == appId:
+    win.openAppId = ""
+    if win.activeView == avApp:
+      win.setActiveView(avLibrary)
+
+proc finishAction(win: MainWindow, msg: WorkResultMsg) =
+  ## Reports a roll back, uninstall, force close, removal or forgotten copy.
+  if msg.error.len > 0:
+    if msg.kind == wkForceClose:
+      win.startRunningScan()  # it may have closed some of its processes
+    else:
+      win.loadFromLibrary()  # a failed step can still have changed the library
+    win.showNotice(msg.error)
+    return
+  case msg.kind
+  of wkRollback:
+    win.loadFromLibrary()
+    win.showNotice("Rolled back " & msg.appName & ".")
+  of wkForceClose:
+    win.launchedAt.del msg.appId
+    win.startRunningScan()
+    win.showNotice("Closed " & msg.appName & ".")
+  of wkUninstall:
+    win.launchedAt.del msg.appId
+    if msg.manual:  # an app added from a file leaves the library with its file
+      win.unpin(msg.appId)
+      win.leaveAppPage(msg.appId)
+    win.loadFromLibrary()
+    win.startRunningScan()
+    win.showNotice("Uninstalled " & msg.appName & "." &
+                   (if msg.note.len > 0: " " & msg.note else: ""))
+  of wkRemoveRepo:
+    win.unpin(msg.appId)
+    win.leaveAppPage(msg.appId)
+    win.loadFromLibrary()
+    win.showNotice("Removed " & msg.appName & " from library.")
+  of wkForgetMissing:
+    if msg.manual:
+      win.unpin(msg.appId)
+      win.leaveAppPage(msg.appId)
+    win.loadFromLibrary()
+    win.showNotice("Forgot missing copy of " & msg.appName & ".")
+  else:
+    discard
+
 proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
   let win = gActiveWindow
   if win == nil: return
   case msg.kind
+  of wkRollback, wkUninstall, wkForceClose, wkRemoveRepo, wkForgetMissing:
+    win.actionRunning = false
+    win.finishAction(msg)
+
+  of wkAddFile:
+    win.actionRunning = false
+    if msg.error.len > 0:
+      if win.activeView == avAdd:
+        win.addPage.showPickedFile("", "", "", "", "", error = msg.error)
+      else:
+        win.showNotice(msg.error)
+      return
+    win.pickedLocalIcon = none(string)
+    win.pickedIdentify = false
+    win.loadFromLibrary()
+    if win.activeView == avAdd:
+      win.activePage = npLibrary
+      win.setActiveView(avLibrary)
+      win.rebuildRows()
+    win.showNotice("Added " & msg.appName & " to library." &
+                   (if msg.note.len > 0: " " & msg.note else: ""))
+
+  of wkReplaceFile:
+    win.actionRunning = false
+    if msg.error.len > 0:
+      win.showNotice(msg.error)
+      return
+    win.loadFromLibrary()
+    win.showNotice("Replaced " & msg.appName & ".")
+
+  of wkMoveSelf:
+    win.actionRunning = false
+    if msg.error.len > 0:
+      showMessage("Couldn't move AppGlider: " & msg.error)
+      return
+    try:
+      selfupdate.recordMove(win.settings, msg.source, msg.path, win.settingsPath)
+      let problems = win.updateSelfShortcuts(msg.path)
+      if problems.len > 0:
+        showMessage(problems.join(" "))
+      win.restartIntoImage(msg.path)
+    except CatchableError as e:
+      showMessage("Couldn't move AppGlider: " & e.msg)
+
   of wkInstall:
     if not msg.done:
       win.progressMap[msg.appId] = msg.progress
@@ -2519,7 +2696,7 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
       win.statusMap[msg.appId] = inp
     if msg.buildChoices.len > 0:
       win.buildChoicesCache[msg.appId] = msg.buildChoices
-      win.rebuildRows()
+      win.loadFromLibrary()  # the repository may have moved while its builds were read
       let rowOpt = win.findRowById(msg.appId)
       if rowOpt.isSome:
         win.openBuildChoicePicker(rowOpt.get.app, msg.buildChoices,
@@ -2535,32 +2712,22 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
       win.loadFromLibrary()
       win.showNotice(msg.error)
       return
+    if msg.iconApplied:
+      win.libraryList.clearIconCache(msg.appId)
+      win.appPage.clearIconCache()
+      win.trayAppsKey.setLen(0)
     win.loadFromLibrary()
-    # If the newly installed app still has the default icon, extract its embedded
-    # AppImage icon first (0 GitHub requests), falling back to GitHub discovery.
-    if msg.installed.isSome and win.lib != nil:
+    # The worker saved the AppImage's own icon when it has one; otherwise look on GitHub.
+    if msg.findIcon and win.lib != nil:
       let rowOpt = win.findRowById(msg.appId)
-      if rowOpt.isSome:
-        let app = rowOpt.get.app
-        if win.lib.usesDefaultIcon(app):
-          var extracted = none(string)
-          try:
-            extracted = place.describeAppImage(msg.installed.get.path).icon
-          except CatchableError:
-            discard
-          if extracted.isSome:
-            try:
-              win.applyAppIconPng(app, extracted)
-            except CatchableError:
-              discard
-          elif not app.manual:
-            win.startIconDiscovery(app, interactive = false)
+      if rowOpt.isSome and not rowOpt.get.app.manual:
+        win.startIconDiscovery(rowOpt.get.app, interactive = false)
     let verb = if msg.isUpdate: "Updated " else: "Installed "
     let verTxt = if msg.release.isSome: " to " & versionText(msg.release.get.version) else: ""
     var note = verb & msg.appName & verTxt & "."
     if msg.warnings.len > 0:
       note &= " " & msg.warnings[0]
-    win.showNotice(note)
+    win.showNotice(win.withMovesNote(note))
 
   of wkProbeBuild:
     win.workingAppId = ""
@@ -2571,7 +2738,7 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
       win.statusMap[msg.appId] = inp
     if msg.buildChoices.len > 0:
       win.buildChoicesCache[msg.appId] = msg.buildChoices
-      win.rebuildRows()
+      win.loadFromLibrary()  # the repository may have moved while its builds were read
       let rowOpt = win.findRowById(msg.appId)
       if rowOpt.isSome:
         win.openBuildChoicePicker(rowOpt.get.app, msg.buildChoices,
@@ -2592,7 +2759,12 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
       inp.release = msg.release
       inp.error = ""
       win.statusMap[msg.appId] = inp
-      win.rebuildRows()
+      let moved = win.takeMovesNote()
+      if moved.len > 0:
+        win.loadFromLibrary()
+        win.showNotice(moved)
+      else:
+        win.rebuildRows()
       let rowOpt = win.findRowById(msg.appId)
       if rowOpt.isSome:
         win.startAppInstall(rowOpt.get.app, isUpdate = msg.isUpdate)
@@ -2654,7 +2826,7 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
       parts.add(msg.firstWarning)
     if parts.len == 0:
       parts.add("All apps are up to date.")
-    win.showNotice(parts.join(" "))
+    win.showNotice(win.withMovesNote(parts.join(" ")))
 
 proc workWorker(job: WorkJob) {.thread.} =
   {.cast(gcsafe).}:
@@ -2697,17 +2869,39 @@ proc workWorker(job: WorkJob) {.thread.} =
               activeApp = cur
               job.lib.latestRelease(cur, job.cancel))
         var warnings: seq[string]
-        let inst = job.lib.install(activeApp, rel, job.cancel, progressCb, warnings)
+        var inst = job.lib.install(activeApp, rel, job.cancel, progressCb, warnings)
         discard job.lib.client().rememberRelease(activeApp, rel, job.lib.cacheDir)
+        # Still the default icon: use the AppImage's own (no GitHub requests); when it has
+        # none, the window looks on GitHub.
+        var iconApplied = false
+        var findIcon = false
+        try:
+          if job.lib.usesDefaultIcon(activeApp):
+            var extracted = none(string)
+            try:
+              extracted = place.describeAppImage(inst.path, job.cancel).icon
+            except Cancelled:
+              raise  # the install is done; skip the icon, including the search for one
+            except CatchableError:
+              discard
+            if extracted.isSome:
+              job.lib.setIcon(activeApp, extracted, cancel = job.cancel)
+              iconApplied = true
+            else:
+              findIcon = true
+        except CatchableError:
+          discard
         runOnUi(WorkResultMsg(
           kind: wkInstall,
           done: true,
           appId: job.app.id,
           appName: activeApp.name,
           isUpdate: job.isUpdate,
-          installed: some(inst),
+          installed: some(move inst),  # moved, never shared: Installed holds a JsonNode
           release: some(rel),
           warnings: warnings,
+          iconApplied: iconApplied,
+          findIcon: findIcon,
         ), onWorkResult)
       except Cancelled:
         runOnUi(WorkResultMsg(
@@ -2860,12 +3054,74 @@ proc workWorker(job: WorkJob) {.thread.} =
         multiBuildChoices: multiChoices,
       ), onWorkResult)
 
+    of wkRollback, wkUninstall, wkForceClose, wkRemoveRepo, wkForgetMissing:
+      var msg = WorkResultMsg(kind: job.kind, done: true, appId: job.app.id,
+                              appName: job.app.name, manual: job.app.manual)
+      try:
+        case job.kind
+        of wkRollback:
+          job.lib.rollback(job.app)
+        of wkUninstall:
+          msg.note =
+            if job.app.manual: manual.removeFileApp(job.lib, job.app)
+            else: job.lib.remove(job.app)
+        of wkForceClose:
+          discard job.lib.forceClose(job.app)
+        of wkRemoveRepo:
+          job.lib.removeRepository(job.app.id)
+        of wkForgetMissing:
+          job.lib.forgetMissing(job.app.id)
+          if job.app.manual:
+            try: job.lib.removeRepository(job.app.id)
+            except CatchableError: discard
+        else:
+          discard
+      except CatchableError as e:
+        msg.error = e.msg
+      runOnUi(msg, onWorkResult)
+
+    of wkAddFile:
+      var msg = WorkResultMsg(kind: wkAddFile, done: true, appId: job.app.id,
+                              appName: job.app.name, manual: true)
+      try:
+        msg.note = manual.addFile(job.lib, job.app, job.source, job.version, job.icon,
+                                  job.cancel, identify = job.identify)
+      except CatchableError as e:
+        msg.error = e.msg
+      runOnUi(msg, onWorkResult)
+
+    of wkReplaceFile:
+      var msg = WorkResultMsg(kind: wkReplaceFile, done: true, appId: job.app.id,
+                              appName: job.app.name, manual: job.app.manual)
+      try:
+        manual.replaceFile(job.lib, job.app, job.source, job.version, job.cancel)
+      except CatchableError as e:
+        msg.error = e.msg
+      runOnUi(msg, onWorkResult)
+
+    of wkMoveSelf:
+      var msg = WorkResultMsg(kind: wkMoveSelf, done: true, source: job.source)
+      try:
+        let target = job.folder / extractFilename(job.source)
+        if fileExists(target) and not selfupdate.sameFile(target, job.source) and
+            replaceable(target) and processes.running(target):
+          raise newException(ValueError,
+            "The copy of AppGlider in " & job.folder & " is running. Close it first.")
+        msg.path = placeAppImage(job.source, job.folder, job.cancel, replace = true)
+      except CatchableError as e:
+        msg.error = e.msg
+      runOnUi(msg, onWorkResult)
+
+proc workSlotProblem(win: MainWindow): string =
+  ## Why the work slot cannot take a new job now, or "".
+  if win.lib == nil: "Library is not available."
+  elif win.workBusy: "Wait for the current task to finish, then try again."
+  else: ""
+
 proc prepareWorkSlot(win: MainWindow): bool =
-  if win.lib == nil:
-    win.showNotice("Library is not available.")
-    return false
-  if win.workingAppId.len > 0 or win.updatingAll:
-    win.showNotice("Another install or update is already in progress.")
+  let problem = win.workSlotProblem()
+  if problem.len > 0:
+    win.showNotice(problem)
     return false
   if win.workThreadStarted:
     joinThread(win.workThread)
@@ -2875,6 +3131,37 @@ proc prepareWorkSlot(win: MainWindow): bool =
     win.workCancel = nil
   win.workCancel = newCancelToken()
   true
+
+proc startWork(win: MainWindow, job: sink WorkJob) =
+  createThread(win.workThread, workWorker, job)
+  win.workThreadStarted = true
+
+proc startAction(win: MainWindow, kind: WorkKind, app: App) =
+  ## Rolls back, uninstalls, force closes, removes `app` or forgets its missing copy on the
+  ## work slot; `onWorkResult` reports it. The row menu and the app page both start here.
+  if not win.prepareWorkSlot(): return
+  win.actionRunning = true
+  win.startWork(WorkJob(kind: kind, lib: win.lib, app: app, cancel: win.workCancel))
+
+proc promptReplaceFile(win: MainWindow, app: App) =
+  if win.lib == nil: return
+  let dlg = newOpenDialog(win)
+  dlg.title = "Replace AppImage for " & app.name
+  dlg.filters = @[("AppImage files", "AppImage;appimage"), ("All files", "*")]
+  let targetApp = app
+  dlg.execute(proc(ok: bool, files: seq[string]) =
+    if not ok or files.len == 0: return
+    let src = files[0]
+    if not win.prepareWorkSlot(): return
+    win.actionRunning = true
+    win.startWork(WorkJob(
+      kind: wkReplaceFile,
+      lib: win.lib,
+      app: targetApp,
+      source: src,
+      version: place.versionFromName(extractFilename(src)),
+      cancel: win.workCancel,
+    )))
 
 proc startAppInstall*(win: MainWindow, app: App, isUpdate: bool) =
   ## Downloads and installs/updates `app` on a background thread with live progress.
@@ -3063,38 +3350,19 @@ proc openRowOverflowMenu(win: MainWindow, row: RowItem, formX, formY: float32) =
 
   if r.hasPrevious:
     win.rowMenu.addItem("Roll back", proc(_: MenuItem) =
-      if targetWin.lib != nil:
-        try:
-          targetWin.lib.rollback(r.app)
-          targetWin.loadFromLibrary()
-          targetWin.showNotice("Rolled back " & r.app.name & ".")
-        except CatchableError as e:
-          targetWin.showNotice(e.msg))
+      targetWin.startAction(wkRollback, r.app))
 
+  # The same removal the app page offers: Uninstall | Forget missing copy | Remove from library
   win.rowMenu.addSeparator()
   if r.installed.isSome:
     win.rowMenu.addItem("Uninstall", proc(_: MenuItem) =
-      if targetWin.lib != nil:
-        try:
-          let note =
-            if r.app.manual: manual.removeFileApp(targetWin.lib, r.app)
-            else: targetWin.lib.remove(r.app)
-          targetWin.launchedAt.del r.app.id
-          targetWin.loadFromLibrary()
-          targetWin.startRunningScan()
-          targetWin.showNotice("Uninstalled " & r.app.name & "." &
-                               (if note.len > 0: " " & note else: ""))
-        except CatchableError as e:
-          targetWin.showNotice(e.msg))
+      targetWin.startAction(wkUninstall, r.app))
+  elif r.status.state == "missing":
+    win.rowMenu.addItem("Forget missing copy", proc(_: MenuItem) =
+      targetWin.startAction(wkForgetMissing, r.app))
   else:
     win.rowMenu.addItem("Remove from library", proc(_: MenuItem) =
-      if targetWin.lib != nil:
-        try:
-          targetWin.lib.removeRepository(r.app.id)
-          targetWin.loadFromLibrary()
-          targetWin.showNotice("Removed " & r.app.name & " from library.")
-        except CatchableError as e:
-          targetWin.showNotice(e.msg))
+      targetWin.startAction(wkRemoveRepo, r.app))
 
   discard win.rowMenu.popup(win, max(8'f32, formX - 160), formY)
 
@@ -3104,8 +3372,9 @@ proc startRefresh*(win: MainWindow, force = true) =
   if win.checking or win.lib == nil: return
   if force:
     win.startSelfUpdateCheck()
+  # Only installs whose file is there: a missing or foreign copy has nothing to update.
   let installedRecs =
-    try: win.lib.records()
+    try: win.lib.scan(win.lib.records())
     except CatchableError: initOrderedTable[string, Installed]()
   var toCheck: seq[App]
   for app in win.allApps:
@@ -3141,6 +3410,12 @@ proc startRefresh*(win: MainWindow, force = true) =
   win.checkThreadStarted = true
 
 proc stopBackgroundWork*(win: MainWindow) =
+  # Cancel every job first, so no join below waits on another job's network or copy.
+  for token in [win.workCancel, win.checkCancel, win.lookupCancel, win.catalogCancel,
+                win.iconCancel, win.selfCheckCancel, win.selfDownloadCancel,
+                win.startupCancel, win.inspectCancel, win.desktopDbCancel]:
+    if token != nil:
+      token.cancel()
   if win.runScanTimer != nil:
     win.runScanTimer.free()
     win.runScanTimer = nil
@@ -3148,8 +3423,6 @@ proc stopBackgroundWork*(win: MainWindow) =
   if win.runScanStarted:
     joinThread(win.runScanThread)
     win.runScanStarted = false
-  if win.workCancel != nil:
-    win.workCancel.cancel()
   if win.workThreadStarted:
     joinThread(win.workThread)
     win.workThreadStarted = false
@@ -3158,8 +3431,7 @@ proc stopBackgroundWork*(win: MainWindow) =
     win.workCancel = nil
   win.workingAppId = ""
   win.updatingAll = false
-  if win.checkCancel != nil:
-    win.checkCancel.cancel()
+  win.actionRunning = false
   if win.checkThreadStarted:
     joinThread(win.checkThread)
     win.checkThreadStarted = false
@@ -3169,27 +3441,27 @@ proc stopBackgroundWork*(win: MainWindow) =
   if win.lookupThreadStarted:
     joinThread(win.lookupThread)
     win.lookupThreadStarted = false
+  if win.lookupCancel != nil:
+    free(win.lookupCancel)
+    win.lookupCancel = nil
   if win.catalogThreadStarted:
     joinThread(win.catalogThread)
     win.catalogThreadStarted = false
-  if win.iconCancel != nil:
-    win.iconCancel.cancel()
+  if win.catalogCancel != nil:
+    free(win.catalogCancel)
+    win.catalogCancel = nil
   if win.iconThreadStarted:
     joinThread(win.iconThread)
     win.iconThreadStarted = false
   if win.iconCancel != nil:
     free(win.iconCancel)
     win.iconCancel = nil
-  if win.selfCheckCancel != nil:
-    win.selfCheckCancel.cancel()
   if win.selfCheckThreadStarted:
     joinThread(win.selfCheckThread)
     win.selfCheckThreadStarted = false
   if win.selfCheckCancel != nil:
     free(win.selfCheckCancel)
     win.selfCheckCancel = nil
-  if win.selfDownloadCancel != nil:
-    win.selfDownloadCancel.cancel()
   if win.selfDownloadThreadStarted:
     joinThread(win.selfDownloadThread)
     win.selfDownloadThreadStarted = false
@@ -3197,6 +3469,26 @@ proc stopBackgroundWork*(win: MainWindow) =
     free(win.selfDownloadCancel)
     win.selfDownloadCancel = nil
   win.selfUpdating = false
+  win.inspectPending = ""
+  if win.inspectStarted:
+    joinThread(win.inspectThread)
+    win.inspectStarted = false
+  if win.inspectCancel != nil:
+    free(win.inspectCancel)
+    win.inspectCancel = nil
+  if win.startupStarted:
+    joinThread(win.startupThread)
+    win.startupStarted = false
+  if win.startupCancel != nil:
+    free(win.startupCancel)
+    win.startupCancel = nil
+  win.desktopDbAgain = false
+  if win.desktopDbStarted:
+    joinThread(win.desktopDbThread)
+    win.desktopDbStarted = false
+  if win.desktopDbCancel != nil:
+    free(win.desktopDbCancel)
+    win.desktopDbCancel = nil
   if win.dbusTimer != nil:
     win.dbusTimer.free()
     win.dbusTimer = nil
@@ -3216,15 +3508,49 @@ proc stopBackgroundWork*(win: MainWindow) =
     gActiveWindow = nil
 
 proc workBusy(win: MainWindow): bool =
-  win.workingAppId.len > 0 or win.updatingAll
+  win.workingAppId.len > 0 or win.updatingAll or win.actionRunning
+
+proc startDesktopDbRefresh(win: MainWindow)
+
+proc onDesktopDbDone(msg: DesktopDbMsg) {.nimcall.} =
+  let win = gActiveWindow
+  if win == nil or not win.desktopDbStarted: return
+  joinThread(win.desktopDbThread)  # the worker has posted this and is returning
+  win.desktopDbStarted = false
+  free(win.desktopDbCancel)
+  win.desktopDbCancel = nil
+  if win.desktopDbAgain:
+    win.desktopDbAgain = false
+    win.startDesktopDbRefresh()
+
+proc desktopDbWorker(job: DesktopDbJob) {.thread.} =
+  {.cast(gcsafe).}:
+    try:
+      job.lib.updateDesktopDatabase(job.cancel)
+    except CatchableError:
+      discard
+  runOnUi(DesktopDbMsg(done: true), onDesktopDbDone)
+
+proc startDesktopDbRefresh(win: MainWindow) =
+  ## Refreshes the desktop menu's cache on a worker. A request while one runs repeats it
+  ## once that is done, since that run may have read the files before this change.
+  if win.lib == nil or win.quitting: return
+  if win.desktopDbStarted:
+    win.desktopDbAgain = true
+    return
+  win.desktopDbCancel = newCancelToken()
+  createThread(win.desktopDbThread, desktopDbWorker,
+               DesktopDbJob(lib: win.lib, cancel: win.desktopDbCancel))
+  win.desktopDbStarted = true
 
 proc applyAppIconPng(win: MainWindow, app: App, png: Option[string]) =
   if win.lib == nil: return
-  win.lib.setIcon(app, png)
+  win.lib.setIcon(app, png, refreshDatabase = false)
   win.libraryList.clearIconCache(app.id)
   win.appPage.clearIconCache()
   win.trayAppsKey.setLen(0)
   win.rebuildRows()
+  win.startDesktopDbRefresh()
 
 proc onIconFetchResult(msg: IconFetchResultMsg) {.nimcall.} =
   let win = gActiveWindow
@@ -3433,12 +3759,14 @@ proc catalogFetchWorker(job: CatalogFetchJob) {.thread.} =
           error: "Network client is not available in demo mode.",
         ), onCatalogFetchResult)
         return
-      let raw = job.lib.client.catalogBytes(job.url)
+      let raw = job.lib.client.catalogBytes(job.url, job.cancel)
       let parsed = catalogfile.parse(raw)
       runOnUi(CatalogFetchResultMsg(
         source: job.source,
         parsed: parsed,
       ), onCatalogFetchResult)
+    except Cancelled:
+      discard  # a newer fetch replaced this one, or the window is closing
     except CatchableError as e:
       runOnUi(CatalogFetchResultMsg(
         source: job.source,
@@ -3461,11 +3789,17 @@ proc startImportFromAddress(win: MainWindow) =
     return
   let source = extractFilename(rawUrl)
   win.settingsPage.showCatalogNote("Fetching " & source & "…")
+  if win.catalogCancel != nil:
+    win.catalogCancel.cancel()
   if win.catalogThreadStarted:
     joinThread(win.catalogThread)
     win.catalogThreadStarted = false
+  if win.catalogCancel != nil:
+    free(win.catalogCancel)
+  win.catalogCancel = newCancelToken()
   createThread(win.catalogThread, catalogFetchWorker,
-               CatalogFetchJob(lib: win.lib, url: rawUrl, source: source))
+               CatalogFetchJob(lib: win.lib, url: rawUrl, source: source,
+                               cancel: win.catalogCancel))
   win.catalogThreadStarted = true
 
 proc applyInstallCommand(win: MainWindow, kind: CommandKind,
@@ -3490,6 +3824,20 @@ proc applyInstallCommand(win: MainWindow, kind: CommandKind,
       hooks.InstallCommands(before: commands.before, after: commands.after))
   result.changed = true
 
+proc readersBusy(win: MainWindow): bool =
+  ## An icon lookup, repository lookup or the startup sweep is still running.
+  (win.iconThreadStarted and running(win.iconThread)) or
+    (win.lookupThreadStarted and running(win.lookupThread)) or
+    (win.startupStarted and running(win.startupThread))
+
+proc pauseRunningScan(win: MainWindow) =
+  ## Waits for a running-apps scan (a short /proc pass) and drops any repeat it asked for;
+  ## `startRunningScan` resumes. Its late result is ignored, since its thread is joined.
+  win.runScanAgain = false
+  if win.runScanStarted:
+    joinThread(win.runScanThread)
+    win.runScanStarted = false
+
 proc applyInstallFolder(win: MainWindow, text: string): string =
   ## Uses the entered folder if it is valid and exists; returns the problem if not.
   let current = installFolder(win.settings,
@@ -3504,11 +3852,16 @@ proc applyInstallFolder(win: MainWindow, text: string): string =
       return "Wait for the current install or update to finish, then try again."
     if win.checking:
       return "Wait for the update check to finish, then try again."
+    if win.readersBusy:
+      return "Wait for the current task to finish, then try again."
     setInstallFolder(win.settings, folder)
     win.saveSettingsSafe()
     if win.lib != nil:
+      # Workers read `appsDir`: none may run while it changes.
+      win.pauseRunningScan()
       win.lib.appsDir = folder
       win.loadFromLibrary()
+      win.startRunningScan()
   win.refreshSettingsPage()
 
 proc moveSelf(win: MainWindow) =
@@ -3530,19 +3883,79 @@ proc moveSelf(win: MainWindow) =
   if messageDlg(question, mtConfirmation, {mbYes, mbNo}, mbNo,
                 "Move AppGlider here?") != mrYes:
     return
-  try:
-    if fileExists(target) and not selfupdate.sameFile(target, image) and
-        replaceable(target) and processes.running(target):
-      raise newException(ValueError,
-        "The copy of AppGlider in " & folder & " is running. Close it first.")
-    let placed = placeAppImage(image, folder, replace = true)
-    selfupdate.recordMove(win.settings, image, placed, win.settingsPath)
-    let problems = win.updateSelfShortcuts(placed)
-    if problems.len > 0:
-      showMessage(problems.join(" "))
-    win.restartIntoImage(placed)
-  except CatchableError as e:
-    showMessage("Couldn't move AppGlider: " & e.msg)
+  # The copy runs on the work slot; `onWorkResult` restarts into it.
+  if not win.prepareWorkSlot(): return
+  win.actionRunning = true
+  win.startWork(WorkJob(kind: wkMoveSelf, lib: win.lib, source: image, folder: folder,
+                        cancel: win.workCancel))
+
+proc inspectLocalAppImage(win: MainWindow, path: string)
+
+proc onInspectResult(msg: InspectResultMsg) {.nimcall.} =
+  let win = gActiveWindow
+  # Only one read runs at a time, so this is its result, unless `stopBackgroundWork`
+  # already joined it.
+  if win == nil or not win.inspectStarted: return
+  joinThread(win.inspectThread)  # the worker has posted this and is returning
+  win.inspectStarted = false
+  free(win.inspectCancel)
+  win.inspectCancel = nil
+  if win.inspectPending.len > 0:
+    let next = win.inspectPending
+    win.inspectPending = ""
+    win.inspectLocalAppImage(next)
+    return
+  if msg.gen != win.inspectGen: return  # replaced by a later pick
+  if msg.error.len > 0:
+    win.addPage.showPickedFile("", "", "", "", "", error = msg.error)
+    return
+  win.pickedLocalIcon = msg.icon
+  win.pickedIdentify = msg.identify
+  win.addPage.showPickedFile(msg.path, msg.name, msg.version, msg.sizeText, msg.note)
+
+proc inspectWorker(job: InspectJob) {.thread.} =
+  var msg = InspectResultMsg(gen: job.gen, path: job.path)
+  {.cast(gcsafe).}:
+    let fname = extractFilename(job.path)
+    try:
+      msg.sizeText = formatSizeBytes(getFileSize(job.path))
+    except OSError:
+      discard
+    try:
+      let info = place.describeAppImage(job.path, job.cancel)
+      msg.name = if info.name.len > 0: info.name else: place.nameFromFile(fname)
+      msg.version = if info.version.len > 0: info.version else: place.versionFromName(fname)
+      msg.icon = info.icon
+      # Details from the file name only: the copy is read once it is in the library.
+      msg.identify = info.note.len > 0
+      msg.note =
+        if info.note.len > 0: info.note
+        else: "AppGlider will copy this file into your library."
+    except Cancelled:
+      return  # only quitting cancels a read, and `stopBackgroundWork` joins this thread
+    except CatchableError as e:
+      msg.error = e.msg
+  runOnUi(msg, onInspectResult)
+
+proc inspectLocalAppImage(win: MainWindow, path: string) =
+  ## Reads a picked AppImage's details on a worker (it may unpack its icon);
+  ## `onInspectResult` shows them. A pick while one is read waits for it.
+  win.pickedLocalIcon = none(string)
+  win.pickedIdentify = false
+  inc win.inspectGen  # any result still on its way is for an earlier pick
+  let fname = extractFilename(path)
+  if not validFileName(fname):
+    win.inspectPending = ""
+    win.addPage.showPickedFile("", "", "", "", "",
+      error = "Choose a file whose name ends in .AppImage.")
+    return
+  if win.inspectStarted:
+    win.inspectPending = path
+    return
+  win.inspectCancel = newCancelToken()
+  createThread(win.inspectThread, inspectWorker,
+               InspectJob(path: path, gen: win.inspectGen, cancel: win.inspectCancel))
+  win.inspectStarted = true
 
 proc wirePageCallbacks(win: MainWindow) =
   win.appPage.callbacks = AppPageCallbacks(
@@ -3596,64 +4009,15 @@ proc wirePageCallbacks(win: MainWindow) =
     onReplaceFile: proc(app: App) =
       win.promptReplaceFile(app),
     onRollback: proc(app: App) =
-      if win.lib == nil: return
-      try:
-        win.lib.rollback(app)
-        win.loadFromLibrary()
-        win.showNotice("Rolled back " & app.name & ".")
-      except CatchableError as e:
-        win.showNotice(e.msg),
+      win.startAction(wkRollback, app),
     onForceClose: proc(app: App) =
-      if win.lib == nil: return
-      try:
-        discard win.lib.forceClose(app)
-        win.launchedAt.del app.id
-        win.startRunningScan()
-        win.showNotice("Closed " & app.name & ".")
-      except CatchableError as e:
-        win.showNotice(e.msg),
+      win.startAction(wkForceClose, app),
     onUninstall: proc(app: App) =
-      if win.lib == nil: return
-      try:
-        let note =
-          if app.manual: manual.removeFileApp(win.lib, app)
-          else: win.lib.remove(app)
-        win.launchedAt.del app.id
-        win.loadFromLibrary()
-        win.startRunningScan()
-        if app.manual:
-          win.openAppId = ""
-          win.setActiveView(avLibrary)
-        win.showNotice("Uninstalled " & app.name & "." &
-                       (if note.len > 0: " " & note else: ""))
-      except CatchableError as e:
-        win.showNotice(e.msg),
+      win.startAction(wkUninstall, app),
     onRemoveFromLibrary: proc(app: App) =
-      if win.lib == nil: return
-      try:
-        win.lib.removeRepository(app.id)
-        win.pinnedIds.excl app.id
-        setPinnedApps(win.settings, win.pinnedIds)
-        win.saveSettingsSafe()
-        win.openAppId = ""
-        win.loadFromLibrary()
-        win.setActiveView(avLibrary)
-        win.showNotice("Removed " & app.name & " from library.")
-      except CatchableError as e:
-        win.showNotice(e.msg),
+      win.startAction(wkRemoveRepo, app),
     onForgetMissing: proc(app: App) =
-      if win.lib == nil: return
-      try:
-        win.lib.forgetMissing(app.id)
-        if app.manual:
-          try: win.lib.removeRepository(app.id)
-          except CatchableError: discard
-          win.openAppId = ""
-          win.setActiveView(avLibrary)
-        win.loadFromLibrary()
-        win.showNotice("Forgot missing copy of " & app.name & ".")
-      except CatchableError as e:
-        win.showNotice(e.msg),
+      win.startAction(wkForgetMissing, app),
     onOpenUrl: proc(url: string) =
       if isSafeWebUrl(url):
         discard openURL(url.cstring),
@@ -3682,32 +4046,6 @@ proc wirePageCallbacks(win: MainWindow) =
       except CatchableError as e:
         win.showNotice(e.msg),
   )
-
-  proc inspectLocalAppImage(win: MainWindow, path: string) =
-    let fname = extractFilename(path)
-    if not validFileName(fname):
-      win.addPage.showPickedFile("", "", "", "", "",
-        error = "Choose a file whose name ends in .AppImage.")
-      return
-    var sizeText = ""
-    try:
-      sizeText = formatSizeBytes(getFileSize(path))
-    except OSError:
-      discard
-    var name = place.nameFromFile(fname)
-    let ver = place.versionFromName(fname)
-    var note = "AppGlider will copy this file into your library."
-    win.pickedLocalIcon = none(string)
-    try:
-      let info = place.describeAppImage(path)
-      if info.name.len > 0:
-        name = info.name
-      if info.note.len > 0:
-        note = info.note
-      win.pickedLocalIcon = info.icon
-    except CatchableError:
-      discard
-    win.addPage.showPickedFile(path, name, ver, sizeText, note)
 
   proc handleDroppedFiles(win: MainWindow, files: seq[string]) =
     for path in files:
@@ -3781,19 +4119,29 @@ proc wirePageCallbacks(win: MainWindow) =
         win.inspectLocalAppImage(files[0])),
     onConfirmAddFile: proc(filePath, name, version: string) =
       if win.lib == nil: return
+      # The copy and its checks run on the work slot; `onWorkResult` reports them.
+      let problem = win.workSlotProblem()
+      if problem.len > 0:
+        win.showNotice(problem)  # the picked file stays, to confirm again
+        return
+      var app: App
       try:
-        let fname = extractFilename(filePath)
-        let app = manualApp(name, fname)
-        let warn = manual.addFile(win.lib, app, filePath, version, win.pickedLocalIcon)
-        win.pickedLocalIcon = none(string)
-        win.loadFromLibrary()
-        win.activePage = npLibrary
-        win.setActiveView(avLibrary)
-        win.rebuildRows()
-        win.showNotice("Added " & app.name & " to library." &
-                       (if warn.len > 0: " " & warn else: ""))
+        app = manualApp(name, extractFilename(filePath))
       except CatchableError as e:
-        win.addPage.showPickedFile("", "", "", "", "", error = e.msg),
+        win.addPage.showPickedFile("", "", "", "", "", error = e.msg)
+        return
+      if not win.prepareWorkSlot(): return
+      win.actionRunning = true
+      win.startWork(WorkJob(
+        kind: wkAddFile,
+        lib: win.lib,
+        app: app,
+        source: filePath,
+        version: version,
+        icon: win.pickedLocalIcon,
+        identify: win.pickedIdentify,
+        cancel: win.workCancel,
+      )),
   )
 
   win.settingsPage.callbacks = SettingsCallbacks(
@@ -3925,6 +4273,26 @@ proc showPage*(win: MainWindow, page: string, settingsSection = 0) =
   else:
     win.showPage("library")
 
+proc startupWorker(job: StartupJob) {.thread.} =
+  {.cast(gcsafe).}:
+    try:
+      discard job.lib.shortcuts.refreshShortcutNames(job.cancel)
+    except CatchableError:
+      discard
+    try:
+      discard job.lib.cleanupStale(job.cancel)
+    except CatchableError:
+      discard
+
+proc startStartupSweep(win: MainWindow) =
+  ## Renames menu entries whose names clash and sweeps crash leftovers, once, on a worker;
+  ## `stopBackgroundWork` cancels and joins it.
+  if win.lib == nil or win.startupStarted or win.quitting: return
+  win.startupCancel = newCancelToken()
+  createThread(win.startupThread, startupWorker,
+               StartupJob(lib: win.lib, cancel: win.startupCancel))
+  win.startupStarted = true
+
 proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
   ## Sets up the system tray icon, D-Bus desktop notifier + poll timer, and close-to-tray.
   let tray = newTrayIcon(win, tooltip = "AppGlider", iconPath = iconPath)
@@ -3974,7 +4342,7 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
   let autoCheck = newTimer(win, interval = 60_000)
   autoCheck.onTimer = proc(_: Timer) =
     let hours = checkIntervalHours(win.settings)
-    if hours <= 0 or win.checking or win.updatingAll or win.workingAppId.len > 0:
+    if hours <= 0 or win.checking or win.workBusy:
       return
     let intervalSec = float(hours * 3600)
     if win.lastCheckTime <= 0.0:
@@ -4012,6 +4380,7 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
   startupCheck.onTimer = proc(t: Timer) =
     t.enabled = false
     if win.lib == nil: return
+    win.startStartupSweep()
     win.startSelfUpdateCheck()
     if checkIntervalHours(win.settings) > 0:
       win.startRefresh(force = false)

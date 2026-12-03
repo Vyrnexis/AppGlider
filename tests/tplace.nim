@@ -427,6 +427,31 @@ suite "squashfsOffset":
       check squashfsOffset(root).isNone
 
 suite "describeAppImage and unsquashfs":
+  test "a cancelled token stops a slow unsquashfs":
+    withTempRoot root:
+      let fakeBin = root / "bin"
+      let image = root / "Slow-1.0.0.AppImage"
+      writeFile(image, elfWithSquashfs())
+      let tool = writeFakeUnsquashfs(fakeBin, ": > \"$0.started\"\nsleep 30\n")
+      let currentPath = getEnv("PATH")
+      withEnvOverrides([("PATH", some(fakeBin & ":" & currentPath))]):
+        let token = newCancelToken()
+        defer: token.free()
+        let started = epochTime()
+        var canceller: Thread[(CancelToken, string)]
+        createThread(canceller, cancelOnceStarted, (token, tool & ".started"))
+        expect Cancelled:
+          discard describeAppImage(image, token)
+        joinThread(canceller)
+        check fileExists(tool & ".started")
+        check epochTime() - started < 5
+
+        # Already cancelled: the tool is not started at all.
+        removeFile(tool & ".started")
+        expect Cancelled:
+          discard describeAppImage(image, token)
+        check not fileExists(tool & ".started")
+
   test "a picked file is read without running or changing it":
     withTempRoot root:
       let downloads = root / "Downloads"

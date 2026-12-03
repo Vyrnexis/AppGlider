@@ -356,10 +356,10 @@ proc main(): int =
     try:
       discard lib.shortcuts.refreshLauncherShortcut(cmd, packaged)
       lib.shortcuts.refreshAutostart(cmd, packaged)
-      discard lib.shortcuts.refreshShortcutNames()
-      discard lib.cleanupStale()
     except CatchableError:
       discard
+    # Menu entry names and crash leftovers are swept on a worker once the window is up
+    # (see `startStartupSweep`).
   let (savedTheme, savedAccent) = appearanceChoice(settings)
   let chosenTheme = if opts.themeOverride.len > 0: opts.themeOverride else: savedTheme
   let chosenAccent = if opts.accentOverride.len > 0: opts.accentOverride else: savedAccent

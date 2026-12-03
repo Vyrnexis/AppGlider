@@ -286,8 +286,11 @@ proc squashfsOffset*(path: string): Option[int64] =
 
 # --------------------------------------------------------- unsquashfs runner
 
-proc runTool(tool: string, args: openArray[string], captureStdout: bool): UnsquashResult =
+proc runTool(tool: string, args: openArray[string], captureStdout: bool,
+             cancel: CancelToken = nil): UnsquashResult =
   ## Runs `tool` with a clean environment, stdin from `/dev/null`, and a hard timeout.
+  ## Setting `cancel` kills it and raises `Cancelled`.
+  checkCancel(cancel)
   let envTable = cleanEnvironment()
   var env = newSeqOfCap[(string, string)](envTable.len)
   for k, v in envTable.pairs:
@@ -309,7 +312,7 @@ proc runTool(tool: string, args: openArray[string], captureStdout: bool): Unsqua
     if captureStdout:
       child.wait(
         currentReadSeconds(),
-        nil,
+        cancel,
         proc (data: openArray[char]) =
           if output.len < MaxListingBytes and data.len > 0:
             let keep = min(data.len, MaxListingBytes - output.len)
@@ -318,7 +321,9 @@ proc runTool(tool: string, args: openArray[string], captureStdout: bool): Unsqua
             copyMem(addr output[oldLen], unsafeAddr data[0], keep),
       )
     else:
-      child.wait(currentReadSeconds())
+      child.wait(currentReadSeconds(), cancel)
+  if res.cancelled:
+    raise newException(Cancelled, cancelledMessage)
   if res.timedOut:
     raise newException(UnsquashTimeoutError, "unsquashfs did not finish in time.")
   (exitCode: res.exitCode, output: output)
@@ -328,6 +333,7 @@ proc unsquash(
     offset: int64,
     destination: string,
     names: openArray[string],
+    cancel: CancelToken = nil,
 ): UnsquashResult =
   var args = @[
     "-n",
@@ -340,7 +346,7 @@ proc unsquash(
   ]
   for name in names:
     args.add(name)
-  runTool(tool, args, captureStdout = false)
+  runTool(tool, args, captureStdout = false, cancel)
 
 func normRelPath(path: string): string =
   ## Python's `os.path.normpath` for a relative path.
@@ -372,14 +378,15 @@ proc isInsideTree(root, target: string): bool =
   except OSError:
     false
 
-proc fetch(tool, source: string, offset: int64, root, relative: string): Option[string] =
+proc fetch(tool, source: string, offset: int64, root, relative: string,
+           cancel: CancelToken = nil): Option[string] =
   ## Extracts one file, following a link that stays inside the tree; never runs the file.
   var current = relative
   for _ in 0 ..< 3:
     if badRelative(current):
       return none(string)
     current = normRelPath(current)
-    discard unsquash(tool, source, offset, root, [current])
+    discard unsquash(tool, source, offset, root, [current], cancel)
     let found = root / current
     var st: Stat
     if posix.lstat(found.cstring, st) != 0:
@@ -402,7 +409,7 @@ when defined(appgliderTesting):
   proc testFetch*(tool, source: string, offset: int64, root, relative: string): Option[string] =
     fetch(tool, source, offset, root, relative)
 
-proc readInside(source: string): Option[AppImageIdentity] =
+proc readInside(source: string, cancel: CancelToken): Option[AppImageIdentity] =
   ## Name, version and icon from inside the file with `unsquashfs`, or none if it can't.
   let tool = whichProgram("unsquashfs")
   let offset = squashfsOffset(source)
@@ -416,6 +423,7 @@ proc readInside(source: string): Option[AppImageIdentity] =
       tool,
       ["-n", "-o", $offset.get, "-l", expandFilename(source)],
       captureStdout = true,
+      cancel,
     )
     if listing.exitCode != 0:
       return none(AppImageIdentity)
@@ -434,7 +442,7 @@ proc readInside(source: string): Option[AppImageIdentity] =
       root,
       some(names[0]),
       proc (relative: string): Option[string] =
-        fetch(tool, source, off, root, relative),
+        fetch(tool, source, off, root, relative, cancel),
       needEntry = true,
     )
   except OSError, IOError, ValueError, UnsquashTimeoutError:
@@ -446,19 +454,19 @@ proc readInside(source: string): Option[AppImageIdentity] =
       except OSError:
         discard
 
-proc describeAppImage*(source: string): FileDetails =
+proc describeAppImage*(source: string, cancel: CancelToken = nil): FileDetails =
   ## Reads an AppImage's name, version and icon from inside it; the file is not changed.
   ##
   ## It must be a plain type 2 AppImage for this CPU. The file is never run: its squashfs
   ## image is read with `unsquashfs` at the offset found in the ELF header. Without that
   ## tool, or when it cannot read the image, the details come from the file name and `note`
-  ## says so.
+  ## says so. Setting `cancel` stops `unsquashfs` and raises `Cancelled`.
   let name = pathName(source)
   if not isPlainFile(source):
     raise newException(ValueError, name & " is not a plain file.")
   checkAppImage(source)
   let size = getFileSize(source)
-  let inside = readInside(source)
+  let inside = readInside(source, cancel)
   if inside.isNone:
     let note = if whichProgram("unsquashfs").len == 0: NoReaderNote else: UnreadableNote
     return FileDetails(
