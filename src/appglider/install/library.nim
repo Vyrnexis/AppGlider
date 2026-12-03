@@ -95,6 +95,7 @@ type
       nixosMarker*, binfmtDir*: string
       beforeTimeout*, afterTimeout*: float  ## seconds the install commands may run
       testHook*: Hook
+      parses: int  # how many times library.json was parsed
 
   Library* = ptr LibraryState
     ## Allocate with `newLibrary`, release with `free`.
@@ -107,6 +108,12 @@ type
     stamp: Option[Stamp]  # of `destination` when it existed and was verified
 
 var heldLocks {.threadvar.}: seq[string]  # the library locks this thread holds
+
+# library.json as this thread last parsed it. A `JsonNode` is counted without atomics, so
+# each thread keeps its own and the shared `LibraryState` never holds one.
+var
+  parsedEntries {.threadvar.}: tuple[path: string, stamp: FileStamp, data: JsonNode]
+  parsedCleanupRegistered {.threadvar.}: bool
 
 # --- small file helpers ------------------------------------------------------------------
 
@@ -288,6 +295,16 @@ proc isRunning*(lib: Library, path: string): bool =
     if lib.runningCheck != nil: return lib.runningCheck(path)
   running(path)
 
+proc runningAmong(lib: Library, paths: openArray[string]): HashSet[string] =
+  ## `isRunning` for several paths at once, with one pass over the processes.
+  when defined(appgliderTesting):
+    if lib.runningCheck != nil:
+      result = initHashSet[string]()
+      for path in paths:
+        if lib.runningCheck(path): result.incl path
+      return
+  runningPaths(paths)
+
 # --- the library lock --------------------------------------------------------------------
 
 proc acquireLock(lib: Library, timeout: float): cint =
@@ -418,24 +435,50 @@ proc saveLaunchOptions*(lib: Library, appId: string, options: LaunchOptions) =
 
 proc libraryPath(lib: Library): string = lib.dataDir / "library.json"
 
-proc entries*(lib: Library): JsonNode =
-  ## `library.json` as saved; raises `ValueError` naming the file when it cannot be used.
+proc forgetParsedEntries() {.gcsafe, raises: [].} =
+  parsedEntries = (path: "", stamp: FileStamp(), data: JsonNode(nil))
+
+proc keepParsedEntries(path: string, stamp: FileStamp, data: JsonNode) =
+  if not parsedCleanupRegistered:
+    parsedCleanupRegistered = true
+    onThreadDestruction(forgetParsedEntries)  # workers are short-lived
+  parsedEntries = (path: path, stamp: stamp, data: data)
+
+when defined(appgliderTesting):
+  proc libraryParses*(lib: Library): int =
+    ## How many times library.json was parsed (it is read again only when it changes).
+    withLock lib.memLock: result = lib.parses
+
+proc sharedEntries(lib: Library): JsonNode =
+  ## `entries` without the copy: the node kept for this thread, which must not be changed.
   let path = lib.libraryPath
   if not exists(path): return newJObject()
+  let stamp = fileStamp(path)  # taken before reading, so a later write is noticed
+  if stamp.ok and parsedEntries.data != nil and parsedEntries.path == path and
+      parsedEntries.stamp == stamp:
+    return parsedEntries.data
   try:
     if getFileSize(path) > 1024 * 1024:
       raise newException(ValueError, "The library file is too large.")
+    when defined(appgliderTesting):
+      withLock lib.memLock: inc lib.parses
     result = parseJson(readFile(path))
     if result.kind != JObject:
       raise newException(ValueError, "Invalid library records.")
   except OSError, IOError, ValueError:
     raise newException(ValueError,
       "Cannot read " & path & ". The file was preserved: " & getCurrentExceptionMsg())
+  if stamp.ok: keepParsedEntries(path, stamp, result)
+
+proc entries*(lib: Library): JsonNode =
+  ## `library.json` as saved; raises `ValueError` naming the file when it cannot be used.
+  ## The answer is the caller's own copy.
+  lib.sharedEntries.copy()
 
 proc orphanEntries(lib: Library): seq[(string, JsonNode)] =
   var known = initHashSet[string]()
   for app in lib.apps: known.incl app.id
-  let data = lib.entries
+  let data = lib.sharedEntries
   for appId, item in data:
     if appId notin known and item.kind == JObject: result.add (appId, item)
 
@@ -457,7 +500,7 @@ proc records*(lib: Library): OrderedTable[string, Installed] =
   ## The installations of the apps the catalog knows. A damaged file is never rewritten:
   ## `ValueError` says it was preserved.
   let path = lib.libraryPath
-  let data = lib.entries
+  let data = lib.sharedEntries
   result = initOrderedTable[string, Installed]()
   try:
     var known = initHashSet[string]()
@@ -479,6 +522,7 @@ proc saveRecords*(lib: Library, records: OrderedTable[string, Installed],
     if appId notin drop: saved[appId] = item
   for appId, item in records: saved[appId] = item.toJson
   atomicJson(lib.libraryPath, saved)
+  forgetParsedEntries()
 
 proc discardOrphans*(lib: Library, appIds: HashSet[string]) =
   ## Forgets the listed unrecognised entries; their files on disk are never touched.
@@ -671,6 +715,13 @@ proc refreshOwnedShortcut(lib: Library, app: App): bool =
   discard lib.writeMenuEntry(app, installed.path)
   result = true
 
+proc currentApp(lib: Library, appId: string): App =
+  ## The library's app with this id as it is now: a caller's copy may predate a preference
+  ## change or a repository move.
+  for app in lib.apps:
+    if app.id == appId: return app
+  raise newException(ValueError, "This repository is not in the library.")
+
 proc setIcon*(lib: Library, app: App, data: Option[string], refreshDatabase = true) =
   ## Saves a picture as the app's icon; none removes any custom icon so `iconPath`
   ## falls back to the app's bundled icon or AppGlider's default. When the app is
@@ -679,8 +730,7 @@ proc setIcon*(lib: Library, app: App, data: Option[string], refreshDatabase = tr
   var shortcutUpdated = false
   if data.isNone:
     libLocked(lib):
-      if app notin lib.apps:
-        raise newException(ValueError, "This repository is not in the library.")
+      let app = lib.currentApp(app.id)
       let directory = lib.dataDir / "icons"
       if isLink(directory):
         raise newException(ValueError, "The icon folder is a symbolic link; it was left untouched.")
@@ -695,8 +745,7 @@ proc setIcon*(lib: Library, app: App, data: Option[string], refreshDatabase = tr
   else:
     let png = normaliseIcon(data.get)
     libLocked(lib):
-      if app notin lib.apps:
-        raise newException(ValueError, "This repository is not in the library.")
+      let app = lib.currentApp(app.id)
       lib.writeIcon(app, png)
       try:
         shortcutUpdated = lib.refreshOwnedShortcut(app)
@@ -1128,7 +1177,7 @@ proc cleanupStale*(lib: Library, cancel: CancelToken = nil): int =
     libLocked(lib):
       let known = lib.apps
       var records = lib.records
-      let saved = lib.entries
+      let saved = lib.sharedEntries
       for app in known:
         if cancel.isCancelled: return result
         var record = if app.id in records: some(records[app.id]) else: none(Installed)
@@ -1222,10 +1271,9 @@ proc commitActive*(lib: Library, app: App, records: var OrderedTable[string, Ins
     if renamed: lib.saveRepositories(known)
     raise
 
-proc removeAppFile*(lib: Library, app: App, path: string) =
-  ## Deletes one superseded AppImage when it is closed. Extension point.
-  discard lib.owned(app, path)
-  if lib.isRunning(path):
+proc removeClosedFile(lib: Library, app: App, path: string, running: bool) =
+  ## Deletes an owned AppImage unless it was found `running`.
+  if running:
     let error = newException(AppRunning,
       app.name & " is running. Close it before removing this version.")
     error.appId = app.id
@@ -1235,16 +1283,27 @@ proc removeAppFile*(lib: Library, app: App, path: string) =
     if rmdir(parentDir(path).cstring) != 0: raiseLast(path)
   except OSError: discard
 
+proc removeAppFile*(lib: Library, app: App, path: string) =
+  ## Deletes one superseded AppImage when it is closed. Extension point.
+  discard lib.owned(app, path)
+  lib.removeClosedFile(app, path, lib.isRunning(path))
+
 proc retireFiles*(lib: Library, app: App, installed: Installed, candidates: openArray[string],
                   records: ptr OrderedTable[string, Installed] = nil): Installed =
   ## Deletes superseded copies when closed; keeps any still-running ones tracked.
   ## Extension point.
-  var remaining: seq[string]
+  var superseded: seq[string]
   for path in uniquePaths(candidates):
     if path == installed.path or path == installed.previous: continue
     try: discard lib.owned(app, path)
     except ValueError: continue
-    try: lib.removeAppFile(app, path)
+    superseded.add path
+  let busy = lib.runningAmong(superseded)
+  var remaining: seq[string]
+  for path in superseded:
+    try:
+      discard lib.owned(app, path)  # checked again right before deleting
+      lib.removeClosedFile(app, path, path in busy)
     except OSError, IOError, ValueError:
       if isFile(path): remaining.add path
   result = installed
@@ -1498,9 +1557,10 @@ proc remove*(lib: Library, app: App): string =
     let old = records[app.id]
     let paths = uniquePaths(@[old.path, old.previous] & old.retired)
     let root = lib.owned(app, old.path)
+    let busy = lib.runningAmong(paths)
     for path in paths:
       discard lib.owned(app, path)
-      if lib.isRunning(path):
+      if path in busy:
         let error = newException(AppRunning, "Close " & app.name & " before removing it.")
         error.appId = app.id
         raise error

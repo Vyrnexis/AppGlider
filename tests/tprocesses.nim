@@ -1,7 +1,7 @@
 ## Ported from tests/test_library.py (RunningTests and force_close / pidfd cases),
 ## plus extra edge-case tests for processes.nim.
 
-import std/[monotimes, os, osproc, posix, streams, strtabs, times, unittest]
+import std/[monotimes, os, osproc, posix, sets, streams, strtabs, times, unittest]
 import appglider/install/processes
 import ./helpers
 
@@ -144,6 +144,58 @@ suite "processes":
       defer:
         forceNoPidfd = false
       checkForceClose(appDir, externalDir)
+
+  test "runningPaths and runningRoots answer for many in one pass":
+    withTempRoot root:
+      let appDir = root / "apps" / "one"
+      let idleDir = root / "apps" / "idle"
+      let envDir = root / "apps" / "env"
+      createDir(appDir / "1.0.0")
+      createDir(idleDir)
+      createDir(envDir)
+      let image = appDir / "1.0.0" / "App.AppImage"
+      copyFileWithPermissions(sleepBinary(), image)
+      let idle = idleDir / "Idle.AppImage"
+      writeFile(idle, "")
+      let named = envDir / "Named.AppImage"
+      let link = root / "link.AppImage"
+      createSymlink(image, link)
+
+      let child = startProcess(image, args = ["30"], options = {})
+      defer:
+        killAndReap(child)
+      let other = startAppChild(named)
+      defer:
+        killAndReap(other)
+      check waitSeen(image)
+      check waitSeen(named)
+
+      procScans = 0
+      let paths = runningPaths([idle, image, named, link, root / "absent"])
+      check procScans == 1
+      check paths == [image, named, link].toHashSet
+
+      procScans = 0
+      let roots = runningRoots([idleDir, appDir, envDir, ""])
+      check procScans == 1
+      check roots == [appDir, envDir].toHashSet
+
+      check runningPaths([]).len == 0
+      check runningRoots([parentDir(getAppFilename())]).len == 0  # never ourselves
+
+  test "a running file that was unlinked is still found":
+    withTempRoot root:
+      let image = root / "App.AppImage"
+      copyFileWithPermissions(sleepBinary(), image)
+      let child = startProcess(image, args = ["30"], options = {})
+      defer:
+        killAndReap(child)
+      check waitSeen(image)
+      removeFile(image)
+      check processes.running(image)
+      check image in runningPaths([root / "other", image])
+      check root in runningRoots([root])
+      check Pid(child.processID) in appProcesses(root)
 
   test "this system can hold processes":
     forceNoPidfd = false

@@ -1,6 +1,6 @@
 ## Find and force close processes started from an app's AppImages.
 
-import std/[monotimes, os, posix, strutils, tables, times]
+import std/[monotimes, os, posix, sets, strutils, tables, times]
 
 const
   ## Linux syscall numbers shared by x86_64, aarch64 and the generic table.
@@ -15,10 +15,12 @@ const
   KillWaitSeconds = 1.0
   PollStepMs = 50
   AppImageKey = "APPIMAGE="
+  DeletedSuffix = " (deleted)"  # the kernel's mark on the exe link of an unlinked file
 
 when defined(appgliderTesting):
   ## Simulates a kernel without pidfd support (`ENOSYS`) in tests.
   var forceNoPidfd* = false
+  var procScans* {.threadvar.}: int  ## how many times this thread listed /proc
 
 var c_O_CLOEXEC {.importc: "O_CLOEXEC", header: "<fcntl.h>".}: cint
 
@@ -121,100 +123,148 @@ proc startsWithAt(s: string, offset, segLen: int, prefix: string): bool =
   segLen >= prefix.len and
     (prefix.len == 0 or equalMem(unsafeAddr s[offset], unsafeAddr prefix[0], prefix.len))
 
-proc envHasExact(data, entry: string): bool =
+iterator appImageValues(data: string): string =
+  ## The value of every `APPIMAGE=` entry in an environ block.
   var start = 0
   while start <= data.len:
     var stop = data.find('\0', start)
     if stop < 0:
       stop = data.len
-    let segLen = stop - start
-    if segLen == entry.len and
-        (segLen == 0 or equalMem(unsafeAddr data[start], unsafeAddr entry[0], segLen)):
-      return true
+    if startsWithAt(data, start, stop - start, AppImageKey):
+      yield data.substr(start + AppImageKey.len, stop - 1)
     start = stop + 1
-  false
 
-proc envHasAppImagePrefix(data: string, prefixes: openArray[string]): bool =
-  var start = 0
-  while start <= data.len:
-    var stop = data.find('\0', start)
-    if stop < 0:
-      stop = data.len
-    let segLen = stop - start
-    if startsWithAt(data, start, segLen, AppImageKey):
-      let valStart = start + AppImageKey.len
-      let valLen = segLen - AppImageKey.len
-      for prefix in prefixes:
-        if startsWithAt(data, valStart, valLen, prefix):
-          return true
-    start = stop + 1
-  false
+iterator userProcesses(): tuple[pid: Pid, procDir: string] =
+  ## This user's processes, from one pass over /proc.
+  when defined(appgliderTesting):
+    inc procScans
+  let uid = posix.getuid()
+  let dir = posix.opendir("/proc")
+  if dir != nil:
+    try:
+      while true:
+        let entry = posix.readdir(dir)
+        if entry == nil:
+          break
+        let pid = parsePid(cast[cstring](addr entry.d_name[0]))
+        if pid <= 0:
+          continue
+        let procDir = "/proc/" & $pid
+        var st: Stat
+        if posix.stat(procDir.cstring, st) != 0 or st.st_uid != uid:
+          continue
+        yield (pid, procDir)
+    finally:
+      discard posix.closedir(dir)
 
-proc startedFrom(procDir: string, prefixes: openArray[string], uid: Uid): bool =
-  ## Whether a process is an AppImage in one of `prefixes`, or was started by one.
-  var st: Stat
-  if posix.stat(procDir.cstring, st) != 0 or st.st_uid != uid:
-    return false
+proc matchFolders(procDir: string, folders: openArray[seq[string]], found: var seq[bool],
+                  left: var int) =
+  ## Marks the folders (each given by its prefixes) whose AppImage the process is, or was
+  ## started by; `left` counts the folders not yet marked.
+  template mark(value: string) =
+    for i in 0 ..< folders.len:
+      if not found[i]:
+        for prefix in folders[i]:
+          if value.startsWith(prefix):
+            found[i] = true
+            dec left
+            break
+
   var exe: string
   if readLinkRaw(procDir & "/exe", exe):
-    for prefix in prefixes:
-      if exe.startsWith(prefix):
-        return true
+    mark(exe)
+  if left == 0:
+    return
   var envData: string
   if readEnviron(procDir & "/environ", envData):
-    return envHasAppImagePrefix(envData, prefixes)
-  false
+    for value in appImageValues(envData):
+      mark(value)
+
+proc startedFrom(procDir: string, prefixes: seq[string]): bool =
+  ## Whether a process is an AppImage in one of `prefixes`, or was started by one.
+  var found = @[false]
+  var left = 1
+  matchFolders(procDir, [prefixes], found, left)
+  left == 0
+
+proc startedFrom(procDir: string, prefixes: seq[string], uid: Uid): bool =
+  ## As above, only for a process of `uid`.
+  var st: Stat
+  posix.stat(procDir.cstring, st) == 0 and st.st_uid == uid and startedFrom(procDir, prefixes)
+
+proc runningPaths*(paths: openArray[string]): HashSet[string] =
+  ## Which of `paths` any process of this user is running from, directly or with
+  ## `APPIMAGE=<resolved path>`, found in one pass over /proc.
+  result = initHashSet[string]()
+  # The exe link already holds the kernel's resolved path, so compare directly.
+  var wanted = initTable[string, seq[string]]()  # resolved path -> the paths as given
+  for path in paths:
+    wanted.mgetOrPut(resolvePath(path), @[]).add(path)
+  if wanted.len == 0:
+    return
+
+  proc wasUnlinked(procDir: string): bool =
+    # The kernel marks an unlinked file's exe link with " (deleted)", but a live file can
+    # carry that name too; only a file with no links left is really gone.
+    var st: Stat
+    posix.stat((procDir & "/exe").cstring, st) == 0 and st.st_nlink == 0
+
+  template match(target: string) =
+    var given: seq[string]
+    if wanted.pop(target, given):
+      for path in given:
+        result.incl(path)
+
+  for (_, procDir) in userProcesses():
+    var exe: string
+    if readLinkRaw(procDir & "/exe", exe):
+      match(exe)
+      if exe.endsWith(DeletedSuffix) and wasUnlinked(procDir):
+        match(exe[0 ..< exe.len - DeletedSuffix.len])
+    if wanted.len > 0:
+      var envData: string
+      if readEnviron(procDir & "/environ", envData):
+        for value in appImageValues(envData):
+          match(value)
+    if wanted.len == 0:
+      break
 
 proc running*(path: string): bool =
   ## Whether any process of this user is running from `path` directly or with
   ## `APPIMAGE=<resolved path>`.
-  # The exe link already holds the kernel's resolved path, so compare directly.
-  let target = resolvePath(path)
-  let appImageEntry = AppImageKey & target
-  let uid = posix.getuid()
-  let dir = posix.opendir("/proc")
-  if dir == nil:
-    return false
-  defer:
-    discard posix.closedir(dir)
-  while true:
-    let entry = posix.readdir(dir)
-    if entry == nil:
+  path in runningPaths([path])
+
+proc runningRoots*(roots: openArray[string]): HashSet[string] =
+  ## Which of the app folders `roots` have a process started from an AppImage in them,
+  ## never counting AppGlider itself, found in one pass over /proc. Empty names are skipped.
+  result = initHashSet[string]()
+  var names: seq[string]
+  var folders: seq[seq[string]]
+  for root in roots:
+    if root.len > 0:
+      names.add(root)
+      folders.add(folderPrefixes(root))
+  if names.len == 0:
+    return
+  var found = newSeq[bool](names.len)
+  var left = names.len
+  let own = posix.getpid()
+  for (pid, procDir) in userProcesses():
+    if pid == own:
+      continue
+    matchFolders(procDir, folders, found, left)
+    if left == 0:
       break
-    let pid = parsePid(cast[cstring](addr entry.d_name[0]))
-    if pid <= 0:
-      continue
-    let procDir = "/proc/" & $pid
-    var st: Stat
-    if posix.stat(procDir.cstring, st) != 0 or st.st_uid != uid:
-      continue
-    var exe: string
-    if readLinkRaw(procDir & "/exe", exe) and exe == target:
-      return true
-    var envData: string
-    if readEnviron(procDir & "/environ", envData) and envHasExact(envData, appImageEntry):
-      return true
-  false
+  for i, name in names:
+    if found[i]:
+      result.incl(name)
 
 proc appProcesses*(root: string): seq[Pid] =
   ## This user's processes started from an AppImage in `root`, never AppGlider itself.
   let prefixes = folderPrefixes(root)
   let own = posix.getpid()
-  let uid = posix.getuid()
-  let dir = posix.opendir("/proc")
-  if dir == nil:
-    return
-  defer:
-    discard posix.closedir(dir)
-  while true:
-    let entry = posix.readdir(dir)
-    if entry == nil:
-      break
-    let pid = parsePid(cast[cstring](addr entry.d_name[0]))
-    if pid <= 0 or pid == own:
-      continue
-    let procDir = "/proc/" & $pid
-    if startedFrom(procDir, prefixes, uid):
+  for (pid, procDir) in userProcesses():
+    if pid != own and startedFrom(procDir, prefixes):
       result.add(pid)
 
 proc pidfdOpen*(pid: Pid): cint =

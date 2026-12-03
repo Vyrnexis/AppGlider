@@ -615,6 +615,26 @@ suite "startup refresh":
     check e.ctx.refreshShortcuts(token) == 0
     check readFile(e.shortcutFile) == OldEntry
 
+suite "record loads":
+  test "creating and refreshing shortcuts read the records no more than needed":
+    let e = newEnv()
+    defer: e.cleanup()
+    e.groups = some(officeGroups())
+    discard e.place("1.0.0")
+    var loads = 0
+    var second = app
+    second.id = "vectorcraft"
+    e.ctx.apps = proc (): seq[App] = @[app, second]
+    e.ctx.records = proc (): Table[string, Installed] =
+      inc loads
+      e.records
+    withPath(e.root / "nobin"):
+      discard e.ctx.createShortcut(app)
+      check loads == 2  # one to read the AppImage, one under the lock
+      loads = 0
+      check e.ctx.refreshShortcuts() == 0
+      check loads == 1
+
 suite "desktop database":
   test "the tool runs on the menu folder when it exists":
     let e = newEnv()

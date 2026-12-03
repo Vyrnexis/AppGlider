@@ -477,8 +477,9 @@ proc removeDanglingShortcuts*(ctx: ShortcutContext, removed: openArray[string]):
 proc createShortcut*(ctx: ShortcutContext, app: App): string =
   ## Writes the app's menu entry; returns the name it shows.
   try:
-    let current = ctx.allRecords().getOrDefault(app.id)
-    if app.id in ctx.allRecords() and current.managed and isFile(current.path):
+    let records = ctx.allRecords()
+    let current = records.getOrDefault(app.id)
+    if app.id in records and current.managed and isFile(current.path):
       discard ctx.ownedPath(app, current.path)
       checkAppImage(current.path)
       ctx.collectDesktopMetadata(app, current.path, current.path)
@@ -501,12 +502,17 @@ proc refreshShortcuts*(ctx: ShortcutContext, cancel: CancelToken = nil): int =
   ## Only entries AppGlider wrote for apps it manages are touched, and none is created.
   ## It starts each app's runtime to read the entry, so run it off the UI thread.
   var foreign = none(HashSet[string])  # read once, when the first entry needs rewriting
-  for item in ctx.allApps():
+  let apps = ctx.allApps()
+  var records: Table[string, Installed]  # to pick candidates; rechecked under the lock
+  try:
+    records = ctx.allRecords()
+  except OSError, IOError, ValueError:
+    return 0
+  for item in apps:
     let app = item
     if cancel.isCancelled: break
     let shortcut = ctx.shortcutPath(app)
     try:
-      let records = ctx.allRecords()
       if app.id notin records: continue
       let installed = records[app.id]
       if not installed.managed or not isFile(installed.path) or not ownedShortcut(shortcut) or

@@ -27,7 +27,8 @@ import std/[algorithm, json, options, os, osproc, posix, sequtils, sets, streams
 import appglider/core/[cancel, catalog, catalogfile, storage]
 import appglider/github/[assets, http, icons, versions]
 import appglider/core/shlex
-import appglider/install/[appimage, desktopentry, hooks, launchoptions, library, records, shortcuts]
+import appglider/install/[appimage, desktopentry, hooks, launchoptions, library, processes, records,
+                          shortcuts]
 import ./[fakegithub, helpers, libfixture]
 
 var fake = startFake()
@@ -2150,6 +2151,11 @@ suite "icons (test_icons)":
     check readFile(customPath) == readFile(lib2.defaultIcon)
     check lib2.usesDefaultIcon(app)
 
+proc readInWorker(lib: Library) {.thread.} =
+  {.cast(gcsafe).}:
+    try: workerOutcome = lib.entries[app.id]["version"].getStr
+    except CatchableError: workerOutcome = getCurrentExceptionMsg()
+
 suite "review regressions":
   test "lazy client is created on demand over cacheDir and freed cleanly":
     let e = newLibEnv(fake, stocked = false)
@@ -2181,3 +2187,94 @@ suite "review regressions":
     check lib.records[second.id].retired.len == 0
     check not fileExists(a1.path)
     check not fileExists(b1.path)
+
+  test "library.json is parsed again only when it changes":
+    let e = newLibEnv(fake)
+    defer: e.close()
+    let lib = e.lib
+    discard e.install("1.0.0")
+    discard lib.records
+    let before = lib.libraryParses
+    let first = lib.entries
+    check lib.records()[app.id].version == some("1.0.0")
+    check lib.orphans.len == 0
+    check lib.libraryParses == before
+    # A caller's copy is its own.
+    first[app.id]["version"] = %"9.9.9"
+    first.delete(app.id)
+    check lib.entries[app.id]["version"].getStr == "1.0.0"
+
+    var records = lib.records
+    records[app.id].version = some("1.0.1")
+    lib.saveRecords(records)
+    check lib.records()[app.id].version == some("1.0.1")
+    check lib.libraryParses == before + 1
+
+    # A change made by another process is noticed too.
+    let path = lib.dataDir / "library.json"
+    atomicJson(path, parseJson(readFile(path).replace("1.0.1", "1.0.2")))
+    check lib.records()[app.id].version == some("1.0.2")
+    check lib.libraryParses == before + 2
+
+    var worker: Thread[Library]
+    createThread(worker, readInWorker, lib)
+    joinThread(worker)
+    check workerOutcome == "1.0.2"
+    check lib.libraryParses == before + 3  # each thread keeps its own
+
+  test "a damaged library.json raises on every call and is never kept":
+    let e = newLibEnv(fake)
+    defer: e.close()
+    let lib = e.lib
+    discard e.install("1.0.0")
+    let path = lib.dataDir / "library.json"
+    for text in ["{broken", "[]", "{}" & " ".repeat(1024 * 1024)]:
+      discard lib.entries
+      # Written like the app writes it (a new file renamed into place), so the change is
+      # seen even where two writes land in the same timestamp tick.
+      atomicBytes(path, text)
+      for attempt in 1 .. 2:
+        raisesWith(ValueError, "preserved"):
+          discard lib.entries
+        raisesWith(ValueError, "preserved"):
+          discard lib.records
+      check readFile(path) == text
+      atomicBytes(path, "{}")
+
+  test "uninstalling and retiring look through the processes once":
+    let e = newLibEnv(fake)
+    defer: e.close()
+    let lib = e.lib
+    let first = e.install("1.0.0")
+    lib.runningCheck = proc (path: string): bool = path == first.path
+    discard e.install("1.1.0")
+    let third = e.install("1.2.0")
+    check lib.records()[app.id].retired == @[first.path]
+    lib.runningCheck = nil
+    procScans = 0
+    check lib.cleanupStale() >= 1
+    check procScans == 1
+    check not fileExists(first.path)
+    procScans = 0
+    discard lib.remove(app)
+    check procScans == 1
+    check not fileExists(third.path)
+
+  test "setIcon accepts a copy of the app taken before it changed":
+    let e = newLibEnv(fake)
+    defer: e.close()
+    let lib = e.lib
+    discard e.install("1.0.0")
+    let old = lib.apps.filterIt(it.id == app.id)[0]
+    lib.setReleasePreference(app.id, not old.includePrereleases)
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\">" &
+              "<path d=\"M0 0H64V64H0Z\" fill=\"#39b3d7\"/></svg>"
+    lib.setIcon(old, some(svg), refreshDatabase = false)
+    check not lib.usesDefaultIcon(old)
+    lib.setIcon(old, none(string), refreshDatabase = false)
+    check lib.usesDefaultIcon(old)
+    discard lib.moveRepository(app.id, "someone/moved-" & app.id)
+    lib.setIcon(old, some(svg), refreshDatabase = false)
+    let shortcut = lib.desktopDir / ("appglider-" & app.id & ".desktop")
+    check ("Icon=" & lib.iconPath(old)) in readFile(shortcut)
+    check not lib.usesDefaultIcon(old)
