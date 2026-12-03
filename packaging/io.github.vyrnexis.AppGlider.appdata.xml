@@ -42,7 +42,6 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="2.0.0-beta.2" date="2026-12-01" type="development"/>
-    <release version="2.0.0-beta.1" date="2026-12-01" type="development"/>
+    <release version="2.0.0-beta.3" date="2026-12-03" type="development"/>
   </releases>
 </component>
