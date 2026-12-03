@@ -3,8 +3,9 @@
 ## The file is untrusted text from a downloaded program. Only a few descriptive keys are
 ## kept, each sanitised; AppGlider writes its own Name, Exec, Icon and ownership marker.
 
-import std/[algorithm, sugar, json, options, os, posix, strutils, tables, tempfiles, times, unicode]
+import std/[algorithm, sugar, json, options, os, strutils, tables, tempfiles, unicode]
 import ../core/[catalog, shlex]
+import ./subprocess
 
 type
   Groups* = OrderedTable[string, OrderedTable[string, string]]
@@ -217,50 +218,23 @@ proc groupsJson*(groups: Groups): JsonNode =
 
 # --- extraction ---------------------------------------------------------------------------
 
-proc cSyscall(number: clong): clong {.importc: "syscall", header: "<unistd.h>", varargs.}
-
-proc cExit(code: cint) {.importc: "_exit", header: "<unistd.h>", noreturn.}
-
 proc runExtract(path, pattern, directory: string,
                 environment: openArray[(string, string)]) =
   ## Runs `<path> --appimage-extract <pattern>` in `directory`, in its own session with
   ## no input or output, and kills the whole group when it takes too long.
-  var vars: seq[string]
+  var env: seq[(string, string)]
   for (k, v) in environment:
-    if k notin RuntimeVariables: vars.add k & "=" & v
-  let argv = allocCStringArray([path, "--appimage-extract", pattern])
-  let envp = allocCStringArray(vars)
-  let cpath = path.cstring
-  let cdir = directory.cstring
-  let devnull = "/dev/null".cstring
-  defer:
-    deallocCStringArray(argv)
-    deallocCStringArray(envp)
-  let pid = fork()
-  if pid < 0: raiseOSError(osLastError(), path)
-  if pid == 0:
-    # Child: only system calls from here to exec.
-    discard setsid()
-    if chdir(cdir) != 0: cExit(126)
-    let nullFd = posix.open(devnull, O_RDWR)
-    if nullFd < 0: cExit(126)
-    for fd in 0 .. 2: discard dup2(nullFd, fd.cint)
-    if cSyscall(436, 3, cuint.high, 0) != 0:
-      for fd in 3 .. 1023: discard posix.close(fd.cint)
-    discard execve(cpath, argv, envp)
-    cExit(127)
-  let deadline = epochTime() + extractSeconds
-  var status: cint
-  while true:
-    let r = waitpid(pid, status, WNOHANG)
-    if r == pid: return
-    if r < 0 and errno != EINTR: raiseOSError(osLastError(), path)
-    if epochTime() >= deadline:
-      discard kill(-pid, SIGKILL)
-      discard kill(pid, SIGKILL)
-      discard waitpid(pid, status, 0)
-      raise newException(ExtractError, "The AppImage runtime did not finish.")
-    sleep(5)
+    if k notin RuntimeVariables: env.add (k, v)
+  var child = start(ProcSpec(
+    argv: @[path, "--appimage-extract", pattern],
+    env: env,
+    cwd: directory,
+    output: omNull,
+    newSession: true,
+  ))
+  let res = child.wait(extractSeconds)
+  if res.timedOut:
+    raise newException(ExtractError, "The AppImage runtime did not finish.")
 
 proc resolved(path: string): string =
   expandFilename(path)

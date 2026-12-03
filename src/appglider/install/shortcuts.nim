@@ -6,9 +6,9 @@
 ## keys and `Exec` quoting must stay byte for byte the same. Only files carrying the literal
 ## `X-AppGlider=true` line are ours; foreign files and symbolic links are never touched.
 
-import std/[algorithm, json, options, os, osproc, posix, sets, strtabs, strutils, tables, unicode]
+import std/[algorithm, json, options, os, posix, sets, strtabs, strutils, tables, unicode]
 import ../core/[cancel, catalog, shlex, storage]
-import ./[appimage, desktopentry, launchoptions, records]
+import ./[appimage, desktopentry, launchoptions, records, subprocess]
 
 const
   AutostartFlag* = "--tray"
@@ -359,15 +359,17 @@ proc updateDesktopDatabase*(ctx: ShortcutContext) =
   ## Asks the desktop to notice file types in the entries; a missing tool is fine.
   let tool = whichProgram("update-desktop-database")
   if tool.len == 0: return
+  var env: seq[(string, string)]
+  for k, v in cleanEnvironment().pairs:
+    env.add (k, v)
   try:
-    let p = startProcess("/bin/sh", args = ["-c",
-      "exec \"$0\" \"$@\" </dev/null >/dev/null 2>&1", tool, ctx.desktopDir], options = {})
-    try:
-      if p.waitForExit(databaseMillis) < 0:
-        p.kill()
-        discard p.waitForExit()
-    finally:
-      p.close()
+    var child = start(ProcSpec(
+      argv: @[tool, ctx.desktopDir],
+      env: env,
+      output: omNull,
+      newSession: true,
+    ))
+    discard child.wait(float(databaseMillis) / 1000.0)
   except OSError, IOError:
     discard
 

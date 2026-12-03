@@ -19,7 +19,7 @@ import std/[algorithm, json, locks, monotimes, options, os, posix, sequtils, set
             strutils, tables, times]
 import ../core/[cancel, catalog, catalogfile, storage]
 import ../github/[assets, download, http, icons, releaseinfo, versions]
-import ./[appimage, hooks, launchoptions, processes, records, shortcuts]
+import ./[appimage, hooks, launchoptions, processes, records, shortcuts, subprocess]
 
 export records.Installed, records.Stamp, processes.running
 
@@ -899,65 +899,18 @@ proc followingMoves*[T](lib: Library, app: App, run: proc (app: App): T): T =
 
 # --- processes ---------------------------------------------------------------------------
 
-proc leave(code: cint) {.importc: "_exit", header: "<unistd.h>", noreturn.}
-
 proc spawnProcess*(command: seq[string], environment: seq[(string, string)], cwd,
                    logPath: string): int =
   ## Starts `command` detached in its own session, with no input and its output appended to
   ## `logPath`. Raises `OSError` when the program cannot be started.
-  let log = posix.open(logPath.cstring, O_WRONLY or O_CREAT or O_APPEND or O_CLOEXEC, 0o666)
-  if log < 0: raiseLast(logPath)
-  defer: discard posix.close(log)
-  var variables: seq[string]
-  for (key, value) in environment: variables.add key & "=" & value
-  let argv = allocCStringArray(command)
-  let envp = allocCStringArray(variables)
-  defer:
-    deallocCStringArray(argv)
-    deallocCStringArray(envp)
-  var report: array[2, cint]
-  if posix.pipe(report) != 0: raiseLast(command[0])
-  for side in report: discard fcntl(side, F_SETFD, FD_CLOEXEC)
-  let program = command[0].cstring
-  let folder = cwd.cstring
-  let devnull = "/dev/null".cstring
-  let pid = posix.fork()
-  if pid < 0:
-    discard posix.close(report[0])
-    discard posix.close(report[1])
-    raiseLast(command[0])
-  if pid == 0:
-    # Child: only system calls from here to exec.
-    discard posix.setsid()
-    var failure = 0'i32
-    if chdir(folder) != 0:
-      failure = errno
-    else:
-      let input = posix.open(devnull, O_RDONLY)
-      if input >= 0:
-        discard dup2(input, 0)
-        discard dup2(log, 1)
-        discard dup2(log, 2)
-        for fd in 3 ..< 1024:
-          if fd != report[1]: discard posix.close(fd.cint)
-        discard posix.execve(program, argv, envp)
-      failure = errno
-    discard posix.write(report[1], addr failure, 4)
-    leave(127)
-  discard posix.close(report[1])
-  var failure = 0'i32
-  var got = 0
-  while got < 4:
-    let n = posix.read(report[0], cast[pointer](cast[int](addr failure) + got), 4 - got)
-    if n < 0 and errno == EINTR: continue
-    if n <= 0: break
-    got += n
-  discard posix.close(report[0])
-  if got == 4:
-    var status: cint
-    discard waitpid(pid, status, 0)
-    raiseOSError(OSErrorCode(failure), command[0])
-  int(pid)
+  int(start(ProcSpec(
+    argv: command,
+    env: environment,
+    cwd: cwd,
+    output: omAppendFile,
+    logPath: logPath,
+    newSession: true,
+  )).pid)
 
 proc exited(pid: int): bool =
   ## Whether a launched process has ended (and is now reaped). Test pids (<= 0) never end.

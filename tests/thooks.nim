@@ -438,6 +438,34 @@ suite "running, cancellation, timeouts and output":
       let warning = runAfter(longCmd, TestApp, image, "1.0.0", "", token, ignoreProgress)
       check warning.endsWith("a".repeat(296) & "TAIL")
 
+  test "extra: inherited non-CLOEXEC fds are closed in hook children":
+    withTempRoot root:
+      let scripts = root / "scripts"
+      createDir(scripts)
+      let image = root / "app.AppImage"
+      writeFile(image, "")
+      let leaked = root / "leaked.txt"
+      writeFile(leaked, "secret")
+      let fdList = root / "fds.txt"
+      let rawFd = posix.open(leaked.cstring, O_RDONLY)
+      doAssert rawFd >= 0
+      let highFd = posix.fcntl(rawFd, F_DUPFD, cint(1500))
+      doAssert highFd >= 1500
+      defer:
+        discard posix.close(rawFd)
+        discard posix.close(highFd)
+      let body =
+        "for p in /proc/self/fd/*; do\n" &
+        "  printf '%s=%s\\n' \"$(basename \"$p\")\" \"$(readlink \"$p\" 2>/dev/null || true)\"\n" &
+        "done > " & shlexQuote(fdList)
+      let cmds = InstallCommands(before: makeScript(scripts, "fds.sh", body))
+      let token = newCancelToken()
+      defer: free(token)
+      runBefore(cmds, TestApp, image, "1.0.0", "", token, ignoreProgress, "kept")
+      let seen = readFile(fdList)
+      check leaked notin seen
+      check ($highFd & "=") notin seen
+
 suite "commandProblem":
   test "each command problem is explained":
     withTempRoot root:

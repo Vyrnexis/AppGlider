@@ -1,10 +1,10 @@
 ## Copy an AppImage into a folder safely, under its own name, and inspect its
 ## embedded metadata without ever executing the picked file.
 
-import std/[algorithm, monotimes, options, os, posix, strtabs, strutils, tempfiles]
+import std/[algorithm, options, os, posix, strtabs, strutils, tempfiles]
 import ../core/cancel
 import ../github/[icons, versions]
-import ./[appimage, desktopentry]
+import ./[appimage, desktopentry, subprocess]
 
 const
   CopyChunk* = 1024 * 1024
@@ -47,13 +47,10 @@ when defined(appgliderTesting):
     testReadSeconds = ReadSeconds
     testOnCancelCheck = nil
 
-var
-  c_O_CLOEXEC {.importc: "O_CLOEXEC", header: "<fcntl.h>".}: cint
-  c_F_DUPFD_CLOEXEC {.importc: "F_DUPFD_CLOEXEC", header: "<fcntl.h>".}: cint
+var c_O_CLOEXEC {.importc: "O_CLOEXEC", header: "<fcntl.h>".}: cint
 
 proc c_mkstemps(tmpl: cstring, suffixlen: cint): cint {.importc: "mkstemps", header: "<stdlib.h>".}
 proc c_rename(oldpath, newpath: cstring): cint {.importc: "rename", header: "<stdio.h>".}
-proc c_exit(code: cint) {.importc: "_exit", header: "<unistd.h>", noreturn.}
 
 proc currentFreeSpaceMargin(): int64 =
   when defined(appgliderTesting):
@@ -73,9 +70,6 @@ proc pollCancel(cancel: CancelToken) =
       testOnCancelCheck(cancel)
       return
   checkCancel(cancel)
-
-proc monoNow(): float =
-  getMonoTime().ticks.float / 1_000_000_000.0
 
 proc pathName(path: string): string =
   ## Final path component, matching Python's `Path.name`.
@@ -292,222 +286,42 @@ proc squashfsOffset*(path: string): Option[int64] =
 
 # --------------------------------------------------------- unsquashfs runner
 
-proc makeCloexecPipe(fds: var array[0..1, cint]): bool =
-  if posix.pipe(fds) != 0:
-    return false
-  if posix.fcntl(fds[0], F_SETFD, FD_CLOEXEC) != 0 or
-      posix.fcntl(fds[1], F_SETFD, FD_CLOEXEC) != 0:
-    discard posix.close(fds[0])
-    discard posix.close(fds[1])
-    return false
-  true
-
-proc moveAboveStdio(fd: var cint): bool =
-  if fd > 2:
-    return true
-  let moved = posix.fcntl(fd, c_F_DUPFD_CLOEXEC, cint(3))
-  if moved < 0:
-    return false
-  discard posix.close(fd)
-  fd = moved
-  true
-
-proc writeExecError(fd: cint, err: cint) {.inline.} =
-  var code = err
-  discard posix.write(fd, addr code, sizeof(code))
-
-proc readExecError(fd: cint): cint =
-  var code: cint = 0
-  var got = 0
-  let p = cast[ptr UncheckedArray[byte]](addr code)
-  while got < sizeof(code):
-    let n = posix.read(fd, addr p[got], sizeof(code) - got)
-    if n < 0:
-      if errno == EINTR:
-        continue
-      break
-    if n == 0:
-      break
-    got += n
-  if got == sizeof(code): code else: cint(0)
-
-proc reapBlocking(pid: Pid, status: var cint) =
-  while true:
-    let w = posix.waitpid(pid, status, 0)
-    if w < 0 and errno == EINTR:
-      continue
-    break
-
-proc killGroup(pid: Pid, reaped: var bool, status: var cint) =
-  discard posix.killpg(pid, SIGKILL)
-  discard posix.kill(pid, SIGKILL)
-  if not reaped:
-    reapBlocking(pid, status)
-    reaped = true
-
-proc drainStdout(fd: cint, output: var string): bool =
-  ## Reads available bytes from non-blocking `fd`; returns true while open.
-  var buf: array[4096, char]
-  while true:
-    let n = posix.read(fd, addr buf[0], buf.len)
-    if n > 0:
-      if output.len < MaxListingBytes:
-        let keep = min(n, MaxListingBytes - output.len)
-        let oldLen = output.len
-        output.setLen(oldLen + keep)
-        copyMem(addr output[oldLen], addr buf[0], keep)
-    elif n == 0:
-      return false
-    else:
-      if errno == EINTR:
-        continue
-      if errno == EAGAIN or errno == EWOULDBLOCK:
-        return true
-      return false
-
 proc runTool(tool: string, args: openArray[string], captureStdout: bool): UnsquashResult =
   ## Runs `tool` with a clean environment, stdin from `/dev/null`, and a hard timeout.
-  let env = cleanEnvironment()
-  var envEntries = newSeqOfCap[string](env.len)
-  for k, v in env.pairs:
-    envEntries.add(k & "=" & v)
+  let envTable = cleanEnvironment()
+  var env = newSeqOfCap[(string, string)](envTable.len)
+  for k, v in envTable.pairs:
+    env.add((k, v))
   var fullArgs = newSeqOfCap[string](args.len + 1)
   fullArgs.add(tool)
   for a in args:
     fullArgs.add(a)
 
-  var errPipe: array[0..1, cint]
-  if not makeCloexecPipe(errPipe):
-    raiseOSError(osLastError(), tool)
-  var outPipe: array[0..1, cint] = [cint(-1), cint(-1)]
-  if captureStdout:
-    if not makeCloexecPipe(outPipe):
-      let err = osLastError()
-      discard posix.close(errPipe[0])
-      discard posix.close(errPipe[1])
-      raiseOSError(err, tool)
-  var devNullRead = posix.open("/dev/null", O_RDONLY or c_O_CLOEXEC)
-  var devNullWrite = posix.open("/dev/null", O_WRONLY or c_O_CLOEXEC)
-  if devNullRead < 0 or devNullWrite < 0 or
-      not moveAboveStdio(devNullRead) or
-      not moveAboveStdio(devNullWrite) or
-      not moveAboveStdio(errPipe[1]) or
-      (captureStdout and not moveAboveStdio(outPipe[1])):
-    let err = osLastError()
-    if devNullRead >= 0: discard posix.close(devNullRead)
-    if devNullWrite >= 0: discard posix.close(devNullWrite)
-    discard posix.close(errPipe[0])
-    discard posix.close(errPipe[1])
-    if captureStdout:
-      discard posix.close(outPipe[0])
-      discard posix.close(outPipe[1])
-    raiseOSError(err, tool)
-
-  let argv = allocCStringArray(fullArgs)
-  let envp = allocCStringArray(envEntries)
-  let toolCstr = tool.cstring
-  defer:
-    deallocCStringArray(argv)
-    deallocCStringArray(envp)
-
-  let pid = posix.fork()
-  if pid < 0:
-    let err = osLastError()
-    discard posix.close(devNullRead)
-    discard posix.close(devNullWrite)
-    discard posix.close(errPipe[0])
-    discard posix.close(errPipe[1])
-    if captureStdout:
-      discard posix.close(outPipe[0])
-      discard posix.close(outPipe[1])
-    raiseOSError(err, tool)
-
-  if pid == 0:
-    # Child: async-signal-safe POSIX calls only until execve/_exit.
-    discard posix.close(errPipe[0])
-    if captureStdout:
-      discard posix.close(outPipe[0])
-    if posix.setsid() < 0:
-      writeExecError(errPipe[1], errno)
-      c_exit(126)
-    if posix.dup2(devNullRead, STDIN_FILENO) < 0:
-      writeExecError(errPipe[1], errno)
-      c_exit(126)
-    let targetOut = if captureStdout: outPipe[1] else: devNullWrite
-    if posix.dup2(targetOut, STDOUT_FILENO) < 0:
-      writeExecError(errPipe[1], errno)
-      c_exit(126)
-    if posix.dup2(devNullWrite, STDERR_FILENO) < 0:
-      writeExecError(errPipe[1], errno)
-      c_exit(126)
-    for fd in 3 .. 1023:
-      if cint(fd) != errPipe[1]:
-        discard posix.close(cint(fd))
-    discard posix.execve(toolCstr, argv, envp)
-    writeExecError(errPipe[1], errno)
-    c_exit(127)
-
-  discard posix.close(devNullRead)
-  discard posix.close(devNullWrite)
-  discard posix.close(errPipe[1])
-  if captureStdout:
-    discard posix.close(outPipe[1])
-
-  var outReadFd = outPipe[0]
-  defer:
-    if outReadFd >= 0:
-      discard posix.close(outReadFd)
-
-  let execErr = readExecError(errPipe[0])
-  discard posix.close(errPipe[0])
-  var status: cint = 0
-  var reaped = false
-  if execErr != 0:
-    reapBlocking(pid, status)
-    reaped = true
-    raiseOSError(OSErrorCode(execErr), tool)
-
-  if captureStdout:
-    let flags = posix.fcntl(outReadFd, F_GETFL, 0)
-    if flags >= 0:
-      discard posix.fcntl(outReadFd, F_SETFL, flags or O_NONBLOCK)
-
+  var child = start(ProcSpec(
+    argv: fullArgs,
+    env: env,
+    output: if captureStdout: omCapture else: omNull,
+    mergeStderr: false,
+    newSession: true,
+  ))
   var output = ""
-  var pipeOpen = captureStdout
-  let deadline = monoNow() + currentReadSeconds()
-  try:
-    while true:
-      let now = monoNow()
-      if now >= deadline:
-        killGroup(pid, reaped, status)
-        raise newException(UnsquashTimeoutError, "unsquashfs did not finish in time.")
-
-      let remainingMs = max(1, int((deadline - now) * 1000.0))
-      if pipeOpen:
-        var pfd = TPollfd(fd: outReadFd, events: POLLIN)
-        let ready = posix.poll(addr pfd, 1, cint(min(25, remainingMs)))
-        if ready > 0 and (pfd.revents and (POLLIN or POLLHUP or POLLERR)) != 0:
-          pipeOpen = drainStdout(outReadFd, output)
-      elif not reaped:
-        sleep(min(10, remainingMs))
-
-      if not reaped:
-        let w = posix.waitpid(pid, status, WNOHANG)
-        if w == pid:
-          reaped = true
-        elif w < 0 and errno != EINTR:
-          reaped = true
-
-      if reaped and not pipeOpen:
-        break
-  finally:
-    if not reaped:
-      killGroup(pid, reaped, status)
-
-  let code =
-    if WIFEXITED(status): int(WEXITSTATUS(status))
-    else: -int(WTERMSIG(status))
-  (exitCode: code, output: output)
+  let res =
+    if captureStdout:
+      child.wait(
+        currentReadSeconds(),
+        nil,
+        proc (data: openArray[char]) =
+          if output.len < MaxListingBytes and data.len > 0:
+            let keep = min(data.len, MaxListingBytes - output.len)
+            let oldLen = output.len
+            output.setLen(oldLen + keep)
+            copyMem(addr output[oldLen], unsafeAddr data[0], keep),
+      )
+    else:
+      child.wait(currentReadSeconds())
+  if res.timedOut:
+    raise newException(UnsquashTimeoutError, "unsquashfs did not finish in time.")
+  (exitCode: res.exitCode, output: output)
 
 proc unsquash(
     tool, source: string,

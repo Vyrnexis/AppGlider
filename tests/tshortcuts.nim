@@ -645,6 +645,24 @@ suite "desktop database":
       e.ctx.updateDesktopDatabase()
     check epochTime() - started < 5
 
+  test "the tool runs directly with a cleaned environment":
+    let e = newEnv()
+    defer: e.cleanup()
+    let bin = e.root / "bin"
+    let dump = e.root / "env"
+    createDir(bin)
+    discard script(
+      bin,
+      "update-desktop-database",
+      "printf '%s|%s|%s|%s\\n' \"$APPIMAGE\" \"$LD_LIBRARY_PATH\" " &
+      "\"$APPIMAGELAUNCHER_DISABLE\" \"$1\" > \"" & dump & "\"\n",
+    )
+    withEnv("APPIMAGE", "/fake/AppGlider.AppImage"):
+      withEnv("LD_LIBRARY_PATH", "/tmp/.mount_fake/usr/lib"):
+        withPath(bin & ":" & getEnv("PATH")):
+          e.ctx.updateDesktopDatabase()
+    check readFile(dump).strip == "||1|" & e.ctx.desktopDir
+
 suite "launcher shortcut":
   test "the launcher shortcut is stable and preserves foreign entries":
     let e = newEnv()
