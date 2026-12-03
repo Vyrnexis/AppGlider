@@ -950,58 +950,140 @@ suite "user image formats and header validation":
   const
     DimErr = "Icon dimensions must be between 1 and 4096 pixels."
     UserImgErr = "Choose a valid PNG, SVG, JPG, BMP, or ICO image."
-
-  test "normaliseUserIcon accepts valid JPEG, WebP and ICO while normaliseIcon rejects them":
-    let smallJpg = makeJpg(32, 32, 0x39, 0xb3, 0xd7)
-    let largeJpg = makeJpg(600, 600, 0x39, 0xb3, 0xd7)
+    # Minimal valid 1x1 grayscale JPEG (331 bytes).
+    TinyJpg =
+      "\xFF\xD8\xFF\xE0\x00\x10\x4A\x46\x49\x46\x00\x01\x01\x00\x00\x01" &
+      "\x00\x01\x00\x00\xFF\xDB\x00\x43\x00\x08\x06\x06\x07\x06\x05\x08" &
+      "\x07\x07\x07\x09\x09\x08\x0A\x0C\x14\x0D\x0C\x0B\x0B\x0C\x19\x12" &
+      "\x13\x0F\x14\x1D\x1A\x1F\x1E\x1D\x1A\x1C\x1C\x20\x24\x2E\x27\x20" &
+      "\x22\x2C\x23\x1C\x1C\x28\x37\x29\x2C\x30\x31\x34\x34\x34\x1F\x27" &
+      "\x39\x3D\x38\x32\x3C\x2E\x33\x34\x32\xFF\xC0\x00\x0B\x08\x00\x01" &
+      "\x00\x01\x01\x01\x11\x00\xFF\xC4\x00\x1F\x00\x00\x01\x05\x01\x01" &
+      "\x01\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x03\x04" &
+      "\x05\x06\x07\x08\x09\x0A\x0B\xFF\xC4\x00\xB5\x10\x00\x02\x01\x03" &
+      "\x03\x02\x04\x03\x05\x05\x04\x04\x00\x00\x01\x7D\x01\x02\x03\x00" &
+      "\x04\x11\x05\x12\x21\x31\x41\x06\x13\x51\x61\x07\x22\x71\x14\x32" &
+      "\x81\x91\xA1\x08\x23\x42\xB1\xC1\x15\x52\xD1\xF0\x24\x33\x62\x72" &
+      "\x82\x09\x0A\x16\x17\x18\x19\x1A\x25\x26\x27\x28\x29\x2A\x34\x35" &
+      "\x36\x37\x38\x39\x3A\x43\x44\x45\x46\x47\x48\x49\x4A\x53\x54\x55" &
+      "\x56\x57\x58\x59\x5A\x63\x64\x65\x66\x67\x68\x69\x6A\x73\x74\x75" &
+      "\x76\x77\x78\x79\x7A\x83\x84\x85\x86\x87\x88\x89\x8A\x92\x93\x94" &
+      "\x95\x96\x97\x98\x99\x9A\xA2\xA3\xA4\xA5\xA6\xA7\xA8\xA9\xAA\xB2" &
+      "\xB3\xB4\xB5\xB6\xB7\xB8\xB9\xBA\xC2\xC3\xC4\xC5\xC6\xC7\xC8\xC9" &
+      "\xCA\xD2\xD3\xD4\xD5\xD6\xD7\xD8\xD9\xDA\xE1\xE2\xE3\xE4\xE5\xE6" &
+      "\xE7\xE8\xE9\xEA\xF1\xF2\xF3\xF4\xF5\xF6\xF7\xF8\xF9\xFA\xFF\xDA" &
+      "\x00\x08\x01\x01\x00\x00\x3F\x00\x2B\xFF\xD9"
     # Minimal valid 1x1 lossless WebP (VP8L).
-    let tinyWebpBytes = @[
-      0x52'u8, 0x49, 0x46, 0x46, 0x1a, 0x00, 0x00, 0x00,
-      0x57, 0x45, 0x42, 0x50,
-      0x56, 0x50, 0x38, 0x4c, 0x0d, 0x00, 0x00, 0x00,
-      0x2f, 0x00, 0x00, 0x00, 0x10, 0x07, 0x10, 0x11,
-      0x11, 0x88, 0x88, 0xfe, 0x07, 0x00,
-    ]
-    var tinyWebp = newString(tinyWebpBytes.len)
-    for i, b in tinyWebpBytes: tinyWebp[i] = char(b)
-    let pngIco = makeIcoSingle(makePng(32, 32, 0x39, 0xb3, 0xd7, 0xFF), 32'u8, 32'u8)
+    TinyWebp =
+      "\x52\x49\x46\x46\x1A\x00\x00\x00" &
+      "\x57\x45\x42\x50" &
+      "\x56\x50\x38\x4C\x0D\x00\x00\x00" &
+      "\x2F\x00\x00\x00\x10\x07\x10\x11" &
+      "\x11\x88\x88\xFE\x07\x00"
+
+  template canDecode(data: string, loader: untyped): bool =
+    block:
+      var ok = false
+      let bytes = data
+      if bytes.len > 0:
+        let io = ioFromConstMem(unsafeAddr bytes[0], csize_t(bytes.len))
+        if io != nil:
+          let surf = loader(io)
+          discard closeIO(io)
+          if surf != nil:
+            destroySurface(surf)
+            ok = true
+      ok
+
+  proc makeDibIco1x1(): string =
     # Valid 1x1 32-bit BGRA BMP/DIB ICO (biHeight = 2: XOR bitmap + AND mask).
     let dibPayload =
       le32(40'u32) & leI32(1) & leI32(2) & le16(1'u16) & le16(32'u16) &
       le32(0'u32) & le32(8'u32) & repeat('\x00', 16) &
       "\xD7\xB3\x39\xFF" & "\x00\x00\x00\x00"
-    let dibIco = makeIcoSingle(dibPayload, 1'u8, 1'u8)
+    makeIcoSingle(dibPayload, 1'u8, 1'u8)
 
-    for sample in [smallJpg, tinyWebp, pngIco, dibIco]:
+  test "normaliseIcon rejects valid JPEG, WebP and ICO headers":
+    let pngIco = makeIcoSingle(makePng(32, 32, 0x39, 0xb3, 0xd7, 0xFF), 32'u8, 32'u8)
+    let dibIco = makeDibIco1x1()
+    for sample in [TinyJpg, TinyWebp, pngIco, dibIco]:
       expect ValueError:
         discard normaliseIcon(sample)
 
-    let jpgOut = normaliseUserIcon(smallJpg)
-    let (jw, jh, jsurf) = decodePng(jpgOut)
-    defer: destroySurface(jsurf)
-    check (jw, jh) == (32, 32)
+  test "normaliseUserIcon accepts valid JPEG":
+    if not canDecode(TinyJpg, img.loadJPG_IO):
+      echo "  [SKIP] SDL3_image built without JPEG decode support"
+      skip()
+    else:
+      let smallJpg = makeJpg(32, 32, 0x39, 0xb3, 0xd7)
+      let largeJpg = makeJpg(600, 600, 0x39, 0xb3, 0xd7)
 
-    let bigJpgOut = normaliseUserIcon(largeJpg)
-    let (bw, bh, bsurf) = decodePng(bigJpgOut)
-    defer: destroySurface(bsurf)
-    check (bw, bh) == (512, 512)
+      let jpgOut = normaliseUserIcon(smallJpg)
+      let (jw, jh, jsurf) = decodePng(jpgOut)
+      defer: destroySurface(jsurf)
+      check (jw, jh) == (32, 32)
 
-    let webpOut = normaliseUserIcon(tinyWebp)
-    let (ww, wh, wsurf) = decodePng(webpOut)
-    defer: destroySurface(wsurf)
-    check (ww, wh) == (1, 1)
+      let bigJpgOut = normaliseUserIcon(largeJpg)
+      let (bw, bh, bsurf) = decodePng(bigJpgOut)
+      defer: destroySurface(bsurf)
+      check (bw, bh) == (512, 512)
 
-    let pngIcoOut = normaliseUserIcon(pngIco)
-    let (pw, ph, psurf) = decodePng(pngIcoOut)
-    defer: destroySurface(psurf)
-    check (pw, ph) == (32, 32)
-    check pixelRgba(psurf, 16, 16) == (0x39'u8, 0xb3'u8, 0xd7'u8, 0xFF'u8)
+  test "normaliseUserIcon accepts valid WebP":
+    if not canDecode(TinyWebp, img.loadWEBP_IO):
+      echo "  [SKIP] SDL3_image built without WebP decode support"
+      skip()
+    else:
+      let webpOut = normaliseUserIcon(TinyWebp)
+      let (ww, wh, wsurf) = decodePng(webpOut)
+      defer: destroySurface(wsurf)
+      check (ww, wh) == (1, 1)
 
-    let dibIcoOut = normaliseUserIcon(dibIco)
-    let (dw, dh, dsurf) = decodePng(dibIcoOut)
-    defer: destroySurface(dsurf)
-    check (dw, dh) == (1, 1)
-    check pixelRgba(dsurf, 0, 0) == (0x39'u8, 0xb3'u8, 0xd7'u8, 0xFF'u8)
+  test "normaliseUserIcon accepts valid ICO":
+    let pngIco = makeIcoSingle(makePng(32, 32, 0x39, 0xb3, 0xd7, 0xFF), 32'u8, 32'u8)
+    let dibIco = makeDibIco1x1()
+    if not canDecode(dibIco, img.loadICO_IO) or not canDecode(pngIco, img.loadICO_IO):
+      echo "  [SKIP] SDL3_image built without ICO decode support"
+      skip()
+    else:
+      let pngIcoOut = normaliseUserIcon(pngIco)
+      let (pw, ph, psurf) = decodePng(pngIcoOut)
+      defer: destroySurface(psurf)
+      check (pw, ph) == (32, 32)
+      check pixelRgba(psurf, 16, 16) == (0x39'u8, 0xb3'u8, 0xd7'u8, 0xFF'u8)
+
+      let dibIcoOut = normaliseUserIcon(dibIco)
+      let (dw, dh, dsurf) = decodePng(dibIcoOut)
+      defer: destroySurface(dsurf)
+      check (dw, dh) == (1, 1)
+      check pixelRgba(dsurf, 0, 0) == (0x39'u8, 0xb3'u8, 0xd7'u8, 0xFF'u8)
+
+  test "oversize WebP headers are rejected with dimension error even when decoding is unsupported":
+    testDisableUserDecode = true
+    try:
+      try:
+        discard normaliseUserIcon(TinyWebp)
+        fail()
+      except ValueError as e:
+        check e.msg == UserImgErr
+
+      let hugeVp8x =
+        "RIFF\x16\x00\x00\x00WEBP" &
+        "VP8X\x0A\x00\x00\x00" &
+        "\x00\x00\x00\x00" &
+        "\x2F\x75\x00" &
+        "\x2F\x75\x00"
+      for oversize in [
+        makeVp8Webp(4097'u16, 16'u16),
+        makeVp8lWebp(4097'u32, 16'u32),
+        hugeVp8x,
+      ]:
+        try:
+          discard normaliseUserIcon(oversize)
+          fail()
+        except ValueError as e:
+          check e.msg == DimErr
+    finally:
+      testDisableUserDecode = false
 
   test "WebP VP8 and VP8L dimensions and header errors are validated":
     for oversize in [

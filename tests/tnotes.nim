@@ -373,15 +373,15 @@ suite "hostile input":
         result = elapsed
 
   proc checkLinear(small, large: string) =
-    # 4x input scales linearly (~4x), well below quadratic (16x); the floor avoids sub-ms
+    # 4x input scales linearly (~4x), well below quadratic (16x); the 2 ms floor absorbs
     # jitter. Other tests run in parallel, so one noisy measurement gets two more tries:
     # quadratic work is over the bound every time, so retrying cannot hide it.
     var tSmall, tLarge: float
     for _ in 1 .. 3:
       tSmall = minSeconds(small)
       tLarge = minSeconds(large)
-      if tLarge <= max(tSmall, 0.0005) * 12.0: break
-    check tLarge <= max(tSmall, 0.0005) * 12.0
+      if tLarge <= max(tSmall, 0.002) * 12.0: break
+    check tLarge <= max(tSmall, 0.002) * 12.0
     check tLarge < 0.5
 
   test "long runs of delimiters finish quickly":

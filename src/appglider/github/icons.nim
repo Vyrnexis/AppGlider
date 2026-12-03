@@ -63,6 +63,7 @@ when defined(appgliderTesting):
     testListingPause* = ListingPause
     testExtraPages* = ExtraPages
     testMonoClock*: MonoClock = nil
+    testDisableUserDecode* = false
 
   proc resetWalkTestLimits*() =
     testMaxListings = MaxListings
@@ -70,6 +71,7 @@ when defined(appgliderTesting):
     testListingPause = ListingPause
     testExtraPages = ExtraPages
     testMonoClock = nil
+    testDisableUserDecode = false
 
 proc monoNow(): float =
   when defined(appgliderTesting):
@@ -669,19 +671,28 @@ proc checkIcoDimensions(data: string) =
       raise newException(ValueError, UserImageError)
 
 proc probeIconFormat(data: string, allowOtherFormats: bool): IconFormat =
+  if data.len == 0:
+    return ifUnknown
+  if data.len >= PngMagic.len and data[0 ..< PngMagic.len] == PngMagic:
+    return ifPng
   let io = ioFromConstMem(unsafeAddr data[0], csize_t(data.len))
   if io == nil:
     raise newException(ValueError, "The icon image could not be read.")
   defer: discard closeIO(io)
-  if img.isPNG(io): return ifPng
-  if seekIO(io, 0, IO_SEEK_SET) >= 0 and img.isSVG(io): return ifSvg
+  if img.isSVG(io):
+    return ifSvg
   if not allowOtherFormats:
     return ifUnknown
-  if seekIO(io, 0, IO_SEEK_SET) >= 0 and img.isJPG(io): return ifJpg
-  if seekIO(io, 0, IO_SEEK_SET) >= 0 and img.isBMP(io): return ifBmp
-  if seekIO(io, 0, IO_SEEK_SET) >= 0 and img.isGIF(io): return ifGif
-  if seekIO(io, 0, IO_SEEK_SET) >= 0 and img.isWEBP(io): return ifWebp
-  if seekIO(io, 0, IO_SEEK_SET) >= 0 and img.isICO(io): return ifIco
+  if data.len >= 3 and data[0] == '\xFF' and data[1] == '\xD8' and data[2] == '\xFF':
+    return ifJpg
+  if data.len >= 2 and data[0] == 'B' and data[1] == 'M':
+    return ifBmp
+  if data.len >= 6 and (data[0 ..< 6] == "GIF87a" or data[0 ..< 6] == "GIF89a"):
+    return ifGif
+  if data.len >= 12 and data[0 ..< 4] == "RIFF" and data[8 ..< 12] == "WEBP":
+    return ifWebp
+  if data.len >= 4 and data[0 ..< 4] == "\x00\x00\x01\x00":
+    return ifIco
   ifUnknown
 
 proc encodePng(surface: ptr Surface): string =
@@ -781,18 +792,23 @@ proc normaliseKnownIcon(data: string, format: IconFormat): string =
     of ifWebp: checkWebpDimensions(data)
     of ifIco: checkIcoDimensions(data)
     else: discard
-    let io = ioFromConstMem(unsafeAddr data[0], csize_t(data.len))
-    if io == nil:
-      raise newException(ValueError, "The icon image could not be read.")
-    surface =
-      case format
-      of ifJpg: img.loadJPG_IO(io)
-      of ifBmp: img.loadBMP_IO(io)
-      of ifGif: img.loadGIF_IO(io)
-      of ifWebp: img.loadWEBP_IO(io)
-      of ifIco: img.loadICO_IO(io)
-      else: nil
-    discard closeIO(io)
+    var disabled = false
+    when defined(appgliderTesting):
+      {.cast(gcsafe).}:
+        disabled = testDisableUserDecode
+    if not disabled:
+      let io = ioFromConstMem(unsafeAddr data[0], csize_t(data.len))
+      if io == nil:
+        raise newException(ValueError, "The icon image could not be read.")
+      surface =
+        case format
+        of ifJpg: img.loadJPG_IO(io)
+        of ifBmp: img.loadBMP_IO(io)
+        of ifGif: img.loadGIF_IO(io)
+        of ifWebp: img.loadWEBP_IO(io)
+        of ifIco: img.loadICO_IO(io)
+        else: nil
+      discard closeIO(io)
     if surface == nil:
       raise newException(ValueError, UserImageError)
     return shrinkAndEncode(surface)

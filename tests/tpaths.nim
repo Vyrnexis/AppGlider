@@ -113,27 +113,35 @@ suite "resolvePath":
       check resolvePath(root / "hop42") == realBase / "hop2"
 
   test "matches Python pathlib.Path.resolve() across mixed tree":
-    let py = findExe("python3")
-    if py.len > 0:
-      withTempRoot(root):
-        let real = root / "real"
-        let sub = real / "sub"
-        createDir(sub)
-        writeFile(real / "sib.txt", "x")
-        createSymlink(sub, root / "link_dir")
-        createSymlink(root / "missing_dir", root / "dangling")
-        createSymlink("../sib.txt", sub / "up")
-        createSymlink(root / "loop", root / "loop")
+    withTempRoot(root):
+      let realBase = expandFilename(root)
+      let real = root / "real"
+      let sub = real / "sub"
+      createDir(sub)
+      writeFile(real / "sib.txt", "x")
+      createSymlink(sub, root / "link_dir")
+      createSymlink(root / "missing_dir", root / "dangling")
+      createSymlink("../sib.txt", sub / "up")
+      createSymlink(root / "loop", root / "loop")
 
+      # Python 3.10's Path.resolve() raises RuntimeError on symlink loops, whereas
+      # Python 3.11+ (matching non-strict os.path.realpath()) returns the loop path.
+      # Check the loop cases directly so results do not depend on host Python.
+      check resolvePath(root & "/loop") == realBase / "loop"
+      check resolvePath(root & "/loop/child") == realBase / "loop" / "child"
+      check resolvePath(root & "/loop/..") == realBase
+
+      let py = findExe("python3")
+      if py.len == 0:
+        echo "  [SKIP] python3 not found; skipping Python Path.resolve() cross-check"
+        skip()
+      else:
         let probes = [
           root & "/link_dir/..",
           root & "/link_dir/../sib.txt",
           root & "/link_dir/../missing/tail",
           root & "/dangling/child/../other",
           root & "/link_dir/up",
-          root & "/loop",
-          root & "/loop/child",
-          root & "/loop/..",
         ]
         for p in probes:
           let (outp, code) = execCmdEx(
