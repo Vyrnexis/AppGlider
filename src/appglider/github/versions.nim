@@ -62,6 +62,9 @@ proc architecture*(): string =
   ## The CPU this program was built for, as "x86_64" or "aarch64".
   architectureFor(hostCPU)
 
+proc archOrDefault*(arch: string): string =
+  if arch.len > 0: arch else: architecture()
+
 proc stems*(appId, assetStem: string): seq[string] =
   ## File name stems that an app's release files may start with.
   let stem = if assetStem.len > 0: assetStem else: appId

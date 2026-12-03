@@ -1,10 +1,10 @@
 ## Command-line interface for AppGlider.
 
-import std/[options, os, strutils, tables]
-import appglider/version
-import appglider/core/[catalog, preferences, qtini]
+import std/[cmdline, options, strutils, tables]
+import appglider/[bootstrap, version]
+import appglider/core/[catalog, qtini]
 import appglider/github/[assets, http]
-import appglider/install/[hooks, library, selfupdate, updateall]
+import appglider/install/[library, updateall]
 
 const UsageText = """Usage: appglider <command> [options]
 
@@ -363,28 +363,13 @@ proc runCli*(args: openArray[string], lib: Library,
     return 1
 
 proc runCliMain*(args: openArray[string]): int =
-  let home = getHomeDir()
-  var xdgData = getEnv("XDG_DATA_HOME")
-  if xdgData.len == 0 or not xdgData.isAbsolute:
-    xdgData = home / ".local" / "share"
-  var xdgConfig = getEnv("XDG_CONFIG_HOME")
-  if xdgConfig.len == 0 or not xdgConfig.isAbsolute:
-    xdgConfig = home / ".config"
-
-  let dataDir = xdgData / "appglider"
-  let confPath = xdgConfig / "AppGlider" / "AppGlider.conf"
+  let dataDir = bootstrap.dataDir()
+  let confPath = settingsPath()
   let prefs = loadQtIni(confPath)
-  let appsDir = installFolder(prefs, dataDir / "apps")
-  let cmds = installCommands(prefs)
-
-  let lib = newLibrary(dataDir, appsDir)
-  let client = newGitHubClient(lib.cacheDir, useToken = true)
+  let (lib, client) = openLibrary(dataDir, prefs)
   defer:
     free(lib)
     free(client)
-  lib.setInstallCommands(hooks.InstallCommands(before: cmds.before, after: cmds.after))
-  lib.runningImage = proc (): string = selfupdate.runningImage().get("")
-  lib.useClient(client)
 
   runCli(args, lib)
 

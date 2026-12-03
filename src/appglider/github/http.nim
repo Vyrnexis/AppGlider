@@ -9,10 +9,10 @@
 ## followed by hand, so every `Location` is checked before it is requested.
 
 import std/[httpcore, json, locks, math, monotimes, options, os, parsexml,
-            posix, streams, strutils, tables, times, unicode, uri]
+            posix, streams, strutils, tables, times, unicode]
 when defined(appgliderTesting):
   import std/atomics
-import ../core/[cancel, catalog, storage]
+import ../core/[cancel, catalog, storage, textutil]
 import ../core/catalogfile as catalogfile
 import ./versions
 import ../version
@@ -86,14 +86,6 @@ type
     body*: string
     url*: string  ## Where the answer finally came from (after redirects).
 
-  UrlParts = object
-    scheme, netloc, path, query, fragment: string
-
-  FileStamp = object
-    ok: bool
-    mtimeSec, mtimeNsec, size: int64
-    inode: uint64
-
   EtagEntry = object
     url, etag, body, json: string
     size: int
@@ -162,43 +154,12 @@ proc newRepositoryMoved*(oldRepo, newRepo: string): ref RepositoryMoved =
 
 # -------------------------------------------------------------------- URLs
 
-proc splitUrl(url: string): UrlParts =
-  ## Splits like Python's `urlsplit`: the netloc is kept exactly as written.
-  var rest = url
-  let colon = rest.find(':')
-  if colon > 0 and rest[0] in {'A'..'Z', 'a'..'z'}:
-    var ok = true
-    for c in rest[0 ..< colon]:
-      if c notin {'A'..'Z', 'a'..'z', '0'..'9', '+', '-', '.'}:
-        ok = false
-        break
-    if ok:
-      result.scheme = rest[0 ..< colon].toLowerAscii
-      rest = rest[colon + 1 .. ^1]
-  if rest.startsWith("//"):
-    var stop = rest.len
-    for i in 2 ..< rest.len:
-      if rest[i] in {'/', '?', '#'}:
-        stop = i
-        break
-    result.netloc = rest[2 ..< stop]
-    rest = rest[stop .. ^1]
-  let hash = rest.find('#')
-  if hash >= 0:
-    result.fragment = rest[hash + 1 .. ^1]
-    rest = rest[0 ..< hash]
-  let question = rest.find('?')
-  if question >= 0:
-    result.query = rest[question + 1 .. ^1]
-    rest = rest[0 ..< question]
-  result.path = rest
-
 proc validUrl*(url: string): bool =
   ## True only for https URLs on the six GitHub hosts, without user info.
   ## Spaces and control characters are refused as well.
   for c in url:
     if c <= ' ' or c == '\x7f': return false
-  let p = splitUrl(url)
+  let p = urlSplit(url)
   p.scheme == "https" and p.netloc in allowedHosts
 
 proc removeDotSegments(path: string): string =
@@ -215,9 +176,9 @@ proc removeDotSegments(path: string): string =
 
 proc joinUrl(base, location: string): string =
   ## Resolves a `Location` value against the URL it came from.
-  let l = splitUrl(location)
+  let l = urlSplit(location)
   if l.scheme.len > 0: return location
-  let b = splitUrl(base)
+  let b = urlSplit(base)
   if l.netloc.len > 0: return b.scheme & ":" & location
   var path, query: string
   if l.path.len == 0:
@@ -232,16 +193,6 @@ proc joinUrl(base, location: string): string =
       path = removeDotSegments((if slash >= 0: b.path[0 .. slash] else: "/") & l.path)
   result = b.scheme & "://" & b.netloc & path
   if query.len > 0: result.add "?" & query
-
-proc quotePath(path: string): string =
-  ## Like Python's `quote(path)`: only letters, digits and `_.-~/` stay as written.
-  for c in path:
-    if c in {'A'..'Z', 'a'..'z', '0'..'9', '_', '.', '-', '~', '/'}: result.add c
-    else: result.add '%' & toHex(ord(c), 2)
-
-proc unquote(text: string): string =
-  ## Percent-decoding (a `+` stays a plus).
-  decodeUrl(text, decodePlus = false)
 
 proc repositoryPath(path: string): Option[string] =
   ## `owner/name` from "/owner/name" or "/owner/name/", else none.
@@ -399,11 +350,11 @@ proc fetch(c: GitHubClient, url: string, meth: HttpMethod, extra: HttpHeaders,
   if extra != nil:
     for key, value in extra: headers[key] = value
   var current = url
-  if c.token.len > 0 and splitUrl(url).netloc == "api.github.com":
+  if c.token.len > 0 and urlSplit(url).netloc == "api.github.com":
     headers["Authorization"] = "Bearer " & c.token
   var hops = 0
   while true:
-    let parts = splitUrl(current)
+    let parts = urlSplit(current)
     result = hop(c, parts, meth, headers, timeoutMs, limit, follow, sink, expected)
     result.url = current
     if follow and result.code in [301, 302, 303, 307, 308]:
@@ -412,7 +363,7 @@ proc fetch(c: GitHubClient, url: string, meth: HttpMethod, extra: HttpHeaders,
         let next = joinUrl(current, location)
         if not validUrl(next):
           raise newException(ValueError, "GitHub redirected to an untrusted download location.")
-        if splitUrl(next).netloc != parts.netloc:
+        if urlSplit(next).netloc != parts.netloc:
           # Credentials and cache validators belong to the host they were meant for.
           headers.del("Authorization")
           headers.del("If-None-Match")
@@ -476,7 +427,7 @@ proc perform(c: GitHubClient, url: string, meth: HttpMethod, etag: string,
              onProgress: ProgressCallback): GitHubResponse =
   if not validUrl(url):
     raise newException(ValueError, "Refusing an untrusted download location.")
-  let host = splitUrl(url).netloc
+  let host = urlSplit(url).netloc
   let retryAt = c.retryUntil(host)
   if retryAt > c.now:
     raise newRateLimited(host, retryAt, c.now)
@@ -539,17 +490,6 @@ proc download*(c: GitHubClient, url: string, sink: ChunkCallback, expectedSize: 
 
 # ------------------------------------------------------------ ETag cache
 
-proc statOf(path: string): FileStamp =
-  var info: Stat
-  if stat(path.cstring, info) != 0: return
-  FileStamp(ok: true, mtimeSec: int64(info.st_mtim.tv_sec),
-            mtimeNsec: int64(info.st_mtim.tv_nsec), size: int64(info.st_size),
-            inode: uint64(info.st_ino))
-
-proc `==`(a, b: FileStamp): bool =
-  a.ok == b.ok and a.mtimeSec == b.mtimeSec and a.mtimeNsec == b.mtimeNsec and
-    a.size == b.size and a.inode == b.inode
-
 proc validJson(c: GitHubClient, body: string): bool =
   ## True for a body that is UTF-8 and complete JSON.
   when defined(appgliderTesting):
@@ -581,7 +521,7 @@ proc loadEtags(c: GitHubClient) =
     c.etags = @[]
     return
   let path = c.etagPath
-  let stamp = statOf(path)
+  let stamp = fileStamp(path)
   if c.etagsRead and c.etagStamp == stamp: return
   c.etagsRead = false
   c.etags = @[]
@@ -637,7 +577,7 @@ proc rememberEtag*(c: GitHubClient, url, etag, body: string) =
     text.add "}"
     try:
       atomicBytes(c.etagPath, text)
-      c.etagStamp = statOf(c.etagPath)
+      c.etagStamp = fileStamp(c.etagPath)
       c.etagsRead = true
     except CatchableError:
       c.etagsRead = false
@@ -645,7 +585,7 @@ proc rememberEtag*(c: GitHubClient, url, etag, body: string) =
 proc readMetadata*(c: GitHubClient, url: string, cancel: CancelToken = nil): string =
   ## The body of a GitHub API or web answer, at most 4 MiB. API answers are
   ## fetched conditionally and reused on 304.
-  let isApi = splitUrl(url).netloc == "api.github.com"
+  let isApi = urlSplit(url).netloc == "api.github.com"
   var storedEtag, storedBody = ""
   var stored = false
   if isApi:
@@ -675,7 +615,7 @@ proc readMetadata*(c: GitHubClient, url: string, cancel: CancelToken = nil): str
 proc redirectLocation*(c: GitHubClient, url: string): string =
   ## Where a github.com page redirects to, or "". A HEAD request without
   ## redirects that never counts against the API allowance.
-  if not validUrl(url) or splitUrl(url).netloc != "github.com": return ""
+  if not validUrl(url) or urlSplit(url).netloc != "github.com": return ""
   try:
     let reply = fetch(c, url, HttpHead, nil, c.headTimeoutMs, 1024, follow = false)
     if reply.code in [301, 302, 303]:
@@ -690,7 +630,7 @@ proc movedTo*(c: GitHubClient, repo: string): string =
   ## API allowance.
   let location = c.redirectLocation("https://github.com/" & repo)
   if location.len == 0: return ""
-  let p = splitUrl(location)
+  let p = urlSplit(location)
   if p.scheme notin ["", "https"] or p.netloc notin ["", "github.com"] or
       p.query.len > 0 or p.fragment.len > 0:
     return ""
@@ -704,11 +644,11 @@ proc latestTag*(c: GitHubClient, repo: string, cancel: CancelToken = nil): strin
   checkCancel(cancel)
   let location = c.redirectLocation("https://github.com/" & repo & "/releases/latest")
   if location.len == 0: return ""
-  let p = splitUrl(location)
+  let p = urlSplit(location)
   if p.scheme notin ["", "https"] or p.netloc notin ["", "github.com"]: return ""
   let prefix = ("/" & repo & "/releases/tag/").toLowerAscii
   if not p.path.toLowerAscii.startsWith(prefix): return ""
-  let tag = unquote(p.path[prefix.len .. ^1])
+  let tag = unquoteBytes(p.path[prefix.len .. ^1])
   if releaseVersion(tag).isSome: tag else: ""
 
 proc fetchBody(c: GitHubClient, url: string, headers: HttpHeaders, limit: int):
@@ -759,7 +699,7 @@ proc webListing*(c: GitHubClient, repo, path: string, cancel: CancelToken = nil)
   url.removeSuffix('/')
   let accept = newHttpHeaders({"Accept": "application/json"})
   let (body, finalUrl) = c.fetchBody(url, accept, maxListing)
-  let parts = splitUrl(finalUrl).path.split('/')
+  let parts = urlSplit(finalUrl).path.split('/')
   var current = repo
   if parts.len > 3 and parts[3] == "tree":
     current = parts[1] & "/" & parts[2]
@@ -875,7 +815,7 @@ proc feedTags*(c: GitHubClient, appId, repo: string, cancel: CancelToken = nil):
   var tags: seq[string]
   for link in feedLinks(body):
     if link.toLowerAscii.startsWith(prefix):
-      let tag = unquote(link[prefix.len .. ^1])
+      let tag = unquoteBytes(link[prefix.len .. ^1])
       if releaseVersion(tag).isSome and tag notin tags: tags.add tag
     if tags.len >= maxFeedTags: break
   if c.cacheDir.len > 0:

@@ -2,6 +2,7 @@
 
 import std/[monotimes, options, os, posix, times]
 import nimcrypto/[hash, sha2, utils]
+import ./core/storage
 
 {.passC: "-D_GNU_SOURCE".}
 
@@ -10,8 +11,6 @@ const
   AckByte = '1'
 
 let
-  LOCK_EX {.importc: "LOCK_EX", header: "<sys/file.h>".}: cint
-  LOCK_NB {.importc: "LOCK_NB", header: "<sys/file.h>".}: cint
   SO_PEERCRED {.importc: "SO_PEERCRED", header: "<sys/socket.h>".}: cint
   SOCK_CLOEXEC {.importc: "SOCK_CLOEXEC", header: "<sys/socket.h>".}: cint
   MSG_NOSIGNAL {.importc: "MSG_NOSIGNAL", header: "<sys/socket.h>".}: cint
@@ -41,7 +40,6 @@ proc `=destroy`*(i: Instance) =
       discard posix.close(i.lockFd)
   `=destroy`(i.sockPath)
 
-proc flock(fd: cint, operation: cint): cint {.importc: "flock", header: "<sys/file.h>".}
 proc accept4(fd: SocketHandle, address: ptr SockAddr,
              addressLen: ptr SockLen, flags: cint): SocketHandle
   {.importc: "accept4", header: "<sys/socket.h>".}

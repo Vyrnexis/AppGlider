@@ -2,7 +2,9 @@
 ## addresses, ids, and the JSON files that keep custom apps and preferences.
 
 import std/[json, options, os, sequtils, strutils, sysrand, tables, unicode]
-import ./storage
+import ./[storage, textutil]
+
+export textutil.UrlParts, textutil.urlSplit
 
 const
   MaxDescription* = 200
@@ -22,9 +24,6 @@ type
     buildVariant*: string
     holdUpdates*: bool
     file*: string  ## the AppImage a manual app was added from; empty for a repository app
-
-  UrlParts* = object
-    scheme*, netloc*, path*: string
 
 const
   # Repositories with bundled icons, keeping the id their installs have always used.
@@ -129,28 +128,6 @@ func titleCase(text: string): string =
     else:
       result.add c
       previousLetter = false
-
-func urlSplit*(url: string): UrlParts =
-  ## Splits a web address into scheme, host part and path, like `urllib.parse.urlsplit`.
-  ## The query and fragment are dropped.
-  var rest = url
-  let colon = rest.find(':')
-  if colon > 0 and rest[0] in {'a' .. 'z', 'A' .. 'Z'} and
-      rest[0 ..< colon].allIt(it in {'a' .. 'z', 'A' .. 'Z', '0' .. '9', '+', '-', '.'}):
-    result.scheme = rest[0 ..< colon].toLowerAscii
-    rest = rest[colon + 1 .. ^1]
-  if rest.startsWith("//"):
-    var stop = rest.len
-    for i in 2 ..< rest.len:
-      if rest[i] in {'/', '?', '#'}:
-        stop = i
-        break
-    result.netloc = rest[2 ..< stop]
-    rest = rest[stop .. ^1]
-  for mark in ['#', '?']:
-    let at = rest.find(mark)
-    if at >= 0: rest = rest[0 ..< at]
-  result.path = rest
 
 proc customApp*(repository: string, name: Option[string], includePrereleases = false,
                 buildVariant = "", description = "", appId = none(string)): App =
@@ -300,17 +277,7 @@ proc loadManual(item: JsonNode): App =
   if name == nil or name.kind != JString or file == nil or file.kind != JString or
       id == nil or id.kind != JString:
     raise newException(ValueError, "Invalid file entry.")
-  let title = pyStrip(name.getStr)
-  if title.len == 0 or title.runeLen > 128 or hasControl(title):
-    raise newException(ValueError,
-      "Use an application name of 1–128 characters, without control characters.")
-  if not validFileName(file.getStr):
-    raise newException(ValueError, "Choose a file whose name ends in .AppImage.")
-  let text = id.getStr
-  let hex = text.len == 17 and text.startsWith("file-") and
-    text[5 .. ^1].allIt(it in {'0' .. '9', 'a' .. 'f'})
-  if not hex: raise newException(ValueError, "Invalid application id.")
-  App(id: text, name: title, file: file.getStr)
+  manualApp(name.getStr, file.getStr, some(id.getStr))
 
 proc loadAppList(path: string): seq[App] =
   let data = readJsonFile(path, "repository list")

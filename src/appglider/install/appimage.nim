@@ -1,8 +1,10 @@
 ## Checks and environment shared by installing, launching and reading AppImages.
 
 import std/[options, os, posix, strtabs, strutils, unicode]
-import ../core/catalog
+import ../core/[catalog, textutil]
 import ../github/versions
+
+export textutil.decodeUtf8Replace
 
 const
   ## AppImageLauncher otherwise offers to "integrate" an AppImage it sees start, which
@@ -55,68 +57,6 @@ const
     "SSL_CERT_DIR",
   ]
 
-  ReplacementChar = "\xef\xbf\xbd"
-
-var c_O_CLOEXEC {.importc: "O_CLOEXEC", header: "<fcntl.h>".}: cint
-
-proc decodeUtf8Replace*(data: string): string =
-  ## Decodes UTF-8 bytes, replacing invalid sequences with U+FFFD like Python's
-  ## `bytes.decode("utf-8", "replace")`.
-  result = newStringOfCap(data.len)
-  var i = 0
-  let n = data.len
-  while i < n:
-    let b0 = uint8(data[i])
-    if b0 < 0x80'u8:
-      result.add char(b0)
-      inc i
-    elif b0 in 0xc2'u8 .. 0xdf'u8:
-      if i + 1 < n and (uint8(data[i + 1]) and 0xc0'u8) == 0x80'u8:
-        result.add data[i]
-        result.add data[i + 1]
-        i += 2
-      else:
-        result.add ReplacementChar
-        inc i
-    elif b0 in 0xe0'u8 .. 0xef'u8:
-      let lo = if b0 == 0xe0'u8: 0xa0'u8 else: 0x80'u8
-      let hi = if b0 == 0xed'u8: 0x9f'u8 else: 0xbf'u8
-      if i + 1 < n and uint8(data[i + 1]) in lo .. hi:
-        if i + 2 < n and (uint8(data[i + 2]) and 0xc0'u8) == 0x80'u8:
-          result.add data[i]
-          result.add data[i + 1]
-          result.add data[i + 2]
-          i += 3
-        else:
-          result.add ReplacementChar
-          i += 2
-      else:
-        result.add ReplacementChar
-        inc i
-    elif b0 in 0xf0'u8 .. 0xf4'u8:
-      let lo = if b0 == 0xf0'u8: 0x90'u8 else: 0x80'u8
-      let hi = if b0 == 0xf4'u8: 0x8f'u8 else: 0xbf'u8
-      if i + 1 < n and uint8(data[i + 1]) in lo .. hi:
-        if i + 2 < n and (uint8(data[i + 2]) and 0xc0'u8) == 0x80'u8:
-          if i + 3 < n and (uint8(data[i + 3]) and 0xc0'u8) == 0x80'u8:
-            result.add data[i]
-            result.add data[i + 1]
-            result.add data[i + 2]
-            result.add data[i + 3]
-            i += 4
-          else:
-            result.add ReplacementChar
-            i += 3
-        else:
-          result.add ReplacementChar
-          i += 2
-      else:
-        result.add ReplacementChar
-        inc i
-    else:
-      result.add ReplacementChar
-      inc i
-
 proc homeDirectory*(): string =
   ## Current user's home directory without a trailing slash (except "/").
   let fromEnv = getEnv("HOME")
@@ -155,7 +95,7 @@ proc whichProgram*(name: string, pathEnv: Option[string] = none(string)): string
 
 proc logTail*(path: string): string =
   ## The last few non-empty lines of a log; reads only its end and never fails.
-  let fd = posix.open(path.cstring, O_RDONLY or c_O_CLOEXEC)
+  let fd = posix.open(path.cstring, O_RDONLY or O_CLOEXEC)
   if fd < 0:
     return ""
   defer:
@@ -203,7 +143,7 @@ proc fuseExplanation*(text: string): Option[string] =
 proc checkAppImage*(path: string) =
   ## Verifies that `path` is a type 2 ELF64 little-endian AppImage for this CPU.
   ## Raises `ValueError` with a user-facing message on mismatch, or `OSError` on I/O error.
-  let fd = posix.open(path.cstring, O_RDONLY or c_O_CLOEXEC)
+  let fd = posix.open(path.cstring, O_RDONLY or O_CLOEXEC)
   if fd < 0:
     raiseOSError(osLastError(), path)
   defer:
@@ -267,7 +207,7 @@ proc readUpdateInfo*(path: string): string =
     MaxSectionHeaders = 256
     MaxStrTabBytes = 256 * 1024
     MaxUpdInfoBytes = 4096
-  let fd = posix.open(path.cstring, O_RDONLY or c_O_CLOEXEC)
+  let fd = posix.open(path.cstring, O_RDONLY or O_CLOEXEC)
   if fd < 0: return ""
   defer: discard posix.close(fd)
 

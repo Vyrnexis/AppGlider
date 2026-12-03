@@ -6,10 +6,10 @@
 import std/[json, options, os, sets, strutils, tables, tempfiles, times]
 import nimvcl
 import appglider_cli
-import appglider/[instance, version]
+import appglider/[bootstrap, instance, version]
 import appglider/core/[catalog, preferences, qtini]
 import appglider/github/[assets, http, releaseinfo]
-import appglider/install/[hooks, library, records, selfupdate, shortcuts]
+import appglider/install/[library, records, selfupdate, shortcuts]
 import appglider/ui/[appstatus, librarywindow, theme]
 
 type
@@ -310,16 +310,8 @@ proc main(): int =
     demoStatuses = demo.statusMap
     demoRunning = demo.runningIds
   else:
-    let home = getHomeDir()
-    var xdgData = getEnv("XDG_DATA_HOME")
-    if xdgData.len == 0 or not xdgData.isAbsolute:
-      xdgData = home / ".local" / "share"
-    var xdgConfig = getEnv("XDG_CONFIG_HOME")
-    if xdgConfig.len == 0 or not xdgConfig.isAbsolute:
-      xdgConfig = home / ".config"
-
-    dataDir = xdgData / "appglider"
-    confPath = xdgConfig / "AppGlider" / "AppGlider.conf"
+    dataDir = bootstrap.dataDir()
+    confPath = settingsPath()
 
     if normalMode:
       Application.appId = AppId
@@ -336,14 +328,7 @@ proc main(): int =
         selfupdate.cleanup(settings, settingsFile = confPath)
       except CatchableError:
         discard
-    let appsDir = installFolder(settings, dataDir / "apps")
-    let cmds = installCommands(settings)
-
-    lib = newLibrary(dataDir, appsDir)
-    client = newGitHubClient(lib.cacheDir, useToken = true)
-    lib.setInstallCommands(hooks.InstallCommands(before: cmds.before, after: cmds.after))
-    lib.runningImage = proc (): string = selfupdate.runningImage().get("")
-    lib.useClient(client)
+    (lib, client) = openLibrary(dataDir, settings)
 
   wireIcons(lib)
   if normalMode and lib != nil:

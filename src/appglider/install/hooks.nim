@@ -1,8 +1,10 @@
 ## Commands the user chose to run before and after AppGlider installs an app.
 
 import std/[deques, options, os, posix, strtabs, strutils, unicode]
-import ../core/[cancel, catalog, shlex]
+import ../core/[cancel, catalog, preferences, shlex]
 import ./[appimage, subprocess]
+
+export preferences.InstallCommands
 
 const
   BeforeTimeout* = 600.0
@@ -13,10 +15,6 @@ const
   LastLineLimit = 300
 
 type
-  InstallCommands* = object
-    before*: string  ## a command line run before an install is activated; empty = off
-    after*: string   ## a command line run once it is active; empty = off
-
   InstallCommandFailed* = object of ValueError
     ## The before-install command did not succeed, so the install was stopped.
 

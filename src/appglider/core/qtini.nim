@@ -412,14 +412,12 @@ proc newKeyLine(group, name, value: string): Line =
 
 proc insertKey(ini: var QtIni, group, name, value: string) =
   let line = newKeyLine(group, name, value)
-  var firstKey = -1   # first key line of the group
   var lastKey = -1
   var before = -1     # first key line of the group sorting after `name`
   var header = -1     # last section line of the group
   for i, l in ini.lines:
     if l.group != group: continue
     if l.kind == lkKey:
-      if firstKey < 0: firstKey = i
       lastKey = i
       if before < 0 and l.name > name: before = i
     elif l.kind == lkSection:

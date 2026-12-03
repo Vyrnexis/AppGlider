@@ -7,7 +7,7 @@
 ## `X-AppGlider=true` line are ours; foreign files and symbolic links are never touched.
 
 import std/[algorithm, json, options, os, posix, sets, strtabs, strutils, tables, unicode]
-import ../core/[cancel, catalog, shlex, storage]
+import ../core/[cancel, catalog, paths, shlex, storage, textutil]
 import ./[appimage, desktopentry, launchoptions, records, subprocess]
 
 const
@@ -75,31 +75,6 @@ proc exists(path: string): bool = fileExists(path) or dirExists(path)
 
 proc isFile(path: string): bool = fileExists(path)  # follows links, like Path.is_file
 
-proc casefold(s: string): string =
-  for r in runes(s):
-    if int32(r) == 0xDF: result.add "ss"
-    else: result.add $toLower(r)
-
-proc splitLines(text: string, keepEnds = false): seq[string] =
-  ## Like Python's `str.splitlines`.
-  var start = 0
-  var i = 0
-  while i < text.len:
-    var skip = 0
-    let c = text[i]
-    if c in {'\n', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e'}: skip = 1
-    elif c == '\r': skip = if i + 1 < text.len and text[i + 1] == '\n': 2 else: 1
-    elif c == '\xc2' and i + 1 < text.len and text[i + 1] == '\x85': skip = 2
-    elif c == '\xe2' and i + 2 < text.len and text[i + 1] == '\x80' and
-         text[i + 2] in {'\xa8', '\xa9'}: skip = 3
-    if skip > 0:
-      result.add text[start ..< (if keepEnds: i + skip else: i)]
-      i += skip
-      start = i
-    else:
-      inc i
-  if start < text.len: result.add text[start .. ^1]
-
 proc readText(path: string): string =
   ## Strict UTF-8 text with universal newlines (`Path.read_text`).
   try:
@@ -110,16 +85,7 @@ proc readText(path: string): string =
     raise newException(ValueError, path & " is not valid UTF-8.")
   result = result.replace("\r\n", "\n").replace('\r', '\n')
 
-proc lines(path: string): seq[string] = splitLines(readText(path))
-
-proc resolved(path: string): string =
-  ## Like `Path.resolve()`: links followed as far as the path exists.
-  let full = absolutePath(path)
-  try: return expandFilename(full)
-  except OSError: discard
-  let (head, tail) = splitPath(full)
-  if head.len == 0 or head == full: return full
-  resolved(head) / tail
+proc lines(path: string): seq[string] = pySplitLines(readText(path))
 
 template locked(ctx: ShortcutContext, body: untyped) =
   if ctx.lock == nil:
@@ -259,14 +225,14 @@ proc shortcutText*(app: App, path, icon: string, metadata: Option[DesktopMetadat
 proc mainName(text: string): Option[string] =
   ## The `Name=` value of the [Desktop Entry] group, or none without one.
   var inMain = false
-  for line in splitLines(text):
+  for line in pySplitLines(text):
     if line.startsWith("["): inMain = line == "[Desktop Entry]"
     elif inMain and line.startsWith("Name="): return some(line[5 .. ^1])
 
 proc withName(text, name: string): string =
   ## The entry with its main-section `Name=` line replaced; everything else is kept.
   var inMain = false
-  var parts = splitLines(text, keepEnds = true)
+  var parts = pySplitLines(text, keepEnds = true)
   for i, line in parts:
     if line.startsWith("["): inMain = line.strip(leading = false, chars = {'\r', '\n'}) == "[Desktop Entry]"
     elif inMain and line.startsWith("Name="):
@@ -413,7 +379,7 @@ proc foreignNames*(ctx: ShortcutContext): HashSet[string] =
         if text.len > MaxDesktopBytes or validateUtf8(text) != -1: continue
       except OSError, IOError:
         continue
-      if ownedText(splitLines(text)): continue
+      if ownedText(pySplitLines(text)): continue
       let main = parseGroups(text).getOrDefault("Desktop Entry")
       if main.getOrDefault("NoDisplay").toLowerAscii == "true": continue
       if main.getOrDefault("Hidden").toLowerAscii == "true": continue
@@ -435,7 +401,7 @@ proc writeShortcut(ctx: ShortcutContext, app: App, path: string,
   if symlinkExists(parentDir(icon)) or symlinkExists(icon):
     raise oserr("The shortcut icon path is a symbolic link; it was left untouched.")
   let source = ctx.iconOf(app)
-  if resolved(source) != resolved(icon):
+  if resolvePath(source) != resolvePath(icon):
     atomicBytes(icon, readFile(source))
   var options: LaunchOptions
   try:
@@ -598,7 +564,7 @@ proc withStartupWmClass(text, wmClass: string): string =
   var inMain = false
   var inserted = false
   var outParts: seq[string] = @[]
-  for line in splitLines(text, keepEnds = true):
+  for line in pySplitLines(text, keepEnds = true):
     let stripped = line.strip(leading = false, chars = {'\r', '\n'})
     if stripped.startsWith("["):
       if inMain and not inserted:

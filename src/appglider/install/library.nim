@@ -17,7 +17,7 @@
 
 import std/[algorithm, json, locks, monotimes, options, os, posix, sequtils, sets, strtabs,
             strutils, tables, times]
-import ../core/[cancel, catalog, catalogfile, storage]
+import ../core/[cancel, catalog, catalogfile, paths, storage]
 import ../github/[assets, download, http, icons, releaseinfo, versions]
 import ./[appimage, hooks, launchoptions, processes, records, shortcuts, subprocess]
 
@@ -62,11 +62,6 @@ type
   Spawner* = proc (command: seq[string], environment: seq[(string, string)], cwd,
                    logPath: string): int {.closure.}
     ## Starts a process in its own session with output appended to `logPath`; returns its pid.
-
-  FileStamp = object
-    ok: bool
-    sec, nsec, size: int64
-    ino: uint64
 
   LibraryState = object
     memLock: Lock
@@ -136,23 +131,11 @@ proc suffixOf(name: string): string =
   let dot = name.rfind('.')
   if dot <= 0 or dot == name.high: "" else: name[dot .. ^1]
 
-proc resolved*(path: string): string =
+proc resolved*(path: string): string {.inline.} =
   ## Like `Path.resolve()`: links followed as far as the path exists.
-  let full = normalizedPath(absolutePath(path))
-  try: return expandFilename(full)
-  except OSError: discard
-  let (head, tail) = splitPath(full)
-  if head.len == 0 or head == full: return full
-  resolved(head) / tail
+  resolvePath(path)
 
 proc raiseLast(path: string) = raiseOSError(osLastError(), path)
-
-var
-  LOCK_EX {.importc: "LOCK_EX", header: "<sys/file.h>".}: cint
-  LOCK_NB {.importc: "LOCK_NB", header: "<sys/file.h>".}: cint
-  LOCK_UN {.importc: "LOCK_UN", header: "<sys/file.h>".}: cint
-
-proc flock(fd: cint, operation: cint): cint {.importc: "flock", header: "<sys/file.h>".}
 
 proc cRename(source, target: cstring): cint {.importc: "rename", header: "<stdio.h>".}
 
@@ -197,10 +180,6 @@ proc legacyFolder(name: string): bool =
   parts.len == 3 and isVersion(parts[0]) and tagChars(parts[1]) and tagChars(parts[2])
 
 proc validVersionFolder*(name: string): bool = isVersion(name) or legacyFolder(name)
-
-proc isManualId(name: string): bool =
-  name.len == 17 and name.startsWith("file-") and
-    name[5 .. ^1].allIt(it in {'0' .. '9', 'a' .. 'f'})
 
 proc uniquePaths(paths: openArray[string]): seq[string] =
   for path in paths:
@@ -355,12 +334,6 @@ template libLocked*(lib: Library, body: untyped) =
   libLockedFor(lib, LockWaitSeconds, body)
 
 # --- the catalog and its preferences -----------------------------------------------------
-
-proc fileStamp(path: string): FileStamp =
-  var info: Stat
-  if stat(path.cstring, info) != 0: return
-  FileStamp(ok: true, sec: int64(info.st_mtim.tv_sec), nsec: int64(info.st_mtim.tv_nsec),
-            size: int64(info.st_size), ino: uint64(info.st_ino))
 
 proc apps*(lib: Library): seq[App] =
   ## The library's apps with their preferences. The answer is kept until a file changes;

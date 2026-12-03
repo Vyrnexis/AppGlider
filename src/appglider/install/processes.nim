@@ -1,6 +1,7 @@
 ## Find and force close processes started from an app's AppImages.
 
 import std/[monotimes, os, posix, sets, strutils, tables, times]
+import ../core/paths
 
 const
   ## Linux syscall numbers shared by x86_64, aarch64 and the generic table.
@@ -22,35 +23,7 @@ when defined(appgliderTesting):
   var forceNoPidfd* = false
   var procScans* {.threadvar.}: int  ## how many times this thread listed /proc
 
-var c_O_CLOEXEC {.importc: "O_CLOEXEC", header: "<fcntl.h>".}: cint
-
 proc c_syscall(number: clong): clong {.importc: "syscall", header: "<unistd.h>", varargs.}
-
-proc resolvePath(path: string): string =
-  ## Resolves symlinks on existing ancestors while keeping non-existent tails,
-  ## matching Python's `Path.resolve()`.
-  let absPath = normalizedPath(absolutePath(path))
-  try:
-    return expandFilename(absPath)
-  except OSError:
-    discard
-  var cur = absPath
-  var tail: seq[string]
-  while cur.len > 0:
-    let (parent, name) = splitPath(cur)
-    if name.len > 0:
-      tail.add(name)
-    if parent.len == 0 or parent == cur:
-      break
-    cur = parent
-    try:
-      var resolved = expandFilename(cur)
-      for i in countdown(tail.high, 0):
-        resolved = resolved / tail[i]
-      return resolved
-    except OSError:
-      discard
-  absPath
 
 proc ensureTrailingSlash(path: string): string =
   if path.len == 0: "/"
@@ -97,7 +70,7 @@ proc readLinkRaw(path: string, target: var string): bool =
 
 proc readEnviron(path: string, data: var string): bool =
   ## Reads up to `EnvironMaxBytes` from `/proc/<pid>/environ`, suppressing OS errors.
-  let fd = posix.open(path.cstring, O_RDONLY or c_O_CLOEXEC)
+  let fd = posix.open(path.cstring, O_RDONLY or O_CLOEXEC)
   if fd < 0:
     return false
   defer:

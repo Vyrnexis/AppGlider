@@ -25,9 +25,6 @@ const
   futureSlack = 300.0
     ## A catalog saved up to this many seconds ahead of now is still accepted.
 
-proc archOrDefault(arch: string): string =
-  if arch.len > 0: arch else: architecture()
-
 proc choice*(info: ReleaseInfo, includePreviews: bool): Option[ReleaseOption] =
   ## The newest known option; a stable-only app looks at the stable channel alone.
   var candidates = @[info.stable]
@@ -148,17 +145,6 @@ proc rememberRelease*(c: GitHubClient, app: App, release: Release, cacheDir: str
     discard
   some(info)
 
-proc truthy(node: JsonNode): bool =
-  if node == nil: return false
-  case node.kind
-  of JNull: false
-  of JBool: node.getBool
-  of JInt: node.getBiggestInt != 0
-  of JFloat: node.getFloat != 0.0
-  of JString: node.getStr.len > 0
-  of JArray: node.elems.len > 0
-  of JObject: node.len > 0
-
 proc inspectEntries*(c: GitHubClient, app: App, entries: openArray[JsonNode],
                      cancel: CancelToken = nil, public = false,
                      arch = ""): ReleaseInfo =
@@ -171,7 +157,7 @@ proc inspectEntries*(c: GitHubClient, app: App, entries: openArray[JsonNode],
     let prerelease = channel == "preview"
     var candidates: seq[JsonNode]
     for entry in entries:
-      if entry == nil or entry.kind != JObject or truthy(entry.getOrDefault("draft")):
+      if entry == nil or entry.kind != JObject or isTruthy(entry.getOrDefault("draft")):
         continue
       let flag = entry.getOrDefault("prerelease")
       let matches =
@@ -181,7 +167,7 @@ proc inspectEntries*(c: GitHubClient, app: App, entries: openArray[JsonNode],
     if channel == "stable":
       var designated: seq[JsonNode]
       for entry in candidates:
-        if truthy(entry.getOrDefault("is_latest")): designated.add entry
+        if isTruthy(entry.getOrDefault("is_latest")): designated.add entry
       if designated.len > 0: candidates = designated
     if candidates.len == 0: continue
     var data: JsonNode

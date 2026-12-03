@@ -6,7 +6,27 @@
 
 import std/[json, os, posix]
 
-let O_DIRECTORY {.importc: "O_DIRECTORY", header: "<fcntl.h>".}: cint
+let
+  O_DIRECTORY {.importc: "O_DIRECTORY", header: "<fcntl.h>".}: cint
+  LOCK_EX* {.importc: "LOCK_EX", header: "<sys/file.h>".}: cint
+  LOCK_NB* {.importc: "LOCK_NB", header: "<sys/file.h>".}: cint
+  LOCK_UN* {.importc: "LOCK_UN", header: "<sys/file.h>".}: cint
+
+type
+  FileStamp* = object
+    ok*: bool
+    mtimeSec*, mtimeNsec*, size*: int64
+    inode*: uint64
+
+proc flock*(fd: cint, operation: cint): cint {.importc: "flock", header: "<sys/file.h>".}
+
+proc fileStamp*(path: string): FileStamp =
+  ## Stat snapshot (`mtime` s+ns, size, inode) for cache invalidation.
+  var info: Stat
+  if stat(path.cstring, info) != 0: return
+  FileStamp(ok: true, mtimeSec: int64(info.st_mtim.tv_sec),
+            mtimeNsec: int64(info.st_mtim.tv_nsec), size: int64(info.st_size),
+            inode: uint64(info.st_ino))
 
 proc atomicBytes*(path: string, data: string) =
   ## Writes `data` to `path` atomically, creating the parent folder.

@@ -47,8 +47,6 @@ when defined(appgliderTesting):
     testReadSeconds = ReadSeconds
     testOnCancelCheck = nil
 
-var c_O_CLOEXEC {.importc: "O_CLOEXEC", header: "<fcntl.h>".}: cint
-
 proc c_mkstemps(tmpl: cstring, suffixlen: cint): cint {.importc: "mkstemps", header: "<stdlib.h>".}
 proc c_rename(oldpath, newpath: cstring): cint {.importc: "rename", header: "<stdio.h>".}
 
@@ -106,7 +104,7 @@ proc writeAll(fd: cint, buf: seq[byte], count: int) =
 
 proc copyChunks(source: string, dstFd: cint, cancel: CancelToken) =
   ## Copies `source` into `dstFd` in 1 MiB chunks, checking `cancel` between them; flushed to disk.
-  let srcFd = posix.open(source.cstring, O_RDONLY or c_O_CLOEXEC)
+  let srcFd = posix.open(source.cstring, O_RDONLY or O_CLOEXEC)
   if srcFd < 0:
     raiseOSError(osLastError(), source)
   defer:
@@ -257,7 +255,7 @@ proc squashfsOffset*(path: string): Option[int64] =
   ## Where an AppImage's squashfs image starts: the end of its ELF runtime, or none.
   ##
   ## The runtime is an ELF program and the image is appended right after its section headers.
-  let fd = posix.open(path.cstring, O_RDONLY or c_O_CLOEXEC)
+  let fd = posix.open(path.cstring, O_RDONLY or O_CLOEXEC)
   if fd < 0:
     return none(int64)
   defer:

@@ -4,7 +4,7 @@
 ## kept, each sanitised; AppGlider writes its own Name, Exec, Icon and ownership marker.
 
 import std/[algorithm, sugar, json, options, os, strutils, tables, tempfiles, unicode]
-import ../core/[catalog, shlex]
+import ../core/[catalog, shlex, textutil]
 import ./subprocess
 
 type
@@ -83,26 +83,6 @@ func items(value: string, set: Option[Charset], count: int): seq[string] =
       if item.len > 0 and '\\' notin item and ok and item notin result:
         result.add item
   if result.len > count: result.setLen count
-
-proc pySplitLines(text: string): seq[string] =
-  ## Splits like Python's `str.splitlines` (without line ends).
-  var start = 0
-  var i = 0
-  while i < text.len:
-    var skip = 0
-    let c = text[i]
-    if c in {'\n', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e'}: skip = 1
-    elif c == '\r': skip = if i + 1 < text.len and text[i + 1] == '\n': 2 else: 1
-    elif c == '\xc2' and i + 1 < text.len and text[i + 1] == '\x85': skip = 2
-    elif c == '\xe2' and i + 2 < text.len and text[i + 1] == '\x80' and
-         text[i + 2] in {'\xa8', '\xa9'}: skip = 3
-    if skip > 0:
-      result.add text[start ..< i]
-      i += skip
-      start = i
-    else:
-      inc i
-  if start < text.len: result.add text[start .. ^1]
 
 proc parseGroups*(text: string): Groups =
   ## Reads `[Group]` sections of `Key=value` lines; localised keys and comments are skipped.

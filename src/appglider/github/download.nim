@@ -7,7 +7,7 @@
 
 import std/[json, monotimes, options, os, posix, strutils, times]
 import nimcrypto/[hash, sha2, utils]
-import ../core/[cancel, catalog, storage]
+import ../core/[cancel, catalog, storage, textutil]
 import ./[assets, http, pages, status, versions]
 
 const
@@ -20,27 +20,6 @@ const
 
 type
   Progress* = proc (message: string, received, total: int64) {.closure, gcsafe.}
-
-proc archOrDefault(arch: string): string =
-  if arch.len > 0: arch else: architecture()
-
-func unquote(text: string): string =
-  ## Percent-decoding like Python's `urllib.parse.unquote`.
-  func hexVal(c: char): int =
-    case c
-    of '0'..'9': ord(c) - ord('0')
-    of 'a'..'f': ord(c) - ord('a') + 10
-    of 'A'..'F': ord(c) - ord('A') + 10
-    else: -1
-  var i = 0
-  while i < text.len:
-    if text[i] == '%' and i + 2 < text.len and hexVal(text[i + 1]) >= 0 and
-        hexVal(text[i + 2]) >= 0:
-      result.add char((hexVal(text[i + 1]) shl 4) or hexVal(text[i + 2]))
-      i += 3
-    else:
-      result.add text[i]
-      inc i
 
 proc required(item: JsonNode, key: string): JsonNode =
   ## The member `key`, or a `ValueError` when the item has no such member.
@@ -62,7 +41,7 @@ proc releaseFromCache*(app: App, item: JsonNode, arch = ""): Release =
   let url = urlNode.getStr
   let rest = url[prefix.len .. ^1]
   let cut = rest.rfind('/')
-  let tag = unquote(if cut >= 0: rest[0 ..< cut] else: rest)
+  let tag = unquoteBytes(if cut >= 0: rest[0 ..< cut] else: rest)
   let shaNode = item.required("sha256")
   if shaNode.kind != JString:
     raise newException(ValueError, "Invalid cached release.")

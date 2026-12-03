@@ -47,7 +47,6 @@ when defined(appgliderTesting):
     forceNoPidfd* = false
 
 var
-  c_O_CLOEXEC {.importc: "O_CLOEXEC", header: "<fcntl.h>".}: cint
   c_F_DUPFD_CLOEXEC {.importc: "F_DUPFD_CLOEXEC", header: "<fcntl.h>".}: cint
 
 proc c_pipe2(fds: ptr cint, flags: cint): cint {.importc: "pipe2", header: "<unistd.h>".}
@@ -60,7 +59,7 @@ proc closeFd(fd: var cint) {.inline.} =
     fd = -1
 
 proc makeCloexecPipe(fds: var array[0..1, cint]): bool =
-  if c_pipe2(addr fds[0], c_O_CLOEXEC) != 0:
+  if c_pipe2(addr fds[0], O_CLOEXEC) != 0:
     fds = [cint(-1), cint(-1)]
     return false
   true
@@ -166,19 +165,19 @@ proc start*(spec: ProcSpec): Started =
   if not makeCloexecPipe(errPipe):
     raiseOSError(osLastError(), spec.argv[0])
 
-  devNullRead = posix.open("/dev/null", O_RDONLY or c_O_CLOEXEC)
+  devNullRead = posix.open("/dev/null", O_RDONLY or O_CLOEXEC)
   if devNullRead < 0:
     raiseOSError(osLastError(), spec.argv[0])
 
   case spec.output
   of omNull:
-    devNullWrite = posix.open("/dev/null", O_WRONLY or c_O_CLOEXEC)
+    devNullWrite = posix.open("/dev/null", O_WRONLY or O_CLOEXEC)
     if devNullWrite < 0:
       raiseOSError(osLastError(), spec.argv[0])
   of omAppendFile:
     logFd = posix.open(
       spec.logPath.cstring,
-      O_WRONLY or O_CREAT or O_APPEND or c_O_CLOEXEC,
+      O_WRONLY or O_CREAT or O_APPEND or O_CLOEXEC,
       Mode(0o666),
     )
     if logFd < 0:
@@ -187,7 +186,7 @@ proc start*(spec: ProcSpec): Started =
     if not makeCloexecPipe(outPipe):
       raiseOSError(osLastError(), spec.argv[0])
     if not spec.mergeStderr:
-      devNullWrite = posix.open("/dev/null", O_WRONLY or c_O_CLOEXEC)
+      devNullWrite = posix.open("/dev/null", O_WRONLY or O_CLOEXEC)
       if devNullWrite < 0:
         raiseOSError(osLastError(), spec.argv[0])
 

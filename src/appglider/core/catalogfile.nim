@@ -1,7 +1,7 @@
 ## Plain-text TOML catalogs: read, validate and write lists of GitHub repositories.
 
 import std/[algorithm, options, os, sequtils, strutils, tables, unicode]
-import ./[catalog, toml]
+import ./[catalog, textutil, toml]
 
 const
   ExampleCatalog* = currentSourcePath().parentDir.parentDir / "assets" / "catalogs" /
@@ -90,23 +90,7 @@ func lossyUtf8(bytes: string): string =
 
 func unquote(text: string): string =
   ## Percent-decodes, like `urllib.parse.unquote`.
-  var raw = ""
-  var i = 0
-  while i < text.len:
-    if text[i] == '%' and i + 2 < text.len and text[i + 1] in HexDigits and
-        text[i + 2] in HexDigits:
-      raw.add char(parseHexInt(text[i + 1 .. i + 2]))
-      i += 3
-    else:
-      raw.add text[i]
-      inc i
-  lossyUtf8(raw)
-
-func quote(text: string): string =
-  ## Percent-encodes everything but letters, digits and `_.-~`.
-  for c in text:
-    if c in {'A' .. 'Z', 'a' .. 'z', '0' .. '9', '_', '.', '-', '~'}: result.add c
-    else: result.add '%' & toHex(ord(c), 2)
+  lossyUtf8(unquoteBytes(text))
 
 proc catalogAddress*(text: string): string =
   ## The raw.githubusercontent.com address of a catalog file linked on GitHub.
@@ -146,7 +130,7 @@ proc catalogAddress*(text: string): string =
         '\\' in text:
       raise newException(ValueError, "The address is invalid.")
   # Browsers show spaces and accented letters decoded; send them encoded.
-  "https://" & RawHost & "/" & parts[0] & "/" & parts[1] & "/" & decoded.mapIt(quote(it)).join("/")
+  "https://" & RawHost & "/" & parts[0] & "/" & parts[1] & "/" & decoded.mapIt(quoteComponent(it)).join("/")
 
 # ---------------------------------------------------------------- parsing
 

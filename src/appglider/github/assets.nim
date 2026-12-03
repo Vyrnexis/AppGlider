@@ -2,8 +2,10 @@
 
 import std/[algorithm, json, locks, options, strutils, tables, times, unicode]
 import nimcrypto/[hash, sha2, utils]
-import ../core/[cancel, catalog]
+import ../core/[cancel, catalog, textutil]
 import ./[http, versions]
+
+export textutil.quoteComponent
 
 const
   ListingPageSizes* = [20, 5, 1]
@@ -111,43 +113,6 @@ func isHex64(s: string): bool =
     if c notin {'0'..'9', 'a'..'f', 'A'..'F'}: return false
   true
 
-proc casefold(s: string): string =
-  for r in runes(s):
-    if int32(r) == 0xDF:
-      result.add "ss"
-    else:
-      result.add $toLower(r)
-
-func hexVal(c: char): int {.inline.} =
-  case c
-  of '0'..'9': ord(c) - ord('0')
-  of 'a'..'f': ord(c) - ord('a') + 10
-  of 'A'..'F': ord(c) - ord('A') + 10
-  else: -1
-
-func pyUnquote(text: string): string =
-  ## Percent-decoding like Python's `urllib.parse.unquote` (`+` stays `+`).
-  result = newStringOfCap(text.len)
-  var i = 0
-  while i < text.len:
-    if text[i] == '%' and i + 2 < text.len:
-      let hi = hexVal(text[i + 1])
-      let lo = hexVal(text[i + 2])
-      if hi >= 0 and lo >= 0:
-        result.add char((hi shl 4) or lo)
-        i += 3
-        continue
-    result.add text[i]
-    inc i
-
-func quoteComponent*(text: string): string =
-  ## Percent-encoding like Python's `urllib.parse.quote(text, safe='')`.
-  for c in text:
-    if c in {'A'..'Z', 'a'..'z', '0'..'9', '_', '.', '-', '~'}:
-      result.add c
-    else:
-      result.add '%' & toHex(ord(c), 2)
-
 func hasUrlQueryOrFragment(url: string): bool =
   let hash = url.find('#')
   if hash >= 0 and hash + 1 < url.len:
@@ -192,7 +157,7 @@ func hasInvalidNameChars(name: string): bool =
     if ord(c) < 32 or ord(c) == 127 or c in {'/', '\\'}:
       return true
 
-proc isTruthy(node: JsonNode): bool =
+proc isTruthy*(node: JsonNode): bool =
   if node == nil: return false
   case node.kind
   of JNull: false
@@ -559,7 +524,7 @@ proc selectRelease*(app: App, data: JsonNode, arch: string): Release =
   let urlStr = if urlNode != nil and urlNode.kind == JString: urlNode.getStr else: ""
   if urlNode == nil or urlNode.kind != JString or
       not urlStr.toLowerAscii.startsWith(prefix.toLowerAscii) or
-      pyUnquote(urlStr[prefix.len .. ^1]) != tag & "/" & name or
+      unquoteBytes(urlStr[prefix.len .. ^1]) != tag & "/" & name or
       hasUrlQueryOrFragment(urlStr) or
       hasWhitespace(urlStr):
     if urlNode != nil and urlNode.kind == JString:
