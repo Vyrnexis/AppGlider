@@ -10,7 +10,8 @@
 ## Every wait is bounded: the connect (all addresses together), the TLS
 ## handshake, and each read. Plain http exists only in test builds.
 
-import std/[httpcore, locks, monotimes, nativesockets, net, os, posix, strutils, tables, times]
+import std/[httpcore, monotimes, nativesockets, net, os, posix, strutils, tables, times]
+from std/openssl import SSL_pending
 
 when defined(nimDisableCertificateValidation):
   {.error: "AppGlider must not be built without certificate validation.".}
@@ -63,23 +64,30 @@ type
     head: int           ## bytes of the response head read so far
 
 var
-  sslLock: Lock
-  sslContext: SslContext
-
-initLock(sslLock)
+  sslContext {.threadvar.}: SslContext
+  sslCleanupRegistered {.threadvar.}: bool
 
 proc fail(message: string, timedOut = false): ref TransportError =
   result = newException(TransportError, message)
   result.timedOut = timedOut
 
-proc ensureContext() =
-  ## Creates the shared TLS context once; certificates are checked against the
-  ## system store. The context is never freed and is only passed on, not copied,
-  ## so its reference count is not touched from several threads.
-  {.cast(gcsafe).}:
-    withLock sslLock:
-      if sslContext == nil:
-        sslContext = newContext(verifyMode = CVerifyPeer)
+proc releaseThreadContext() {.gcsafe, raises: [].} =
+  if sslContext != nil:
+    try:
+      destroyContext(sslContext)
+    except CatchableError:
+      discard
+    sslContext = nil
+
+proc threadSslContext(): SslContext =
+  ## Lazily creates a thread-local TLS context verifying peers against the
+  ## system store and releases it when the thread ends.
+  if sslContext == nil:
+    sslContext = newContext(verifyMode = CVerifyPeer)
+    if not sslCleanupRegistered:
+      sslCleanupRegistered = true
+      onThreadDestruction(releaseThreadContext)
+  sslContext
 
 proc elapsedMs(since: MonoTime): int = int((getMonoTime() - since).inMilliseconds)
 
@@ -101,7 +109,7 @@ proc waitFd(fd: SocketHandle, events: cshort, timeoutMs: int): bool =
     if r == 0: return false
     if errno != EINTR: return false
 
-proc connectTcp(host: string, port: int, timeoutMs: int): SocketHandle =
+proc connectTcp(host: string, port: int, timeoutMs: int): (SocketHandle, Domain) =
   ## Connects to the first address that answers; the timeout covers them all.
   let start = getMonoTime()
   var list: ptr AddrInfo
@@ -133,7 +141,10 @@ proc connectTcp(host: string, port: int, timeoutMs: int): SocketHandle =
         last = osErrorMsg(osLastError())
       if connected:
         fd.setBlocking(true)
-        return fd
+        let domain = if it.ai_family == posix.AF_INET6: Domain.AF_INET6
+                     elif it.ai_family == posix.AF_INET: Domain.AF_INET
+                     else: Domain.AF_UNSPEC
+        return (fd, domain)
       fd.close()
     it = it.ai_next
   if timedOut: raise fail("Connecting to " & host & " timed out.", true)
@@ -144,19 +155,17 @@ proc open(req: Request): Conn =
   when not defined(appgliderTesting):
     if not secure: raise newException(ValueError, "Plain http is not allowed.")
   let port = if req.port != 0: req.port elif secure: 443 else: 80
-  let fd = connectTcp(req.host, port, req.connectTimeoutMs)
+  let (fd, domain) = connectTcp(req.host, port, req.connectTimeoutMs)
   let start = getMonoTime()
   result.buf = newString(readSize)
   result.ioTimeoutMs = req.ioTimeoutMs
-  result.socket = newSocket(fd, AF_INET, SOCK_STREAM, IPPROTO_TCP, buffered = false)
+  result.socket = newSocket(fd, domain, SOCK_STREAM, IPPROTO_TCP, buffered = false)
   try:
     setTimeouts(fd, req.ioTimeoutMs)  # also bounds the TLS handshake
     if secure:
       # SNI is sent and the certificate chain and host name are checked here;
       # any failure raises before a byte of the request is sent.
-      ensureContext()
-      {.cast(gcsafe).}:
-        sslContext.wrapConnectedSocket(result.socket, handshakeAsClient, req.host)
+      threadSslContext().wrapConnectedSocket(result.socket, handshakeAsClient, req.host)
   except CatchableError as e:
     result.socket.close()
     raise fail("TLS to " & req.host & " failed: " & e.msg,
@@ -167,12 +176,16 @@ proc close(c: var Conn) =
 
 # ------------------------------------------------------------------ reading
 
+proc hasPendingData(s: Socket): bool =
+  s.hasDataBuffered or
+    (s.isSsl and s.sslHandle != nil and SSL_pending(s.sslHandle) > 0)
+
 proc fill(c: var Conn): bool =
   ## Reads more bytes; false at the end of the connection.
   c.pos = 0
   c.filled = 0
   let start = getMonoTime()
-  if not c.socket.hasDataBuffered:
+  if not c.socket.hasPendingData:
     if not waitFd(c.socket.getFd(), POLLIN, c.ioTimeoutMs):
       raise fail("The server stopped sending data.", true)
   var n: int
@@ -273,12 +286,16 @@ proc readChunked(c: var Conn, s: var Sink) =
     line = line.strip
     var size: int64
     try:
-      if line.len == 0 or line.len > 15: raise newException(ValueError, "size")
+      if line.len == 0 or line.len > 15 or not line.allCharsInSet(HexDigits):
+        raise newException(ValueError, "size")
       size = int64(parseHexInt(line))
     except ValueError:
       raise fail("A chunk size is malformed.")
     if size == 0:
-      while c.readLine(maxChunkLine, false).len > 0: discard  # trailers
+      var trailers = 0
+      while c.readLine(maxChunkLine, false).len > 0:
+        inc trailers
+        if trailers > maxHeaderCount: raise fail("A chunk is malformed.")
       return
     c.readExact(size, s)
     if s.full: return
@@ -357,3 +374,11 @@ proc stream*(req: Request, onHead: HeadCallback, onChunk: ChunkCallback): Respon
       conn.readExact(length, sink)
     else:
       conn.readToClose(sink)
+
+when defined(appgliderTesting):
+  proc testSslContext*(): SslContext = threadSslContext()
+
+  proc testOpenPeerAddr*(req: Request): string =
+    var conn = open(req)
+    defer: conn.close()
+    conn.socket.getPeerAddr()[0]

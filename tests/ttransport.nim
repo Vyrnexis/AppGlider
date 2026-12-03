@@ -87,6 +87,23 @@ suite "framing":
       check error != nil
       check error of TransportError
 
+  test "chunk sizes reject prefixes and underscores":
+    let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+    for body in ["0x5\r\nhello\r\n0\r\n\r\n",
+                 "0X5\r\nhello\r\n0\r\n\r\n",
+                 "1_0\r\n" & repeat('a', 16) & "\r\n0\r\n\r\n"]:
+      route "h/c", reply(raw = head & body)
+      let error = failure(request("h/c"))
+      check error != nil and error of TransportError and "chunk size is malformed" in error.msg
+
+  test "chunked trailers are capped":
+    let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n"
+    route "h/c", reply(raw = head & repeat("X-T: 1\r\n", 200) & "\r\n")
+    check fetch("h/c").body == "ok"
+    route "h/c", reply(raw = head & repeat("X-T: 1\r\n", 201) & "\r\n")
+    let error = failure(request("h/c"))
+    check error != nil and error of TransportError and "chunk is malformed" in error.msg
+
   test "a short Content-Length body is an error":
     route "h/s", reply(200, "0123456789", cutAfter = 4)
     let error = failure(request("h/s"))
@@ -313,5 +330,45 @@ suite "head limits":
   test "a head that never ends is cut off":
     route "h/x", reply(raw = "HTTP/1.1 200 OK\r\n" & repeat("X-A: b\r\n", 8000))
     check failure(request("h/x")) of TransportError
+
+type TlsWorkerArg = object
+  iters: int
+  mainCtx: pointer
+  distinctFromMain: ptr bool
+
+proc tlsWrapWorker(arg: TlsWorkerArg) {.thread.} =
+  let ctx = testSslContext()
+  arg.distinctFromMain[] = ctx != nil and cast[pointer](ctx) != arg.mainCtx
+  for _ in 0 ..< arg.iters:
+    let s = newSocket(buffered = false)
+    ctx.wrapSocket(s)
+    s.close()
+
+suite "sockets and tls":
+  test "IPv6 connections preserve the AF_INET6 socket domain":
+    var server: Socket
+    try:
+      server = newSocket(Domain.AF_INET6, SockType.SOCK_STREAM, Protocol.IPPROTO_TCP)
+      server.bindAddr(Port(0), "::1")
+    except OSError:
+      if server != nil: server.close()
+      skip()  # IPv6 loopback is turned off on this machine
+    if server != nil:
+      defer: server.close()
+      server.listen()
+      let port = int(server.getLocalAddr()[1])
+      check testOpenPeerAddr(request("x", port = port, host = "::1")) == "::1"
+
+  test "TLS contexts are isolated per thread across wrap/close cycles":
+    let mainCtx = cast[pointer](testSslContext())
+    var flags: array[4, bool]
+    var threads: array[4, Thread[TlsWorkerArg]]
+    for i in 0 ..< 4:
+      createThread(threads[i], tlsWrapWorker,
+                   TlsWorkerArg(iters: 20_000, mainCtx: mainCtx, distinctFromMain: addr flags[i]))
+    for i in 0 ..< 4:
+      joinThread(threads[i])
+    for flag in flags:
+      check flag
 
 fake.stopFake()
