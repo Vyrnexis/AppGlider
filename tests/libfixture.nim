@@ -2,11 +2,11 @@
 ## folder is under a temporary root, fake AppImages and releases served by the fake GitHub.
 ## Nothing here touches the real HOME, menu entries or library.
 
-import std/[json, options, os, strutils, tempfiles]
+import std/[json, monotimes, options, os, strutils, tempfiles, times]
 import nimcrypto/[hash, sha2, utils]
 import appglider/core/[catalog, catalogfile]
 import appglider/github/[assets, http, versions]
-import appglider/install/[desktopentry, library]
+import appglider/install/[desktopentry, library, records]
 import ./fakegithub
 
 proc appimageBytes*(extra = "test payload"): string =
@@ -136,3 +136,49 @@ proc install*(e: LibEnv, version: string, extra = "", target = app): Installed =
   let release = releaseFor(target, version, data)
   e.fake.serve(release, data)
   e.lib.install(target, release, nil, noProgress)
+
+proc same*(a, b: Installed): bool =
+  ## Equal in every field the library keeps (not the raw JSON).
+  (a.path, a.version, a.managed, a.previous, a.prerelease, a.previousPrerelease,
+   a.previousVersion, a.retired) ==
+    (b.path, b.version, b.managed, b.previous, b.prerelease, b.previousPrerelease,
+     b.previousVersion, b.retired)
+
+proc reported*(channel: var Channel[string], seconds = 0.0): string =
+  ## What a worker thread of a test sent next, waiting up to `seconds`; "" if nothing came.
+  let deadline = getMonoTime() + initDuration(nanoseconds = int64(seconds * 1e9))
+  while true:
+    let (available, text) = channel.tryRecv()
+    if available: return text
+    if getMonoTime() >= deadline: return ""
+    sleep(5)
+
+proc write*(path, text: string) =
+  createDir(parentDir(path))
+  writeFile(path, text)
+
+proc listed*(folder, glob: string): seq[string] =
+  ## The names in `folder` starting with `glob` (a prefix, as in `.download-`).
+  if dirExists(folder):
+    for _, path in walkDir(folder, relative = true):
+      if path.startsWith(glob): result.add path
+
+proc script*(dir, name, body: string): string =
+  result = dir / name
+  writeFile(result, "#!/bin/sh\n" & body)
+  setFilePermissions(result, {fpUserRead, fpUserWrite, fpUserExec})
+
+proc failWith*(lib: Library, event, message: string, only = "") =
+  ## Makes the step `event` fail with an `OSError` (for a path containing `only`, if given).
+  lib.testHook = proc (name, path: string) =
+    if name == event and (only.len == 0 or only in path): raise newException(OSError, message)
+
+template raisesWith*(exc: typedesc, part: string, body: untyped) =
+  ## Runs `body` and checks it raises `exc` with `part` in its message.
+  var raised = false
+  try:
+    body
+  except exc as err:
+    raised = true
+    check part in err.msg
+  check raised

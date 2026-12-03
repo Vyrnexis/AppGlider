@@ -7,18 +7,70 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | Metric | Count |
 | --- | ---: |
 | Total Python test cases (`test_*.py`, 35 files) | 917 |
-| `ported` | 473 |
+| `ported` | 496 |
 | `adapted` | 10 |
-| `deferred` (Phase 2/3 GUI) | 408 |
+| `deferred` (Phase 2/3 GUI) | 385 |
 | `dropped` | 26 |
-| Total Nim test cases (`t*.nim`, 31 files) | 894 |
-| Nim-specific test cases (`tcli`, `thtmlscan`, `tpreferences`, `tqtini`, `trecords`, `tshlex`, `tstorage`, `ttransport`) | 143 |
+| Total Nim test cases (`t*.nim`, 44 files) | 1,074 (1,070 OK, 4 skipped) |
+| Nim-specific / standalone module test cases (`tappstatus`, `tbootstrap`, `tcli`, `thtmlscan`, `tpaths`, `tpreferences`, `tqtini`, `trecords`, `tshlex`, `tstorage`, `tsubprocess`, `ttextutil`, `ttransport`) | 210 |
 
 ### Notes
 
-- **GUI-only tests (`deferred`)**: All PySide6 widget, window, dialog, theme contrast, icon picker, App page, and cross-page UX tests are deferred to Phase 2/3 (GUI) rather than dropped.
-- **Skipped Nim test**: `tests/tplace.nim` skips 1 test (`"real unsquashfs extraction when squashfs-tools is installed"`) when `squashfs-tools` (`unsquashfs`/`mksquashfs`) is not installed on the host; all extraction logic is still exercised via fake `unsquashfs` scripts.
-- **Nim-specific test suites**: Beyond direct ports of Python tests, the Nim suite includes dedicated unit tests for Nim-only or standalone modules: `tests/tcli.nim` (29), `tests/thtmlscan.nim` (9), `tests/tpreferences.nim` (30), `tests/tqtini.nim` (21), `tests/trecords.nim` (11), `tests/tshlex.nim` (12), `tests/tstorage.nim` (2), and `tests/ttransport.nim` (29).
+- **GUI-only tests (`deferred`)**: All PySide6 widget, window, dialog, icon picker, App page, and cross-page UX tests are deferred to Phase 2/3 (GUI) rather than dropped.
+- **Skipped Nim tests**: `tests/tplace.nim` skips 1 test (`"real unsquashfs extraction when squashfs-tools is installed"`) when `squashfs-tools` (`unsquashfs`/`mksquashfs`) is not installed on the host (29 OK, 1 skipped); `tests/ttextutil.nim` skips 1 test (`"full Unicode casefold for capital sharp S, final sigma and ligatures"`, 7 OK, 1 skipped); `tests/tpaths.nim` skips 2 tests (`"follows dangling symlinks like Python Path.resolve()"` and `"resolves symlinks before applying '..' like Python Path.resolve()"`, 1 OK, 2 skipped).
+- **Split library suites**: `tests/tlibrary.nim` (141 tests) was split to mirror `src/appglider/install/`: `tests/tlibregistry.nim` (17), `tests/tlibcatalog.nim` (30), `tests/tlibshortcuts.nim` (28), `tests/tliblaunch.nim` (18), `tests/tlibsweep.nim` (7), `tests/tlibinstall.nim` (23), and `tests/tlibcommands.nim` (18).
+- **Nim-specific test suites**: Beyond direct ports of Python tests, the Nim suite includes dedicated unit tests for Nim-only or standalone modules: `tests/tappstatus.nim` (21), `tests/tbootstrap.nim` (4), `tests/tcli.nim` (29), `tests/thtmlscan.nim` (10), `tests/tpaths.nim` (3: 1 OK, 2 skipped), `tests/tpreferences.nim` (30), `tests/tqtini.nim` (21), `tests/trecords.nim` (11), `tests/tshlex.nim` (12), `tests/tstorage.nim` (3), `tests/tsubprocess.nim` (20), `tests/ttextutil.nim` (8: 7 OK, 1 skipped), and `tests/ttransport.nim` (38).
+
+### Nim Test Counts
+
+Actual counts from `bash scripts/test.sh` (44 files, 1,070 OK, 0 failed, 4 skipped):
+
+| Nim Test File | Total | OK | Skipped |
+| --- | ---: | ---: | ---: |
+| `tests/tappimage.nim` | 16 | 16 | 0 |
+| `tests/tappstatus.nim` | 21 | 21 | 0 |
+| `tests/tassets.nim` | 33 | 33 | 0 |
+| `tests/tbootstrap.nim` | 4 | 4 | 0 |
+| `tests/tcatalog.nim` | 22 | 22 | 0 |
+| `tests/tcatalogfile.nim` | 53 | 53 | 0 |
+| `tests/tcli.nim` | 29 | 29 | 0 |
+| `tests/tcontrast.nim` | 11 | 11 | 0 |
+| `tests/tdesktopentry.nim` | 25 | 25 | 0 |
+| `tests/tdownload.nim` | 42 | 42 | 0 |
+| `tests/thooks.nim` | 21 | 21 | 0 |
+| `tests/thtmlscan.nim` | 10 | 10 | 0 |
+| `tests/thttp.nim` | 83 | 83 | 0 |
+| `tests/ticons.nim` | 34 | 34 | 0 |
+| `tests/tinstance.nim` | 10 | 10 | 0 |
+| `tests/tlaunchoptions.nim` | 8 | 8 | 0 |
+| `tests/tlibcatalog.nim` | 30 | 30 | 0 |
+| `tests/tlibcommands.nim` | 18 | 18 | 0 |
+| `tests/tlibinstall.nim` | 23 | 23 | 0 |
+| `tests/tliblaunch.nim` | 18 | 18 | 0 |
+| `tests/tlibregistry.nim` | 17 | 17 | 0 |
+| `tests/tlibshortcuts.nim` | 28 | 28 | 0 |
+| `tests/tlibsweep.nim` | 7 | 7 | 0 |
+| `tests/tmanual.nim` | 33 | 33 | 0 |
+| `tests/tmoves.nim` | 6 | 6 | 0 |
+| `tests/tnotes.nim` | 35 | 35 | 0 |
+| `tests/tpages.nim` | 35 | 35 | 0 |
+| `tests/tpaths.nim` | 3 | 1 | 2 |
+| `tests/tplace.nim` | 30 | 29 | 1 |
+| `tests/tpreferences.nim` | 30 | 30 | 0 |
+| `tests/tprocesses.nim` | 14 | 14 | 0 |
+| `tests/tqtini.nim` | 21 | 21 | 0 |
+| `tests/trecords.nim` | 11 | 11 | 0 |
+| `tests/treleaseinfo.nim` | 50 | 50 | 0 |
+| `tests/tselfupdate.nim` | 66 | 66 | 0 |
+| `tests/tshlex.nim` | 12 | 12 | 0 |
+| `tests/tshortcuts.nim` | 60 | 60 | 0 |
+| `tests/tstatus.nim` | 12 | 12 | 0 |
+| `tests/tstorage.nim` | 3 | 3 | 0 |
+| `tests/tsubprocess.nim` | 20 | 20 | 0 |
+| `tests/ttextutil.nim` | 8 | 7 | 1 |
+| `tests/ttransport.nim` | 38 | 38 | 0 |
+| `tests/tupdateall.nim` | 12 | 12 | 0 |
+| `tests/tversions.nim` | 12 | 12 | 0 |
 
 ## Per-File Summary
 
@@ -26,36 +78,36 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | `test_add_settings_ux.py` | 33 | 0 | 0 | 33 | 0 | — |
 | `test_app.py` | 3 | 0 | 1 | 2 | 0 | `tests/tinstance.nim` |
-| `test_app_page.py` | 69 | 0 | 0 | 69 | 0 | — |
+| `test_app_page.py` | 69 | 5 | 0 | 64 | 0 | `tests/tnotes.nim` |
 | `test_build_docs.py` | 15 | 0 | 0 | 0 | 15 | — |
-| `test_builds.py` | 10 | 10 | 0 | 0 | 0 | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibrary.nim`, `tests/treleaseinfo.nim` |
+| `test_builds.py` | 10 | 10 | 0 | 0 | 0 | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibcatalog.nim`, `tests/treleaseinfo.nim` |
 | `test_catalog_address.py` | 18 | 11 | 0 | 7 | 0 | `tests/tcatalogfile.nim`, `tests/thttp.nim` |
-| `test_catalog_import.py` | 10 | 10 | 0 | 0 | 0 | `tests/tlibrary.nim` |
+| `test_catalog_import.py` | 10 | 10 | 0 | 0 | 0 | `tests/tlibcatalog.nim` |
 | `test_catalogfile.py` | 15 | 15 | 0 | 0 | 0 | `tests/tcatalogfile.nim` |
 | `test_check_catalog.py` | 10 | 0 | 0 | 0 | 10 | — |
-| `test_contrast.py` | 3 | 0 | 0 | 3 | 0 | — |
-| `test_desktopentry.py` | 22 | 22 | 0 | 0 | 0 | `tests/tdesktopentry.nim`, `tests/tshortcuts.nim` |
+| `test_contrast.py` | 3 | 3 | 0 | 0 | 0 | `tests/tcontrast.nim` |
+| `test_desktopentry.py` | 22 | 22 | 0 | 0 | 0 | `tests/tdesktopentry.nim`, `tests/tshortcuts.nim`, `tests/tsubprocess.nim` |
 | `test_discovery.py` | 13 | 13 | 0 | 0 | 0 | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tpages.nim` |
 | `test_error_messages.py` | 11 | 5 | 0 | 6 | 0 | `tests/thttp.nim` |
 | `test_file_flow.py` | 12 | 7 | 0 | 5 | 0 | `tests/tmanual.nim`, `tests/tplace.nim` |
 | `test_github_status.py` | 8 | 8 | 0 | 0 | 0 | `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tstatus.nim` |
-| `test_gui.py` | 126 | 0 | 0 | 126 | 0 | — |
+| `test_gui.py` | 126 | 15 | 0 | 111 | 0 | `tests/tappstatus.nim`, `tests/tpreferences.nim` |
 | `test_icon_picker.py` | 6 | 0 | 0 | 6 | 0 | — |
-| `test_icons.py` | 25 | 24 | 0 | 1 | 0 | `tests/ticons.nim`, `tests/tlibrary.nim` |
-| `test_install_commands.py` | 27 | 25 | 0 | 2 | 0 | `tests/thooks.nim`, `tests/tlibrary.nim` |
+| `test_icons.py` | 25 | 24 | 0 | 1 | 0 | `tests/ticons.nim`, `tests/tlibshortcuts.nim` |
+| `test_install_commands.py` | 27 | 25 | 0 | 2 | 0 | `tests/thooks.nim`, `tests/tlibcommands.nim`, `tests/tsubprocess.nim` |
 | `test_install_fixes.py` | 14 | 14 | 0 | 0 | 0 | `tests/tmanual.nim`, `tests/tplace.nim`, `tests/tselfupdate.nim` |
 | `test_instance.py` | 5 | 0 | 5 | 0 | 0 | `tests/tinstance.nim` |
-| `test_launch_options.py` | 29 | 29 | 0 | 0 | 0 | `tests/tlaunchoptions.nim`, `tests/tlibrary.nim`, `tests/tshortcuts.nim` |
-| `test_library.py` | 83 | 83 | 0 | 0 | 0 | `tests/tappimage.nim`, `tests/tassets.nim`, `tests/tlibrary.nim`, `tests/tprocesses.nim`, `tests/tshortcuts.nim`, `tests/tversions.nim` |
+| `test_launch_options.py` | 29 | 29 | 0 | 0 | 0 | `tests/tlaunchoptions.nim`, `tests/tliblaunch.nim`, `tests/tlibshortcuts.nim`, `tests/tshortcuts.nim` |
+| `test_library.py` | 83 | 83 | 0 | 0 | 0 | `tests/tappimage.nim`, `tests/tassets.nim`, `tests/tlibcatalog.nim`, `tests/tlibinstall.nim`, `tests/tliblaunch.nim`, `tests/tlibregistry.nim`, `tests/tlibshortcuts.nim`, `tests/tlibsweep.nim`, `tests/tprocesses.nim`, `tests/tshortcuts.nim`, `tests/tversions.nim` |
 | `test_log_tail.py` | 6 | 6 | 0 | 0 | 0 | `tests/tappimage.nim` |
-| `test_manual_apps.py` | 32 | 18 | 0 | 14 | 0 | `tests/tlibrary.nim`, `tests/tmanual.nim` |
-| `test_move_self.py` | 24 | 13 | 0 | 11 | 0 | `tests/tlibrary.nim`, `tests/tmoves.nim`, `tests/tplace.nim`, `tests/tselfupdate.nim` |
+| `test_manual_apps.py` | 32 | 18 | 0 | 14 | 0 | `tests/tappstatus.nim`, `tests/tmanual.nim` |
+| `test_move_self.py` | 24 | 13 | 0 | 11 | 0 | `tests/tmoves.nim`, `tests/tplace.nim`, `tests/tselfupdate.nim` |
 | `test_moves.py` | 11 | 9 | 0 | 2 | 0 | `tests/tassets.nim`, `tests/thttp.nim`, `tests/tmoves.nim`, `tests/tpages.nim` |
 | `test_polish.py` | 20 | 0 | 0 | 20 | 0 | — |
-| `test_prereleases.py` | 15 | 15 | 0 | 0 | 0 | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibrary.nim`, `tests/treleaseinfo.nim` |
+| `test_prereleases.py` | 15 | 15 | 0 | 0 | 0 | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibcatalog.nim`, `tests/treleaseinfo.nim` |
 | `test_release_info.py` | 42 | 42 | 0 | 0 | 0 | `tests/tassets.nim`, `tests/thttp.nim`, `tests/tpages.nim`, `tests/treleaseinfo.nim` |
 | `test_releases.py` | 33 | 32 | 0 | 0 | 1 | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/thttp.nim`, `tests/tpages.nim`, `tests/tversions.nim` |
-| `test_repositories.py` | 44 | 13 | 0 | 31 | 0 | `tests/tcatalog.nim`, `tests/tlibrary.nim` |
+| `test_repositories.py` | 44 | 13 | 0 | 31 | 0 | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |
 | `test_self_update.py` | 92 | 46 | 4 | 42 | 0 | `tests/tinstance.nim`, `tests/tselfupdate.nim` |
 | `test_update_all.py` | 3 | 3 | 0 | 0 | 0 | `tests/tupdateall.nim` |
 | `test_window_ux.py` | 28 | 0 | 0 | 28 | 0 | — |
@@ -154,13 +206,13 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | `AppPageTests.test_stable_and_preview_versions_and_the_check_time_come_from_the_release_info` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_whats_new_shows_the_offered_release_with_its_date_size_and_link` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_missing_notes_say_so_and_still_link_to_the_release` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_notes_never_show_a_local_image` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_html_in_notes_never_hides_the_rest` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_a_stray_backtick_does_not_protect_tags_in_later_paragraphs` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
+| `AppPageTests.test_notes_never_show_a_local_image` | `ported` | `tests/tnotes.nim` |  |
+| `AppPageTests.test_html_in_notes_never_hides_the_rest` | `ported` | `tests/tnotes.nim` |  |
+| `AppPageTests.test_a_stray_backtick_does_not_protect_tags_in_later_paragraphs` | `ported` | `tests/tnotes.nim` |  |
 | `AppPageTests.test_message_boxes_show_names_as_plain_text` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_notes_never_load_resources_and_only_web_links_open` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_long_notes_start_as_a_preview_and_expand_in_the_page` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
-| `AppPageTests.test_short_notes_need_no_toggle` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
+| `AppPageTests.test_long_notes_start_as_a_preview_and_expand_in_the_page` | `ported` | `tests/tnotes.nim` |  |
+| `AppPageTests.test_short_notes_need_no_toggle` | `ported` | `tests/tnotes.nim` |  |
 | `AppPageTests.test_the_page_needs_no_horizontal_scrolling_at_the_minimum_window_size` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_columns_stack_when_a_wide_font_leaves_too_little_room` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
 | `AppPageTests.test_up_to_date_apps_show_the_notes_of_their_current_release` | `deferred` | — | PySide6 App page widgets and release notes UI (Phase 2/3 GUI) |
@@ -206,16 +258,16 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 
 | Test Case | Status | Nim Test File(s) | Notes |
 | --- | --- | --- | --- |
-| `BuildTests.test_four_part_versions_preserve_numeric_and_preview_ordering` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibrary.nim` |  |
-| `BuildTests.test_multiple_candidates_require_explicit_choice_and_keep_cpu_filtering` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibrary.nim` |  |
-| `BuildTests.test_saved_variant_survives_version_and_timestamp_changes_but_never_switches` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibrary.nim` |  |
-| `BuildTests.test_colliding_build_dates_remain_selectable_without_arbitrary_matching` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibrary.nim` |  |
-| `BuildTests.test_case_distinct_choices_stay_separate_in_selection_and_caches` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibrary.nim` |  |
-| `BuildTests.test_api_public_fallback_and_cache_agree_on_selected_build` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibrary.nim` |  |
+| `BuildTests.test_four_part_versions_preserve_numeric_and_preview_ordering` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibcatalog.nim` |  |
+| `BuildTests.test_multiple_candidates_require_explicit_choice_and_keep_cpu_filtering` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibcatalog.nim` |  |
+| `BuildTests.test_saved_variant_survives_version_and_timestamp_changes_but_never_switches` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibcatalog.nim` |  |
+| `BuildTests.test_colliding_build_dates_remain_selectable_without_arbitrary_matching` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibcatalog.nim` |  |
+| `BuildTests.test_case_distinct_choices_stay_separate_in_selection_and_caches` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibcatalog.nim` |  |
+| `BuildTests.test_api_public_fallback_and_cache_agree_on_selected_build` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/tlibcatalog.nim` |  |
 | `BuildTests.test_discovery_retains_both_channels_and_caches_missing_build_attention` | `ported` | `tests/treleaseinfo.nim`, `tests/tassets.nim` |  |
-| `BuildTests.test_preferences_are_additive_persist_and_reject_corruption_without_data_loss` | `ported` | `tests/tlibrary.nim`, `tests/tassets.nim` |  |
+| `BuildTests.test_preferences_are_additive_persist_and_reject_corruption_without_data_loss` | `ported` | `tests/tlibcatalog.nim`, `tests/tassets.nim` |  |
 | `BuildTests.test_renamed_preview_build_requires_confirmation_and_retains_both_channels` | `ported` | `tests/treleaseinfo.nim`, `tests/tassets.nim` |  |
-| `BuildTests.test_four_part_install_update_and_rollback_keep_correct_build_and_records` | `ported` | `tests/tlibrary.nim`, `tests/tassets.nim` |  |
+| `BuildTests.test_four_part_install_update_and_rollback_keep_correct_build_and_records` | `ported` | `tests/tlibcatalog.nim`, `tests/tassets.nim` |  |
 
 ### `test_catalog_address.py` (18 tests)
 
@@ -244,16 +296,16 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 
 | Test Case | Status | Nim Test File(s) | Notes |
 | --- | --- | --- | --- |
-| `CatalogImportTests.test_import_adds_new_entries_with_their_preferences` | `ported` | `tests/tlibrary.nim` |  |
-| `CatalogImportTests.test_existing_apps_are_left_unchanged_and_reported` | `ported` | `tests/tlibrary.nim` |  |
-| `CatalogImportTests.test_nothing_new_writes_nothing` | `ported` | `tests/tlibrary.nim` |  |
-| `CatalogImportTests.test_import_respects_the_library_limit_without_partial_writes` | `ported` | `tests/tlibrary.nim` |  |
-| `CatalogImportTests.test_installs_made_with_the_old_built_in_ids_match_again_after_importing` | `ported` | `tests/tlibrary.nim` |  |
-| `CatalogImportTests.test_the_bundled_example_catalog_matches_the_published_one_and_imports_cleanly` | `ported` | `tests/tlibrary.nim` |  |
-| `CatalogImportTests.test_invalid_entry_is_refused_before_anything_is_written` | `ported` | `tests/tlibrary.nim` |  |
-| `CatalogImportTests.test_description_survives_a_restart_and_old_files_still_load` | `ported` | `tests/tlibrary.nim` |  |
-| `CatalogImportTests.test_bad_saved_description_keeps_the_file_untouched` | `ported` | `tests/tlibrary.nim` |  |
-| `CatalogImportTests.test_export_then_import_into_an_empty_library_reproduces_the_catalog` | `ported` | `tests/tlibrary.nim` |  |
+| `CatalogImportTests.test_import_adds_new_entries_with_their_preferences` | `ported` | `tests/tlibcatalog.nim` |  |
+| `CatalogImportTests.test_existing_apps_are_left_unchanged_and_reported` | `ported` | `tests/tlibcatalog.nim` |  |
+| `CatalogImportTests.test_nothing_new_writes_nothing` | `ported` | `tests/tlibcatalog.nim` |  |
+| `CatalogImportTests.test_import_respects_the_library_limit_without_partial_writes` | `ported` | `tests/tlibcatalog.nim` |  |
+| `CatalogImportTests.test_installs_made_with_the_old_built_in_ids_match_again_after_importing` | `ported` | `tests/tlibcatalog.nim` |  |
+| `CatalogImportTests.test_the_bundled_example_catalog_matches_the_published_one_and_imports_cleanly` | `ported` | `tests/tlibcatalog.nim` |  |
+| `CatalogImportTests.test_invalid_entry_is_refused_before_anything_is_written` | `ported` | `tests/tlibcatalog.nim` |  |
+| `CatalogImportTests.test_description_survives_a_restart_and_old_files_still_load` | `ported` | `tests/tlibcatalog.nim` |  |
+| `CatalogImportTests.test_bad_saved_description_keeps_the_file_untouched` | `ported` | `tests/tlibcatalog.nim` |  |
+| `CatalogImportTests.test_export_then_import_into_an_empty_library_reproduces_the_catalog` | `ported` | `tests/tlibcatalog.nim` |  |
 
 ### `test_catalogfile.py` (15 tests)
 
@@ -294,9 +346,9 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 
 | Test Case | Status | Nim Test File(s) | Notes |
 | --- | --- | --- | --- |
-| `ThemeContrastTests.test_token_text_and_chips_pass` | `deferred` | — | PySide6 theme WCAG AA contrast checks (Phase 2/3 GUI) |
-| `ThemeContrastTests.test_accents_pass_in_every_theme` | `deferred` | — | PySide6 theme WCAG AA contrast checks (Phase 2/3 GUI) |
-| `ThemeContrastTests.test_primary_and_danger_focus_rings_are_explicit_and_visible` | `deferred` | — | PySide6 theme WCAG AA contrast checks (Phase 2/3 GUI) |
+| `ThemeContrastTests.test_token_text_and_chips_pass` | `ported` | `tests/tcontrast.nim` |  |
+| `ThemeContrastTests.test_accents_pass_in_every_theme` | `ported` | `tests/tcontrast.nim` |  |
+| `ThemeContrastTests.test_primary_and_danger_focus_rings_are_explicit_and_visible` | `ported` | `tests/tcontrast.nim` |  |
 
 ### `test_desktopentry.py` (22 tests)
 
@@ -407,26 +459,26 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | `LibraryTests.test_background_checks_are_cheap_and_explicit_details_checks_are_full` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_the_details_check_is_a_full_check` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_apps_are_in_name_order_without_a_saved_order_and_there_is_no_sort_box` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_apps_without_a_place_in_the_saved_order_come_last` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_apps_without_a_place_in_the_saved_order_come_last` | `ported` | `tests/tappstatus.nim` |  |
 | `LibraryTests.test_sort_alphabetically_asks_first_and_keeps_pinned_apps_on_top` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_library_options_are_disabled_with_fewer_than_two_apps` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_a_legacy_sort_choice_becomes_the_order_it_showed` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_a_legacy_sort_choice_keeps_an_existing_order_and_is_removed` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_nothing_is_written_when_there_is_no_legacy_sort` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_pinned_apps_come_first_in_every_order_and_persist` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_a_legacy_sort_choice_keeps_an_existing_order_and_is_removed` | `ported` | `tests/tpreferences.nim` |  |
+| `LibraryTests.test_nothing_is_written_when_there_is_no_legacy_sort` | `ported` | `tests/tpreferences.nim` |  |
+| `LibraryTests.test_pinned_apps_come_first_in_every_order_and_persist` | `ported` | `tests/tappstatus.nim`, `tests/tpreferences.nim` |  |
 | `LibraryTests.test_pinning_still_works_with_search_and_the_tray_menu_follows_the_order` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_unreadable_pinned_and_order_settings_are_ignored` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_row_chip_states_follow_the_status_table` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_unreadable_pinned_and_order_settings_are_ignored` | `ported` | `tests/tpreferences.nim` |  |
+| `LibraryTests.test_row_chip_states_follow_the_status_table` | `ported` | `tests/tappstatus.nim` |  |
 | `LibraryTests.test_install_shows_a_busy_chip_on_that_row_only` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_moving_a_row_saves_a_custom_order` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_custom_order_keeps_pinned_apps_above_unpinned_ones` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_custom_order_keeps_pinned_apps_above_unpinned_ones` | `ported` | `tests/tappstatus.nim` |  |
 | `LibraryTests.test_installed_filter_reorders_and_keeps_hidden_apps_in_place` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_installed_filter_drop_before_a_row_and_at_the_end` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_installed_filter_reordering_stays_inside_the_pinned_group` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_dropping_a_row_reorders_the_list_and_shows_a_drop_line` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_dropping_below_the_last_row_and_across_the_pin_boundary_is_clamped` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_drag_handle_shows_when_reordering_works_and_only_it_starts_a_drag` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_reordering_is_disabled_while_searching_and_on_updates` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_reordering_is_disabled_while_searching_and_on_updates` | `ported` | `tests/tappstatus.nim` |  |
 | `LibraryTests.test_tray_installed_apps_follow_the_custom_order` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_held_update_is_hidden_until_released` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_hold_is_disabled_while_busy_and_details_show_it` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
@@ -436,9 +488,9 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | `LibraryTests.test_only_scheduled_checks_notify_and_a_notification_click_opens_the_window` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_checks_that_could_not_reach_github_retry_with_longer_waits` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_a_background_self_check_failure_retries_and_notifications_wait` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_notification_setting_defaults_off_and_saves` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_update_check_interval_defaults_to_six_hours_and_saves` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_general_settings_persist_in_one_section_across_restarts` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_notification_setting_defaults_off_and_saves` | `ported` | `tests/tpreferences.nim` |  |
+| `LibraryTests.test_update_check_interval_defaults_to_six_hours_and_saves` | `ported` | `tests/tpreferences.nim` |  |
+| `LibraryTests.test_general_settings_persist_in_one_section_across_restarts` | `ported` | `tests/tpreferences.nim` |  |
 | `LibraryTests.test_scheduled_checks_run_only_when_idle_with_apps_and_enough_quota` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_quota_low_needs_a_known_low_unexpired_report` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_hiding_keeps_download_running_and_quit_can_cancel_safely` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
@@ -462,8 +514,8 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | `LibraryTests.test_destroyed_windows_stop_receiving_system_theme_changes` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_destroyed_window_cancels_pending_launch_status_check` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_settings_apply_immediately_and_persist` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_appearance_choices_switch_and_persist` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_retired_themes_and_unknown_values_are_migrated_on_read` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_appearance_choices_switch_and_persist` | `ported` | `tests/tpreferences.nim` |  |
+| `LibraryTests.test_retired_themes_and_unknown_values_are_migrated_on_read` | `ported` | `tests/tpreferences.nim` |  |
 | `LibraryTests.test_retired_theme_applies_and_shows_migrated_values` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_accent_swatches_apply_immediately_and_persist` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_system_appearance_follows_the_desktop_scheme` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
@@ -514,9 +566,9 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | `LibraryTests.test_legacy_section_numbers_still_open_the_matching_section` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_footer_version_opens_about_and_settings_sections_are_accessible` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_github_status_shows_in_the_sidebar_without_network_requests` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_row_chip_describes_the_release_and_beta_waits_for_stable` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_row_chip_describes_the_release_and_beta_waits_for_stable` | `ported` | `tests/tappstatus.nim` |  |
 | `LibraryTests.test_preview_update_row_shows_the_update_and_installed_version` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_preview_only_installation_waits_after_disabling_previews` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
+| `LibraryTests.test_preview_only_installation_waits_after_disabling_previews` | `ported` | `tests/tappstatus.nim` |  |
 | `LibraryTests.test_scan_keeps_newer_channel_information_when_catalog_timestamp_is_equal` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 | `LibraryTests.test_close_to_tray_setting_can_be_disabled` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
 
@@ -558,38 +610,38 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | `IconTests.test_what_counts_as_a_strong_candidate` | `ported` | `tests/ticons.nim` |  |
 | `IconTests.test_the_search_reports_what_it_is_doing_so_a_slow_one_does_not_look_frozen` | `ported` | `tests/ticons.nim` |  |
 | `IconTests.test_the_walk_is_capped_in_pages_and_time_and_survives_page_failures` | `ported` | `tests/ticons.nim` |  |
-| `IconTests.test_saved_icon_survives_restart_and_failed_replacement` | `ported` | `tests/tlibrary.nim` |  |
-| `IconTests.test_unknown_and_symlinked_icon_locations_are_preserved` | `ported` | `tests/tlibrary.nim` |  |
+| `IconTests.test_saved_icon_survives_restart_and_failed_replacement` | `ported` | `tests/tlibshortcuts.nim` |  |
+| `IconTests.test_unknown_and_symlinked_icon_locations_are_preserved` | `ported` | `tests/tlibshortcuts.nim` |  |
 
 ### `test_install_commands.py` (27 tests)
 
 | Test Case | Status | Nim Test File(s) | Notes |
 | --- | --- | --- | --- |
-| `PlaceholderAndEnvironmentTests.test_file_placeholder_replaces_inside_arguments` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `PlaceholderAndEnvironmentTests.test_the_staged_file_is_executable_for_the_before_command` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `PlaceholderAndEnvironmentTests.test_path_is_appended_when_there_is_no_placeholder` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `PlaceholderAndEnvironmentTests.test_a_program_under_home_is_expanded` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `PlaceholderAndEnvironmentTests.test_environment_is_set_and_appimage_variables_are_removed` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `PlaceholderAndEnvironmentTests.test_first_install_has_an_empty_old_version` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `PlaceholderAndEnvironmentTests.test_empty_commands_start_nothing` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `PlaceholderAndEnvironmentTests.test_rollback_runs_no_command` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `PlaceholderAndEnvironmentTests.test_a_version_that_is_already_active_runs_no_command` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `BeforeFailureTests.test_a_failed_before_command_keeps_the_old_version_and_leaves_no_stage` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `BeforeFailureTests.test_a_failed_first_install_leaves_nothing_and_records_nothing` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `BeforeFailureTests.test_a_command_that_cannot_start_fails_the_install` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `BeforeFailureTests.test_failure_on_a_reused_file_keeps_the_record` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `BeforeFailureTests.test_add_file_failure_leaves_nothing_behind` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `BeforeFailureTests.test_replace_file_failure_keeps_the_current_file` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `AfterCommandTests.test_a_failed_after_command_warns_and_keeps_the_install` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `AfterCommandTests.test_a_good_after_command_adds_no_warning` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `AfterCommandTests.test_add_and_replace_report_after_command_warnings` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `AfterCommandTests.test_cancel_during_the_after_command_is_a_warning` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `RunningTests.test_cancel_kills_the_whole_process_group` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `RunningTests.test_a_before_command_that_runs_too_long_fails_the_install` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `RunningTests.test_an_after_command_that_runs_too_long_is_a_warning` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `RunningTests.test_the_last_line_of_long_output_is_kept` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `RunningTests.test_progress_names_the_commands` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
-| `CommandProblemTests.test_each_command_problem_is_explained` | `ported` | `tests/thooks.nim`, `tests/tlibrary.nim` |  |
+| `PlaceholderAndEnvironmentTests.test_file_placeholder_replaces_inside_arguments` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `PlaceholderAndEnvironmentTests.test_the_staged_file_is_executable_for_the_before_command` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `PlaceholderAndEnvironmentTests.test_path_is_appended_when_there_is_no_placeholder` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `PlaceholderAndEnvironmentTests.test_a_program_under_home_is_expanded` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `PlaceholderAndEnvironmentTests.test_environment_is_set_and_appimage_variables_are_removed` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `PlaceholderAndEnvironmentTests.test_first_install_has_an_empty_old_version` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `PlaceholderAndEnvironmentTests.test_empty_commands_start_nothing` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `PlaceholderAndEnvironmentTests.test_rollback_runs_no_command` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `PlaceholderAndEnvironmentTests.test_a_version_that_is_already_active_runs_no_command` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `BeforeFailureTests.test_a_failed_before_command_keeps_the_old_version_and_leaves_no_stage` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `BeforeFailureTests.test_a_failed_first_install_leaves_nothing_and_records_nothing` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `BeforeFailureTests.test_a_command_that_cannot_start_fails_the_install` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `BeforeFailureTests.test_failure_on_a_reused_file_keeps_the_record` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `BeforeFailureTests.test_add_file_failure_leaves_nothing_behind` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `BeforeFailureTests.test_replace_file_failure_keeps_the_current_file` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `AfterCommandTests.test_a_failed_after_command_warns_and_keeps_the_install` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `AfterCommandTests.test_a_good_after_command_adds_no_warning` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `AfterCommandTests.test_add_and_replace_report_after_command_warnings` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `AfterCommandTests.test_cancel_during_the_after_command_is_a_warning` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `RunningTests.test_cancel_kills_the_whole_process_group` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `RunningTests.test_a_before_command_that_runs_too_long_fails_the_install` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `RunningTests.test_an_after_command_that_runs_too_long_is_a_warning` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `RunningTests.test_the_last_line_of_long_output_is_kept` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `RunningTests.test_progress_names_the_commands` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
+| `CommandProblemTests.test_each_command_problem_is_explained` | `ported` | `tests/thooks.nim`, `tests/tlibcommands.nim` |  |
 | `WindowTests.test_an_after_install_warning_reaches_the_footer_and_a_dialog` | `deferred` | — | PySide6 install command UI dialogs (Phase 2/3 GUI) |
 | `WindowTests.test_update_all_continues_after_a_before_failure_on_one_app` | `deferred` | — | PySide6 install command UI dialogs (Phase 2/3 GUI) |
 
@@ -630,112 +682,112 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | `OptionParsingTests.test_unbalanced_quotes_and_control_characters_are_refused` | `ported` | `tests/tlaunchoptions.nim` |  |
 | `OptionParsingTests.test_environment_pairs_are_validated` | `ported` | `tests/tlaunchoptions.nim` |  |
 | `OptionParsingTests.test_formatting_round_trips` | `ported` | `tests/tlaunchoptions.nim` |  |
-| `LaunchOptionsTests.test_options_persist_per_app_and_clear_cleanly` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibrary.nim` |  |
-| `LaunchOptionsTests.test_a_corrupt_file_is_preserved_and_reported` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibrary.nim` |  |
-| `LaunchOptionsTests.test_launch_adds_arguments_and_environment` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibrary.nim` |  |
-| `LaunchOptionsTests.test_launch_without_options_is_unchanged` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibrary.nim` |  |
-| `LaunchOptionsTests.test_saving_rewrites_an_existing_shortcut_and_never_creates_one` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibrary.nim` |  |
-| `LaunchOptionsTests.test_saving_leaves_a_foreign_entry_alone_and_reports_nothing_lost` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibrary.nim` |  |
-| `LaunchOptionsTests.test_removing_a_repository_forgets_its_options` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibrary.nim` |  |
-| `LaunchOptionsTests.test_the_desktop_database_refresh_can_be_left_to_the_caller` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibrary.nim` |  |
-| `LaunchOptionsTests.test_options_are_not_part_of_a_catalog_export` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibrary.nim` |  |
-| `MenuMetadataTests.test_install_writes_the_apps_own_details` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `MenuMetadataTests.test_without_details_the_entry_is_a_working_utility_entry` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `MenuMetadataTests.test_failed_activation_keeps_the_cache_of_the_active_version` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `MenuMetadataTests.test_rollback_reads_the_previous_version` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `MenuMetadataTests.test_cached_details_do_not_apply_to_a_changed_file` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `MenuMetadataTests.test_repair_reads_the_details_when_none_are_saved` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `MenuMetadataTests.test_tampered_cache_values_are_sanitised_again` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `MenuMetadataTests.test_uninstall_removes_the_cache` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `MenuMetadataTests.test_the_desktop_database_is_refreshed_after_changes_when_available` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `StartupRefreshTests.test_old_entries_are_upgraded_once_and_missing_ones_stay_missing` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `StartupRefreshTests.test_the_menu_is_scanned_once_for_the_whole_refresh` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `StartupRefreshTests.test_an_undecodable_foreign_entry_is_skipped` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `StartupRefreshTests.test_entries_from_the_previous_marker_gain_the_launcher_bypass` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `StartupRefreshTests.test_foreign_and_symlinked_entries_are_not_touched` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `StartupRefreshTests.test_unmanaged_and_uninstalled_apps_are_skipped` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `StartupRefreshTests.test_a_cancelled_refresh_stops_before_the_next_app` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
+| `LaunchOptionsTests.test_options_persist_per_app_and_clear_cleanly` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibshortcuts.nim` |  |
+| `LaunchOptionsTests.test_a_corrupt_file_is_preserved_and_reported` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibshortcuts.nim` |  |
+| `LaunchOptionsTests.test_launch_adds_arguments_and_environment` | `ported` | `tests/tlaunchoptions.nim`, `tests/tliblaunch.nim` |  |
+| `LaunchOptionsTests.test_launch_without_options_is_unchanged` | `ported` | `tests/tlaunchoptions.nim`, `tests/tliblaunch.nim` |  |
+| `LaunchOptionsTests.test_saving_rewrites_an_existing_shortcut_and_never_creates_one` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibshortcuts.nim` |  |
+| `LaunchOptionsTests.test_saving_leaves_a_foreign_entry_alone_and_reports_nothing_lost` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibshortcuts.nim` |  |
+| `LaunchOptionsTests.test_removing_a_repository_forgets_its_options` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibshortcuts.nim` |  |
+| `LaunchOptionsTests.test_the_desktop_database_refresh_can_be_left_to_the_caller` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibshortcuts.nim` |  |
+| `LaunchOptionsTests.test_options_are_not_part_of_a_catalog_export` | `ported` | `tests/tlaunchoptions.nim`, `tests/tlibshortcuts.nim` |  |
+| `MenuMetadataTests.test_install_writes_the_apps_own_details` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `MenuMetadataTests.test_without_details_the_entry_is_a_working_utility_entry` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `MenuMetadataTests.test_failed_activation_keeps_the_cache_of_the_active_version` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `MenuMetadataTests.test_rollback_reads_the_previous_version` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `MenuMetadataTests.test_cached_details_do_not_apply_to_a_changed_file` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `MenuMetadataTests.test_repair_reads_the_details_when_none_are_saved` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `MenuMetadataTests.test_tampered_cache_values_are_sanitised_again` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `MenuMetadataTests.test_uninstall_removes_the_cache` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `MenuMetadataTests.test_the_desktop_database_is_refreshed_after_changes_when_available` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `StartupRefreshTests.test_old_entries_are_upgraded_once_and_missing_ones_stay_missing` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `StartupRefreshTests.test_the_menu_is_scanned_once_for_the_whole_refresh` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `StartupRefreshTests.test_an_undecodable_foreign_entry_is_skipped` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `StartupRefreshTests.test_entries_from_the_previous_marker_gain_the_launcher_bypass` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `StartupRefreshTests.test_foreign_and_symlinked_entries_are_not_touched` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `StartupRefreshTests.test_unmanaged_and_uninstalled_apps_are_skipped` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `StartupRefreshTests.test_a_cancelled_refresh_stops_before_the_next_app` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
 
 ### `test_library.py` (83 tests)
 
 | Test Case | Status | Nim Test File(s) | Notes |
 | --- | --- | --- | --- |
-| `LibraryTests.test_update_hold_round_trip_is_lazy_and_cleared_on_uninstall` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_unmanaged_installs_cannot_be_held` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_corrupt_update_holds_are_preserved_and_block_changes` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_unregistered_appimages_are_not_part_of_the_library` | `ported` | `tests/tappimage.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_legacy_external_link_is_ignored_and_does_not_block_own_install` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_rejects_invalid_or_wrong_architecture_appimages` | `ported` | `tests/tappimage.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_unlabelled_appimage_with_wrong_cpu_cannot_replace_installed_version` | `ported` | `tests/tappimage.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_install_update_rollback_forward_and_remove_keep_user_files` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_reinstalling_when_active_file_is_missing_keeps_the_previous_copy` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_portable_folders_follow_updates_and_roll_back` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_portable_folders_are_never_overwritten_and_apps_without_them_are_unaffected` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_a_running_portable_app_is_not_downloaded_for_or_moved` | `ported` | `tests/tprocesses.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_running_previous_copy_stays_tracked_until_closed` | `ported` | `tests/tprocesses.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_uninstall_says_where_portable_data_was_kept` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_a_failed_save_puts_the_portable_folders_back` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_bad_checksum_and_cancellation_keep_current_installation` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_state_write_failure_keeps_old_active_version` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_corrupt_state_is_preserved_and_blocks_mutation` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_failed_uninstall_restores_both_versions_and_shortcut` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_uninstall_preserves_recovery_files_if_restoration_or_cleanup_fails` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_force_close_stops_every_process_of_the_app_and_nothing_else` | `ported` | `tests/tprocesses.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_this_system_can_hold_processes` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_force_close_needs_an_app_folder_appglider_made` | `ported` | `tests/tprocesses.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_actions_blocked_by_a_running_app_name_it` | `ported` | `tests/tprocesses.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_ownership_and_running_checks_protect_installed_files` | `ported` | `tests/tprocesses.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_install_refuses_unowned_folder_and_directory_symlink` | `ported` | `tests/tappimage.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_install_refuses_a_name_the_library_could_not_manage_later` | `ported` | `tests/tappimage.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_failed_download_does_not_trust_an_incomplete_file` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_launch_uses_exact_argv_and_clears_bundled_environment` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_missing_ownership_marker_gives_a_clear_error_and_removes_nothing` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_cancelled_install_leaves_no_empty_version_folder` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_stale_download_files_are_cleaned_but_recent_ones_and_others_stay` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_cleanup_stale_sweeps_crash_leftovers_and_restores_interrupted_uninstall` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_uninstall_removes_empty_app_folder_but_keeps_unexpected_files` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_appimagelauncher_folder_comes_from_its_settings_once_it_is_found` | `ported` | `tests/tappimage.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_nixos_without_appimage_support_explains_the_setting_instead_of_failing` | `ported` | `tests/tappimage.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_oversized_launch_log_is_rotated` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_launching_a_running_app_leaves_its_oversized_log_alone` | `ported` | `tests/tprocesses.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_terminal_apps_launch_through_the_desktop` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_other_changes_succeed_while_a_download_is_in_progress` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_install_aborts_if_the_library_changed_during_the_download` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_catalog_is_cached_but_picks_up_edits_and_keeps_reporting_corruption` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_install_needs_free_space_for_the_download` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_existing_files_are_hashed_outside_the_lock_and_rechecked_cheaply` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_an_existing_file_with_another_checksum_is_kept` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_an_existing_file_changed_after_hashing_is_not_activated` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_lock_waits_briefly_then_reports_another_launcher` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_taking_the_lock_again_in_one_thread_fails_at_once` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_launch_smoke_with_harmless_native_executable` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_launch_refuses_legacy_external_link` | `ported` | `tests/tappimage.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_menu_name_is_plain_without_a_clash` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_menu_name_gets_suffix_for_user_and_system_clashes` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_menu_name_ignores_hidden_and_appglider_entries` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_menu_name_ignores_system_entry_hidden_by_user_copy` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_name_refresh_keeps_foreign_files_and_actions` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_menu_shortcut_tracks_active_version_without_duplicates` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_launcher_shortcut_is_stable_and_preserves_foreign_entries` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_unrecognised_entries_are_preserved_until_explicitly_discarded` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_malformed_entries_still_fail_without_rewriting_the_file` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_finished_processes_are_reaped` | `ported` | `tests/tlibrary.nim` |  |
-| `LibraryTests.test_refresh_keeps_a_working_shortcut_unless_a_newer_image_takes_over` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_entries_from_older_versions_gain_the_appimagelauncher_bypass` | `ported` | `tests/tappimage.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_refresh_replaces_a_stale_icon_copy_without_rewriting_the_shortcut` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_autostart_enable_writes_a_marked_tray_entry_and_disable_removes_it` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_autostart_leaves_foreign_files_and_symlinks_alone` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_autostart_refresh_repairs_a_moved_command_but_never_creates_the_entry` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_autostart_refresh_keeps_a_working_entry_for_dev_runs_and_older_images` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_refresh_still_refuses_foreign_shortcuts` | `ported` | `tests/tappimage.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_packaged_shortcut_accepts_image_path_with_spaces` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_failed_shortcut_write_preserves_the_previous_entry` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_shortcut_commands_quote_special_characters_and_reject_control_characters` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_reopen_preserves_library_and_shortcut_ownership` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_shortcut_repair_and_uninstall_preserve_other_shortcuts` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_uninstall_removes_only_own_menu_entries_that_launch_the_removed_appimage` | `ported` | `tests/tappimage.nim`, `tests/tlibrary.nim` |  |
-| `LibraryTests.test_shortcut_repair_preserves_existing_and_dangling_symlink_targets` | `ported` | `tests/tshortcuts.nim`, `tests/tlibrary.nim` |  |
-| `PreviousCopyTests.test_the_kept_copy_is_described_by_version_and_size_or_not_at_all` | `ported` | `tests/tlibrary.nim` |  |
+| `LibraryTests.test_update_hold_round_trip_is_lazy_and_cleared_on_uninstall` | `ported` | `tests/tlibcatalog.nim` |  |
+| `LibraryTests.test_unmanaged_installs_cannot_be_held` | `ported` | `tests/tlibcatalog.nim` |  |
+| `LibraryTests.test_corrupt_update_holds_are_preserved_and_block_changes` | `ported` | `tests/tlibcatalog.nim` |  |
+| `LibraryTests.test_unregistered_appimages_are_not_part_of_the_library` | `ported` | `tests/tappimage.nim`, `tests/tlibregistry.nim` |  |
+| `LibraryTests.test_legacy_external_link_is_ignored_and_does_not_block_own_install` | `ported` | `tests/tlibregistry.nim` |  |
+| `LibraryTests.test_rejects_invalid_or_wrong_architecture_appimages` | `ported` | `tests/tappimage.nim`, `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_unlabelled_appimage_with_wrong_cpu_cannot_replace_installed_version` | `ported` | `tests/tappimage.nim`, `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_install_update_rollback_forward_and_remove_keep_user_files` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_reinstalling_when_active_file_is_missing_keeps_the_previous_copy` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_portable_folders_follow_updates_and_roll_back` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_portable_folders_are_never_overwritten_and_apps_without_them_are_unaffected` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_a_running_portable_app_is_not_downloaded_for_or_moved` | `ported` | `tests/tprocesses.nim`, `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_running_previous_copy_stays_tracked_until_closed` | `ported` | `tests/tprocesses.nim`, `tests/tlibsweep.nim` |  |
+| `LibraryTests.test_uninstall_says_where_portable_data_was_kept` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_a_failed_save_puts_the_portable_folders_back` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_bad_checksum_and_cancellation_keep_current_installation` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_state_write_failure_keeps_old_active_version` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_corrupt_state_is_preserved_and_blocks_mutation` | `ported` | `tests/tlibregistry.nim` |  |
+| `LibraryTests.test_failed_uninstall_restores_both_versions_and_shortcut` | `ported` | `tests/tshortcuts.nim`, `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_uninstall_preserves_recovery_files_if_restoration_or_cleanup_fails` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_force_close_stops_every_process_of_the_app_and_nothing_else` | `ported` | `tests/tprocesses.nim`, `tests/tliblaunch.nim` |  |
+| `LibraryTests.test_this_system_can_hold_processes` | `ported` | `tests/tliblaunch.nim` |  |
+| `LibraryTests.test_force_close_needs_an_app_folder_appglider_made` | `ported` | `tests/tprocesses.nim`, `tests/tliblaunch.nim` |  |
+| `LibraryTests.test_actions_blocked_by_a_running_app_name_it` | `ported` | `tests/tprocesses.nim`, `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_ownership_and_running_checks_protect_installed_files` | `ported` | `tests/tprocesses.nim`, `tests/tlibregistry.nim` |  |
+| `LibraryTests.test_install_refuses_unowned_folder_and_directory_symlink` | `ported` | `tests/tappimage.nim`, `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_install_refuses_a_name_the_library_could_not_manage_later` | `ported` | `tests/tappimage.nim`, `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_failed_download_does_not_trust_an_incomplete_file` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_launch_uses_exact_argv_and_clears_bundled_environment` | `ported` | `tests/tliblaunch.nim` |  |
+| `LibraryTests.test_missing_ownership_marker_gives_a_clear_error_and_removes_nothing` | `ported` | `tests/tlibregistry.nim` |  |
+| `LibraryTests.test_cancelled_install_leaves_no_empty_version_folder` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_stale_download_files_are_cleaned_but_recent_ones_and_others_stay` | `ported` | `tests/tlibsweep.nim` |  |
+| `LibraryTests.test_cleanup_stale_sweeps_crash_leftovers_and_restores_interrupted_uninstall` | `ported` | `tests/tlibsweep.nim` |  |
+| `LibraryTests.test_uninstall_removes_empty_app_folder_but_keeps_unexpected_files` | `ported` | `tests/tlibsweep.nim` |  |
+| `LibraryTests.test_appimagelauncher_folder_comes_from_its_settings_once_it_is_found` | `ported` | `tests/tappimage.nim` |  |
+| `LibraryTests.test_nixos_without_appimage_support_explains_the_setting_instead_of_failing` | `ported` | `tests/tappimage.nim`, `tests/tliblaunch.nim` |  |
+| `LibraryTests.test_oversized_launch_log_is_rotated` | `ported` | `tests/tliblaunch.nim` |  |
+| `LibraryTests.test_launching_a_running_app_leaves_its_oversized_log_alone` | `ported` | `tests/tprocesses.nim`, `tests/tliblaunch.nim` |  |
+| `LibraryTests.test_terminal_apps_launch_through_the_desktop` | `ported` | `tests/tshortcuts.nim`, `tests/tliblaunch.nim` |  |
+| `LibraryTests.test_other_changes_succeed_while_a_download_is_in_progress` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_install_aborts_if_the_library_changed_during_the_download` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_catalog_is_cached_but_picks_up_edits_and_keeps_reporting_corruption` | `ported` | `tests/tlibcatalog.nim` |  |
+| `LibraryTests.test_install_needs_free_space_for_the_download` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_existing_files_are_hashed_outside_the_lock_and_rechecked_cheaply` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_an_existing_file_with_another_checksum_is_kept` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_an_existing_file_changed_after_hashing_is_not_activated` | `ported` | `tests/tlibinstall.nim` |  |
+| `LibraryTests.test_lock_waits_briefly_then_reports_another_launcher` | `ported` | `tests/tshortcuts.nim`, `tests/tlibregistry.nim` |  |
+| `LibraryTests.test_taking_the_lock_again_in_one_thread_fails_at_once` | `ported` | `tests/tlibregistry.nim` |  |
+| `LibraryTests.test_launch_smoke_with_harmless_native_executable` | `ported` | `tests/tliblaunch.nim` |  |
+| `LibraryTests.test_launch_refuses_legacy_external_link` | `ported` | `tests/tappimage.nim`, `tests/tliblaunch.nim` |  |
+| `LibraryTests.test_menu_name_is_plain_without_a_clash` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `LibraryTests.test_menu_name_gets_suffix_for_user_and_system_clashes` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `LibraryTests.test_menu_name_ignores_hidden_and_appglider_entries` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `LibraryTests.test_menu_name_ignores_system_entry_hidden_by_user_copy` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `LibraryTests.test_name_refresh_keeps_foreign_files_and_actions` | `ported` | `tests/tlibshortcuts.nim` |  |
+| `LibraryTests.test_menu_shortcut_tracks_active_version_without_duplicates` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `LibraryTests.test_launcher_shortcut_is_stable_and_preserves_foreign_entries` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `LibraryTests.test_unrecognised_entries_are_preserved_until_explicitly_discarded` | `ported` | `tests/tlibregistry.nim` |  |
+| `LibraryTests.test_malformed_entries_still_fail_without_rewriting_the_file` | `ported` | `tests/tlibregistry.nim` |  |
+| `LibraryTests.test_finished_processes_are_reaped` | `ported` | `tests/tliblaunch.nim` |  |
+| `LibraryTests.test_refresh_keeps_a_working_shortcut_unless_a_newer_image_takes_over` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `LibraryTests.test_entries_from_older_versions_gain_the_appimagelauncher_bypass` | `ported` | `tests/tappimage.nim`, `tests/tlibshortcuts.nim` |  |
+| `LibraryTests.test_refresh_replaces_a_stale_icon_copy_without_rewriting_the_shortcut` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `LibraryTests.test_autostart_enable_writes_a_marked_tray_entry_and_disable_removes_it` | `ported` | `tests/tshortcuts.nim` |  |
+| `LibraryTests.test_autostart_leaves_foreign_files_and_symlinks_alone` | `ported` | `tests/tshortcuts.nim` |  |
+| `LibraryTests.test_autostart_refresh_repairs_a_moved_command_but_never_creates_the_entry` | `ported` | `tests/tshortcuts.nim` |  |
+| `LibraryTests.test_autostart_refresh_keeps_a_working_entry_for_dev_runs_and_older_images` | `ported` | `tests/tshortcuts.nim` |  |
+| `LibraryTests.test_refresh_still_refuses_foreign_shortcuts` | `ported` | `tests/tappimage.nim`, `tests/tshortcuts.nim` |  |
+| `LibraryTests.test_packaged_shortcut_accepts_image_path_with_spaces` | `ported` | `tests/tshortcuts.nim` |  |
+| `LibraryTests.test_failed_shortcut_write_preserves_the_previous_entry` | `ported` | `tests/tshortcuts.nim` |  |
+| `LibraryTests.test_shortcut_commands_quote_special_characters_and_reject_control_characters` | `ported` | `tests/tshortcuts.nim` |  |
+| `LibraryTests.test_reopen_preserves_library_and_shortcut_ownership` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `LibraryTests.test_shortcut_repair_and_uninstall_preserve_other_shortcuts` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `LibraryTests.test_uninstall_removes_only_own_menu_entries_that_launch_the_removed_appimage` | `ported` | `tests/tappimage.nim`, `tests/tlibshortcuts.nim` |  |
+| `LibraryTests.test_shortcut_repair_preserves_existing_and_dangling_symlink_targets` | `ported` | `tests/tshortcuts.nim`, `tests/tlibshortcuts.nim` |  |
+| `PreviousCopyTests.test_the_kept_copy_is_described_by_version_and_size_or_not_at_all` | `ported` | `tests/tlibregistry.nim` |  |
 | `ReleaseTests.test_selects_only_correct_architecture_and_repository` | `ported` | `tests/tversions.nim`, `tests/tassets.nim` |  |
 | `ReleaseTests.test_checksum_fallback_matches_filename_not_another_asset` | `ported` | `tests/tversions.nim`, `tests/tassets.nim` |  |
 | `ReleaseTests.test_rejects_prereleases_unsafe_tags_and_bad_size` | `ported` | `tests/tversions.nim`, `tests/tassets.nim` |  |
@@ -776,7 +828,7 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | `ReplaceTests.test_replace_with_the_same_file_or_an_unknown_version` | `ported` | `tests/tmanual.nim` |  |
 | `ReplaceTests.test_replace_while_portable_data_would_move_needs_the_app_closed` | `ported` | `tests/tmanual.nim` |  |
 | `ReplaceTests.test_replace_when_active_file_is_missing_keeps_the_previous_copy` | `ported` | `tests/tmanual.nim` |  |
-| `StatusTests.test_manual_chip_and_mode` | `ported` | `tests/tmanual.nim`, `tests/tlibrary.nim` |  |
+| `StatusTests.test_manual_chip_and_mode` | `ported` | `tests/tmanual.nim`, `tests/tappstatus.nim` |  |
 | `ManualGuiTests.test_add_page_file_section_fills_details_and_adds` | `deferred` | — | PySide6 manual app UI flows (Phase 2/3 GUI) |
 | `ManualGuiTests.test_adding_a_file_still_reports_when_the_page_was_left` | `deferred` | — | PySide6 manual app UI flows (Phase 2/3 GUI) |
 | `ManualGuiTests.test_other_actions_wait_while_a_file_is_copied` | `deferred` | — | PySide6 manual app UI flows (Phase 2/3 GUI) |
@@ -804,10 +856,10 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | `PlaceTests.test_symlinks_and_non_files_are_refused` | `ported` | `tests/tplace.nim` |  |
 | `PlaceTests.test_a_failed_check_leaves_nothing_behind` | `ported` | `tests/tplace.nim` |  |
 | `PlaceTests.test_too_little_space_is_refused` | `ported` | `tests/tplace.nim` |  |
-| `OwnRepositoryTests.test_the_library_refuses_it_in_any_case` | `ported` | `tests/tlibrary.nim`, `tests/tmoves.nim` |  |
-| `OwnRepositoryTests.test_a_catalog_import_skips_it` | `ported` | `tests/tlibrary.nim`, `tests/tmoves.nim` |  |
+| `OwnRepositoryTests.test_the_library_refuses_it_in_any_case` | `ported` | `tests/tmoves.nim` |  |
+| `OwnRepositoryTests.test_a_catalog_import_skips_it` | `ported` | `tests/tmoves.nim` |  |
 | `OwnRepositoryTests.test_the_add_page_says_why_before_any_lookup` | `deferred` | — | PySide6 Add page validation message (Phase 2/3 GUI) |
-| `OwnRepositoryTests.test_a_repository_that_moved_to_it_is_refused_too` | `ported` | `tests/tlibrary.nim`, `tests/tmoves.nim` |  |
+| `OwnRepositoryTests.test_a_repository_that_moved_to_it_is_refused_too` | `ported` | `tests/tmoves.nim` |  |
 | `MoveSelfTests.test_the_action_shows_only_for_a_packaged_image_outside_the_folder` | `deferred` | — | PySide6 move-self Settings action and confirmation dialog (Phase 2/3 GUI) |
 | `MoveSelfTests.test_changing_the_folder_updates_the_action` | `deferred` | — | PySide6 move-self Settings action and confirmation dialog (Phase 2/3 GUI) |
 | `MoveSelfTests.test_moving_applies_a_typed_folder_before_checking_move_source` | `deferred` | — | PySide6 move-self Settings action and confirmation dialog (Phase 2/3 GUI) |
@@ -866,21 +918,21 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 
 | Test Case | Status | Nim Test File(s) | Notes |
 | --- | --- | --- | --- |
-| `PrereleaseTests.test_semantic_prerelease_ordering_and_build_metadata` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_dated_prereleases_order_by_date_when_the_label_is_renamed` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_stable_default_and_opted_in_selection` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_only_prereleases_explains_opt_in_and_never_accepts_drafts` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_latest_badge_uses_designated_release_not_every_stable_version` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_release_list_scan_is_bounded` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_api_and_public_prerelease_selection_agree` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_public_only_prereleases_and_quota_fallback` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_public_listing_reads_additional_pages_and_requires_owned_release_links` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_build_metadata_is_supported_and_installation_enforces_opt_in` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_prefixed_short_versions_install_reopen_update_and_roll_back` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_channel_caches_are_separate_and_legacy_stable_cache_still_reads` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_preferences_for_builtin_and_custom_apps_preserve_existing_files` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_bad_preferences_are_preserved_and_rejected` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
-| `PrereleaseTests.test_install_stable_after_beta_rollback_flags_and_no_silent_downgrade` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibrary.nim` |  |
+| `PrereleaseTests.test_semantic_prerelease_ordering_and_build_metadata` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_dated_prereleases_order_by_date_when_the_label_is_renamed` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_stable_default_and_opted_in_selection` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_only_prereleases_explains_opt_in_and_never_accepts_drafts` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_latest_badge_uses_designated_release_not_every_stable_version` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_release_list_scan_is_bounded` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_api_and_public_prerelease_selection_agree` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_public_only_prereleases_and_quota_fallback` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_public_listing_reads_additional_pages_and_requires_owned_release_links` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_build_metadata_is_supported_and_installation_enforces_opt_in` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_prefixed_short_versions_install_reopen_update_and_roll_back` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_channel_caches_are_separate_and_legacy_stable_cache_still_reads` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_preferences_for_builtin_and_custom_apps_preserve_existing_files` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_bad_preferences_are_preserved_and_rejected` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
+| `PrereleaseTests.test_install_stable_after_beta_rollback_flags_and_no_silent_downgrade` | `ported` | `tests/tassets.nim`, `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tlibcatalog.nim` |  |
 
 ### `test_release_info.py` (42 tests)
 
@@ -971,19 +1023,19 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 
 | Test Case | Status | Nim Test File(s) | Notes |
 | --- | --- | --- | --- |
-| `CatalogTests.test_repository_addresses_are_normalized_and_ids_do_not_collide` | `ported` | `tests/tcatalog.nim`, `tests/tlibrary.nim` |  |
-| `CatalogTests.test_addresses_as_people_copy_them_are_accepted` | `ported` | `tests/tcatalog.nim`, `tests/tlibrary.nim` |  |
-| `CatalogTests.test_invalid_sources_names_and_path_traversal_are_rejected` | `ported` | `tests/tcatalog.nim`, `tests/tlibrary.nim` |  |
-| `CatalogTests.test_catalog_persists_without_altering_the_library` | `ported` | `tests/tcatalog.nim`, `tests/tlibrary.nim` |  |
-| `CatalogTests.test_known_repositories_keep_their_established_ids_and_icons` | `ported` | `tests/tcatalog.nim`, `tests/tlibrary.nim` |  |
-| `CatalogTests.test_duplicates_are_rejected_and_every_repository_can_be_removed` | `ported` | `tests/tcatalog.nim`, `tests/tlibrary.nim` |  |
-| `CatalogTests.test_removing_or_readding_a_repository_clears_a_stale_update_hold` | `ported` | `tests/tcatalog.nim`, `tests/tlibrary.nim` |  |
-| `CatalogTests.test_corrupt_catalog_is_preserved_and_blocks_mutations` | `ported` | `tests/tcatalog.nim`, `tests/tlibrary.nim` |  |
-| `CatalogTests.test_failed_catalog_save_keeps_original_file` | `ported` | `tests/tcatalog.nim`, `tests/tlibrary.nim` |  |
-| `CatalogTests.test_custom_install_update_rollback_restart_and_remove_preserve_ownership` | `ported` | `tests/tcatalog.nim`, `tests/tlibrary.nim` |  |
-| `CatalogTests.test_a_record_whose_file_was_moved_away_does_not_block_removal` | `ported` | `tests/tcatalog.nim`, `tests/tlibrary.nim` |  |
-| `CatalogTests.test_only_a_missing_copy_can_be_forgotten` | `ported` | `tests/tcatalog.nim`, `tests/tlibrary.nim` |  |
-| `CatalogTests.test_custom_filename_matching_is_separate_from_storage_id` | `ported` | `tests/tcatalog.nim`, `tests/tlibrary.nim` |  |
+| `CatalogTests.test_repository_addresses_are_normalized_and_ids_do_not_collide` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
+| `CatalogTests.test_addresses_as_people_copy_them_are_accepted` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
+| `CatalogTests.test_invalid_sources_names_and_path_traversal_are_rejected` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
+| `CatalogTests.test_catalog_persists_without_altering_the_library` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
+| `CatalogTests.test_known_repositories_keep_their_established_ids_and_icons` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
+| `CatalogTests.test_duplicates_are_rejected_and_every_repository_can_be_removed` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
+| `CatalogTests.test_removing_or_readding_a_repository_clears_a_stale_update_hold` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
+| `CatalogTests.test_corrupt_catalog_is_preserved_and_blocks_mutations` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
+| `CatalogTests.test_failed_catalog_save_keeps_original_file` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
+| `CatalogTests.test_custom_install_update_rollback_restart_and_remove_preserve_ownership` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
+| `CatalogTests.test_a_record_whose_file_was_moved_away_does_not_block_removal` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
+| `CatalogTests.test_only_a_missing_copy_can_be_forgotten` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
+| `CatalogTests.test_custom_filename_matching_is_separate_from_storage_id` | `ported` | `tests/tcatalog.nim`, `tests/tlibcatalog.nim` |  |
 | `RepositoryGuiTests.test_import_previews_then_adds_and_cancel_adds_nothing` | `deferred` | — | PySide6 custom repository dialog and list UI (Phase 2/3 GUI) |
 | `RepositoryGuiTests.test_import_reports_unusable_files_without_changing_the_library` | `deferred` | — | PySide6 custom repository dialog and list UI (Phase 2/3 GUI) |
 | `RepositoryGuiTests.test_preview_with_nothing_new_cannot_be_accepted` | `deferred` | — | PySide6 custom repository dialog and list UI (Phase 2/3 GUI) |
