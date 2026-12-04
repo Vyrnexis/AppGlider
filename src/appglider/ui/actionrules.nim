@@ -8,7 +8,7 @@ import ../core/[cancel, catalog, preferences, qtini, textutil]
 import ../github/assets
 import ../install/[library, manual, records]
 import ../install/updateall
-import ./appstatus
+import ./[appstatus, checkrules]
 
 # ------------------------------------------------------------- error wording
 
@@ -264,7 +264,10 @@ proc forceClosedNote*(name: string, closed: bool): string =
 type
   UpdateSummary* = object
     ## What one Update all leaves to report; apps are named by id.
+    listed*: seq[string]  ## in the run, or left out of it until a build is chosen
     updated*: int
+    upToDate*: seq[string]  ## in the run, but nothing newer was there
+    arrived*: seq[string]  ## their update turned up while the run went on
     errors*: seq[tuple[id, text: string]]
     skipped*: seq[string]  ## running, so left alone
     choices*: seq[string]  ## need a build choice first
@@ -279,7 +282,8 @@ const
 
 proc summaryOf*(run: UpdateRun, chooseFirst: openArray[string]): UpdateSummary =
   ## `chooseFirst` are the apps left out of the run because their build is not chosen.
-  result = UpdateSummary(updated: run.updated.len, skipped: run.skippedRunning,
+  result = UpdateSummary(listed: run.listed & @chooseFirst, updated: run.updated.len,
+                         upToDate: run.upToDate, skipped: run.skippedRunning,
                          stopped: run.stopped, cancelled: run.cancelled)
   for id, text in run.errors: result.errors.add (id, text)
   for _, text in run.warnings: result.warnings.add text
@@ -288,20 +292,40 @@ proc summaryOf*(run: UpdateRun, chooseFirst: openArray[string]): UpdateSummary =
   for id in run.buildChoices.keys:
     if id notin result.choices: result.choices.add id
 
+proc noteArrivals*(summary: var UpdateSummary, rows: openArray[RowItem],
+                   inputs: Table[string, StatusInputs]) =
+  ## Adds the updates waiting now for apps the run did not list: those ready to install
+  ## as arrivals, those without a chosen build with the other build choices.
+  for row in updateAllTargets(rows, inputs):
+    if row.app.id notin summary.listed: summary.arrived.add row.app.id
+  for row in updateGroups(rows, inputs).choose:
+    if row.app.id notin summary.listed and row.app.id notin summary.choices:
+      summary.choices.add row.app.id
+
 proc updateAllMessage*(updated, failed: int, stopped = "",
                        skipped: openArray[string] = [], choices: openArray[string] = [],
-                       cancelled = false): string =
+                       cancelled = false, upToDate: openArray[string] = [],
+                       arrived: openArray[string] = []): string =
   ## The line after Update all: what was updated, what was left, and why.
   result =
     if updated > 0: "Updated " & $updated & (if updated == 1: " app." else: " apps.")
     else: "No apps were updated."
   if cancelled: result = "Cancelled. " & result
   if failed > 0: result.add " " & $failed & " could not be updated."
+  if upToDate.len == 1:
+    result.add " " & upToDate[0] & " was already up to date."
+  elif upToDate.len > 1:
+    result.add " Already up to date: " & upToDate.join(", ") & "."
   if skipped.len > 0:
     result.add " Skipped because running: " & skipped.join(", ") & ". Close " &
       (if skipped.len == 1: "it" else: "them") & " and press Update all again."
   if choices.len > 0:
     result.add " Needs a build choice: " & choices.join(", ") & "."
+  if arrived.len == 1:
+    result.add " " & arrived[0] & "'s update arrived meanwhile; press Update all again."
+  elif arrived.len > 1:
+    result.add " Updates arrived meanwhile: " & arrived.join(", ") &
+      "; press Update all again."
   if stopped.len > 0:
     result = stopped & " " & result
 
@@ -310,12 +334,14 @@ proc appName(apps: openArray[App], id: string): string =
     if app.id == id: return app.name
   id
 
+proc appNames(apps: openArray[App], ids: openArray[string]): seq[string] =
+  for id in ids: result.add appName(apps, id)
+
 proc summaryMessage*(summary: UpdateSummary, apps: openArray[App]): string =
-  var skipped, choices: seq[string]
-  for id in summary.skipped: skipped.add appName(apps, id)
-  for id in summary.choices: choices.add appName(apps, id)
-  updateAllMessage(summary.updated, summary.errors.len, summary.stopped, skipped, choices,
-                   summary.cancelled)
+  updateAllMessage(summary.updated, summary.errors.len, summary.stopped,
+                   appNames(apps, summary.skipped), appNames(apps, summary.choices),
+                   summary.cancelled, appNames(apps, summary.upToDate),
+                   appNames(apps, summary.arrived))
 
 proc withWarnings*(message: string, warnings: openArray[string]): string =
   ## `message`, followed by what the after-install commands reported.

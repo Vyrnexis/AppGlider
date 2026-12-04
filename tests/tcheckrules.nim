@@ -3,7 +3,7 @@
 ## banner/badge counts for build choices. Ported from Python's test_gui.py,
 ## test_self_update.py and test_window_ux.py without widgets.
 
-import std/[options, strutils, tables, times, unittest]
+import std/[options, sequtils, strutils, tables, times, unittest]
 import appglider/core/[catalog, preferences, qtini]
 import appglider/github/[assets, http, releaseinfo, status]
 import appglider/install/[records, selfupdate]
@@ -432,5 +432,29 @@ suite "updates banner and badge with build choices":
     check updatesBadgeCount(manyRows, manyInputs) == 6
     check updatesBannerText(manyReady, manyChoose, manyInputs) ==
       "6 updates ready. AppA v2.0.0, AppB v3.0.0, AppC v4.0.0, and 3 more."
+
+suite "the apps Update all works through":
+  test "they are the banner's installable ready updates, in list order":
+    var unmanaged = readyRow("loose", "Loose", "1.0.0", "2.0.0")
+    unmanaged[1].installed.get.managed = false
+    unmanaged[0].installed = unmanaged[1].installed
+    let (rows, inputs) = toInputs([
+      readyRow("b", "Beta", "1.0.0", "2.0.0"),
+      readyRow("same", "Same", "1.0.0", "1.0.0"),
+      unmanaged,
+      buildChoiceRow("pick", "Pick", "1.0.0", "1.1.0"),
+      readyRow("held", "Held", "1.0.0", "2.0.0", held = true),
+      readyRow("a", "Alpha", "1.0.0", "2.0.0"),
+    ])
+    check updateAllTargets(rows, inputs).mapIt(it.app.id) == @["b", "a"]
+    check updateAllTargets(rows, inputs) ==
+      updatableRows(updateGroups(rows, inputs).ready, inputs)
+
+  test "with no update waiting there is nothing to work through":
+    let (rows, inputs) = toInputs([
+      readyRow("a", "Alpha", "1.0.0", "1.0.0"),
+      readyRow("b", "Beta", "2.0.0", "2.0.0"),
+    ])
+    check updateAllTargets(rows, inputs).len == 0
 
 fake.stopFake()

@@ -7,7 +7,7 @@ import std/[options, os, sets, sequtils, strutils, tables, times, unittest]
 import appglider/core/[catalog, catalogfile, preferences, qtini]
 import appglider/github/[assets, http, releaseinfo, status]
 import appglider/install/[library, manual, place, records, selfupdate]
-import appglider/ui/[appstatus, notes, selfrules, viewlogic]
+import appglider/ui/[appstatus, checkrules, notes, selfrules, viewlogic]
 import ./[fakegithub, helpers, libfixture]
 
 var fake = startFake()
@@ -432,7 +432,7 @@ suite "holds and release checks":
     check (held.status.state, held.status.text) == ("held", "‖ Held · v1.1.0 out")
     check "Held at v1.0.0 · v1.1.0 available" in held.status.tooltip
     check "Resume updates" in menu(held)
-    check updateAllTargets([held]).len == 0
+    check updateAllTargets([held], {target.id: inputs}.toTable).len == 0
     target.holdUpdates = false
     let released = rowOf(target, inputs)
     check updatesCount([released]) == 1
@@ -766,7 +766,12 @@ suite "apps added from a file":
       check added.id in installed
       check refreshTargets(e.lib.apps, installed).len == 0
       let target = e.lib.apps.filterIt(it.id == added.id)[0]
-      check updateAllTargets([rowAfterScan(e, target)]).len == 0
+      # Even a saved answer offering something newer is not read for it.
+      let known = refreshedInputs(
+        StatusInputs(), target, some(installed[added.id]), none(Installed),
+        proc (): Option[ReleaseInfo] =
+          some(ReleaseInfo(stable: option(release("9.0.0")), checkedAt: epochTime())))
+      check updateAllTargets([rowOf(target, known)], {target.id: known}.toTable).len == 0
 
   test "the fallback note is shown and the read happens on add":
     let shown = pickedDetails("/tmp/Sketchpad-1.2.0-x86_64.AppImage",

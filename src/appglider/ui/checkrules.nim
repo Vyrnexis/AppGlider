@@ -272,6 +272,12 @@ proc updatableRows*(ready: openArray[RowItem],
         inputs.getOrDefault(row.app.id).release.isSome:
       result.add row
 
+proc updateAllTargets*(rows: openArray[RowItem],
+                       inputs: Table[string, StatusInputs]): seq[RowItem] =
+  ## The apps Update all works through, in list order: the banner's ready updates that it
+  ## can install, and no others.
+  updatableRows(updateGroups(rows, inputs).ready, inputs)
+
 proc updatesBannerActionLabel*(ready, choose: openArray[RowItem],
                                inputs: Table[string, StatusInputs]): string =
   ## Banner button text: "Update all" unless only build-choice updates are waiting.

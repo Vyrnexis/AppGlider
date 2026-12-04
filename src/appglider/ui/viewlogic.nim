@@ -331,18 +331,6 @@ proc refreshTargets*(apps: openArray[App],
     if not app.manual and app.id in installed:
       result.add app
 
-proc updateAllTargets*(rows: openArray[RowItem]): seq[RowItem] =
-  ## The rows Update all works through: those showing an update, or when none does,
-  ## every installed repository app that is not held.
-  for row in rows:
-    if row.installed.isSome and not row.app.manual and not row.app.holdUpdates and
-        row.status.mode == "update":
-      result.add row
-  if result.len == 0:
-    for row in rows:
-      if row.installed.isSome and not row.app.manual and not row.app.holdUpdates:
-        result.add row
-
 proc cachedReleaseFor*(inputs: StatusInputs, isUpdate: bool): Option[Release] =
   ## The known release an install or update may use without asking GitHub again, or none.
   if inputs.release.isSome:

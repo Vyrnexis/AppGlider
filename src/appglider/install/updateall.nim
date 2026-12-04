@@ -21,7 +21,9 @@ type
     errors*: OrderedTable[string, string]
     warnings*: OrderedTable[string, string]  ## an after-install command failed
     buildChoices*: OrderedTable[string, ref BuildChoiceRequired]
+    listed*: seq[string]  ## the apps the run was asked to bring up to date
     updated*: seq[string]  ## brought up to date
+    upToDate*: seq[string]  ## left alone: the latest release was not newer
     skippedRunning*: seq[string]
     stopped*: string  ## why it stopped early (offline, GitHub's allowance)
     cancelled*: bool
@@ -59,6 +61,7 @@ proc runUpdateAll*(ops: UpdateOps, apps: openArray[App],
         proc (message: string, done, total: int64) {.gcsafe.} =
           progress(name & " · " & message, done, total), found)
 
+  for app in apps: result.listed.add app.id
   for app in apps:
     if cancel.isCancelled:
       result.cancelled = true
@@ -71,6 +74,7 @@ proc runUpdateAll*(ops: UpdateOps, apps: openArray[App],
       let release = ops.following(app, proc (current: App): Release = update(current, found))
       releases[app.id] = release
       if release.newerThan(installed(app.id)): result.updated.add app.id
+      else: result.upToDate.add app.id
     except Cancelled:
       result.cancelled = true
       step(app.id, releases, errors)

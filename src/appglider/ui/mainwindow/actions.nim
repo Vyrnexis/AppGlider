@@ -301,11 +301,11 @@ proc startBuildProbe(win: MainWindow, app: App, isUpdate: bool) =
   win.startWork(job)
 
 proc startUpdateAll*(win: MainWindow) =
-  ## Runs `updateall.runUpdateAll` on a background thread for eligible installed apps.
+  ## Runs `updateall.runUpdateAll` on a background thread for the updates ready to install.
   if not win.prepareWorkSlot(): return
   var targets: seq[App]
   var versions = initTable[string, Option[string]]()
-  for row in updateAllTargets(win.allRows):
+  for row in updateAllTargets(win.allRows, win.statusMap):
     targets.add row.app
     versions[row.app.id] = row.installed.get.version
   if targets.len == 0:

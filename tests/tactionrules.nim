@@ -6,7 +6,7 @@
 
 import std/[options, os, posix, sequtils, sets, strutils, tables, unittest]
 import appglider/core/[cancel, catalog, preferences, qtini]
-import appglider/github/[assets, http]
+import appglider/github/[assets, http, releaseinfo]
 import appglider/install/[library, manual, records, updateall]
 import appglider/ui/[actionrules, appstatus, viewlogic]
 import ./[fakegithub, helpers, libfixture]
@@ -318,6 +318,64 @@ suite "update all":
     check updateAllMessage(1, 0, cancelled = true) == "Cancelled. Updated 1 app."
     check updateAllMessage(0, 0, choices = ["A", "B"]) ==
       "No apps were updated. Needs a build choice: A, B."
+
+  test "apps already up to date are named":
+    check updateAllMessage(1, 0, upToDate = ["T3Code"]) ==
+      "Updated 1 app. T3Code was already up to date."
+    check updateAllMessage(0, 0, upToDate = ["A", "B"]) ==
+      "No apps were updated. Already up to date: A, B."
+    var ops: UpdateOps
+    ops.following = proc (item: App, run: proc (item: App): Release {.closure.}): Release =
+      run(item)
+    ops.latest = proc (item: App, cancel: CancelToken): Release =
+      releaseFor(item, if item.id == "first": "1.1.0" else: "1.0.0", "payload")
+    ops.install = proc (item: App, release: Release, cancel: CancelToken, progress: Progress,
+                        warnings: var seq[string]) = discard
+    let versions = {"first": some("1.0.0"), "second": some("1.0.0")}.toTable
+    let run = runUpdateAll(ops, pair, versions, nil, noProgress, ignoreStep, describe)
+    check summaryMessage(summaryOf(run, []), pair) ==
+      "Updated 1 app. Second was already up to date."
+
+  test "an update that arrived during the run is named":
+    check updateAllMessage(1, 0, arrived = ["T3Code"]) ==
+      "Updated 1 app. T3Code's update arrived meanwhile; press Update all again."
+    check updateAllMessage(1, 0, arrived = ["A", "B"]) ==
+      "Updated 1 app. Updates arrived meanwhile: A, B; press Update all again."
+
+  test "only apps outside the run's list count as arriving during it":
+    let apps = @[example("ran", "Ran"), example("late", "Late"), example("pick", "Pick"),
+                 example("chosen", "Chosen"), example("current", "Current"),
+                 example("held", "Held")]
+    var rows: seq[RowItem]
+    var inputs: Table[string, StatusInputs]
+    for item in apps:
+      var target = item
+      target.holdUpdates = item.id == "held"
+      var known = StatusInputs(installed: installedAt("1.0.0"))
+      if item.id in ["pick", "chosen"]:
+        known.info = some(ReleaseInfo(checkedAt: 1000.0,
+          stable: some(ReleaseOption(version: "2.0.0", buildRequired: true))))
+      else:
+        known.release = found(target, if item.id == "current": "1.0.0" else: "2.0.0")
+      inputs[target.id] = known
+      rows.add RowItem(app: target, installed: known.installed, status: known.status(target))
+    var ops: UpdateOps
+    ops.following = proc (item: App, run: proc (item: App): Release {.closure.}): Release =
+      run(item)
+    ops.latest = proc (item: App, cancel: CancelToken): Release =
+      releaseFor(item, "2.0.0", "payload")
+    ops.install = proc (item: App, release: Release, cancel: CancelToken, progress: Progress,
+                        warnings: var seq[string]) = discard
+    let run = runUpdateAll(ops, [apps[0]], {"ran": some("1.0.0")}.toTable, nil, noProgress,
+                           ignoreStep, describe)
+    # "ran" still shows an update here, as after a failure: it was in the list.
+    var summary = summaryOf(run, ["chosen"])
+    summary.noteArrivals(rows, inputs)
+    check summary.arrived == @["late"]
+    check summary.choices == @["chosen", "pick"]
+    check summaryMessage(summary, apps) == "Updated 1 app. " &
+      "Needs a build choice: Chosen, Pick. " &
+      "Late's update arrived meanwhile; press Update all again."
 
   test "update all names a failed app and goes on with the rest":
     let run = runPair(proc (): ref Exception = newException(ValueError, "unexpected reply"))

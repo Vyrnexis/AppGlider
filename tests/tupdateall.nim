@@ -113,7 +113,19 @@ suite "the rules for going on and stopping":
                            nil, noProgress, ignoreStep, describeText)
     check installs.len == 0
     check run.updated.len == 0
+    check run.upToDate == @["one", "two", "three"]
     check toSeq(run.releases.keys) == @["one", "two", "three"]
+
+  test "only an app with nothing newer is recorded as up to date":
+    var failures: Table[string, ref Exception]
+    failures["two"] = newException(OSError, "No")
+    var versions = installedVersions(["one", "two", "three"])
+    versions["three"] = some("2.0.0")
+    let run = runUpdateAll(fakeOps(Fail(failures: failures)), apps, versions, nil,
+                           noProgress, ignoreStep, describeText)
+    check run.updated == @["one"]
+    check run.upToDate == @["three"]
+    check run.listed == @["one", "two", "three"]
 
   test "an after-install warning is kept for the app":
     var ops = fakeOps(Fail())

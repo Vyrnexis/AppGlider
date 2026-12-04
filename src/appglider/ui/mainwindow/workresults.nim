@@ -98,7 +98,8 @@ proc reportUpdateAll(win: MainWindow, msg: WorkResultMsg) =
     win.showNotice(win.withMovesNote(text))
     messageDlg(msg.error, mtWarning, {mbOK}, title = UpdateFailedTitle)
     return
-  let summary = msg.summary
+  var summary = msg.summary
+  summary.noteArrivals(win.allRows, win.statusMap)  # the rows were just reloaded
   let apps = win.allApps
   let message = summaryMessage(summary, apps)
   win.showNotice(win.withMovesNote(withWarnings(message, summary.warnings)))

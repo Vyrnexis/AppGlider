@@ -7,11 +7,11 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 | Metric | Count |
 | --- | ---: |
 | Total Python test cases (`test_*.py`, 35 files) | 917 |
-| `ported` | 557 |
-| `adapted` | 118 |
+| `ported` | 556 |
+| `adapted` | 119 |
 | `deferred` (Phase 2/3 GUI) | 216 |
 | `dropped` | 26 |
-| Total Nim test cases (`t*.nim`, 51 files) | 1,304 (1,303 OK, 1 skipped) |
+| Total Nim test cases (`t*.nim`, 51 files) | 1,310 (1,309 OK, 1 skipped) |
 | Nim-specific / standalone module test cases (`tappstatus`, `tbootstrap`, `tcli`, `thtmlscan`, `tpaths`, `tpreferences`, `tqtini`, `trecords`, `tshlex`, `tstorage`, `tsubprocess`, `ttextutil`, `ttransport`) | 215 |
 
 ### Notes
@@ -24,18 +24,18 @@ Complete mapping of every Python test case in `tests/test_*.py` against the Nim 
 
 ### Nim Test Counts
 
-Actual counts from `bash scripts/test.sh` (51 files, 1,303 OK, 0 failed, 1 skipped):
+Actual counts from `bash scripts/test.sh` (51 files, 1,309 OK, 0 failed, 1 skipped):
 
 | Nim Test File | Total | OK | Skipped |
 | --- | ---: | ---: | ---: |
-| `tests/tactionrules.nim` | 42 | 42 | 0 |
+| `tests/tactionrules.nim` | 45 | 45 | 0 |
 | `tests/tappimage.nim` | 16 | 16 | 0 |
 | `tests/tappstatus.nim` | 21 | 21 | 0 |
 | `tests/tassets.nim` | 33 | 33 | 0 |
 | `tests/tbootstrap.nim` | 4 | 4 | 0 |
 | `tests/tcatalog.nim` | 22 | 22 | 0 |
 | `tests/tcatalogfile.nim` | 53 | 53 | 0 |
-| `tests/tcheckrules.nim` | 14 | 14 | 0 |
+| `tests/tcheckrules.nim` | 16 | 16 | 0 |
 | `tests/tcli.nim` | 29 | 29 | 0 |
 | `tests/tcontrast.nim` | 11 | 11 | 0 |
 | `tests/tdesktopentry.nim` | 25 | 25 | 0 |
@@ -76,7 +76,7 @@ Actual counts from `bash scripts/test.sh` (51 files, 1,303 OK, 0 failed, 1 skipp
 | `tests/tsubprocess.nim` | 20 | 20 | 0 |
 | `tests/ttextutil.nim` | 8 | 8 | 0 |
 | `tests/ttransport.nim` | 41 | 41 | 0 |
-| `tests/tupdateall.nim` | 12 | 12 | 0 |
+| `tests/tupdateall.nim` | 13 | 13 | 0 |
 | `tests/tversions.nim` | 12 | 12 | 0 |
 | `tests/tworkmessages.nim` | 24 | 24 | 0 |
 
@@ -99,7 +99,7 @@ Actual counts from `bash scripts/test.sh` (51 files, 1,303 OK, 0 failed, 1 skipp
 | `test_error_messages.py` | 11 | 11 | 0 | 0 | 0 | `tests/tactionrules.nim`, `tests/thttp.nim` |
 | `test_file_flow.py` | 12 | 7 | 2 | 3 | 0 | `tests/tguilogic.nim`, `tests/tmanual.nim`, `tests/tplace.nim` |
 | `test_github_status.py` | 8 | 8 | 0 | 0 | 0 | `tests/tdownload.nim`, `tests/treleaseinfo.nim`, `tests/tstatus.nim` |
-| `test_gui.py` | 126 | 35 | 34 | 57 | 0 | `tests/tactionrules.nim`, `tests/tappstatus.nim`, `tests/tcheckrules.nim`, `tests/tguilogic.nim`, `tests/tpreferences.nim`, `tests/tsettingshelpers.nim`, `tests/tworkmessages.nim` |
+| `test_gui.py` | 126 | 34 | 35 | 57 | 0 | `tests/tactionrules.nim`, `tests/tappstatus.nim`, `tests/tcheckrules.nim`, `tests/tguilogic.nim`, `tests/tpreferences.nim`, `tests/tsettingshelpers.nim`, `tests/tworkmessages.nim` |
 | `test_icon_picker.py` | 6 | 0 | 0 | 6 | 0 | — |
 | `test_icons.py` | 25 | 24 | 0 | 1 | 0 | `tests/ticons.nim`, `tests/tlibshortcuts.nim` |
 | `test_install_commands.py` | 27 | 25 | 2 | 0 | 0 | `tests/thooks.nim`, `tests/tlibcommands.nim`, `tests/tworkmessages.nim` |
@@ -547,7 +547,7 @@ Actual counts from `bash scripts/test.sh` (51 files, 1,303 OK, 0 failed, 1 skipp
 | `LibraryTests.test_managed_appimage_gets_launch_action_and_installed_filter` | `adapted` | `tests/tguilogic.nim` | Row, filter and menu; launching and shortcut repair are library tests |
 | `LibraryTests.test_legacy_external_link_does_not_appear_as_installed_or_updatable` | `ported` | `tests/tguilogic.nim` |  |
 | `LibraryTests.test_install_update_and_rollback_through_background_ui` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |
-| `LibraryTests.test_update_all_counts_only_apps_that_were_really_updated` | `ported` | `tests/tworkmessages.nim` |  |
+| `LibraryTests.test_update_all_counts_only_apps_that_were_really_updated` | `adapted` | `tests/tworkmessages.nim` | The line also names an app that was already up to date |
 | `LibraryTests.test_update_all_stops_once_on_a_rate_limit` | `adapted` | `tests/tworkmessages.nim` | The line, reason first; the "Update all stopped" dialog is not shown |
 | `LibraryTests.test_update_all_names_a_failed_app_and_goes_on_with_the_rest` | `adapted` | `tests/tactionrules.nim` | The line and the list of failed apps, with fake operations; the dialog is not shown |
 | `LibraryTests.test_busy_includes_a_file_copy_on_the_add_page` | `deferred` | — | PySide6 main window and widget tests (Phase 2/3 GUI) |

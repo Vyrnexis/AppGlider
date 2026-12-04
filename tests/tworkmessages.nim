@@ -58,7 +58,8 @@ suite "update all summary":
       ops.latest = proc (item: App, cancel: CancelToken): Release = offered
       var run = runUpdateAll(ops, [app], versionsOf([app]), nil, noProgress, ignoreStep,
                              describeText)
-      check summary(run, [app]) == "No apps were updated."
+      check summary(run, [app]) == "No apps were updated. " & app.name &
+        " was already up to date."
       check e.lib.scan()[app.id].version == some("1.0.0")
       offered = releaseFor(app, "1.1.0", appimageBytes("1.1.0"))
       e.fake.serve(offered, appimageBytes("1.1.0"))
