@@ -2,6 +2,10 @@
 
 What changed in each release of AppGlider, newest first. Releases up to 0.3.0 were published as AppHarbour. Full notes for each release are on the [Releases page](https://github.com/Vyrnexis/AppGlider/releases). Ideas that may come next are on the [roadmap](roadmap.md).
 
+## 2.0.1 — 4 December 2026
+
+- **Window bar on GNOME Wayland.** The bundled SDL3 library is now built with `libdecor` support, restoring the window titlebar, close/minimise/maximise buttons and resize borders on GNOME and other Wayland desktops that use client-side decorations (#19).
+
 ## 2.0.0 — 4 December 2026
 
 AppGlider has been rewritten from Python and Qt in [Nim](https://nim-lang.org/), with its
