@@ -4,32 +4,47 @@ on:
   push:
     paths:
       - 'docs/catalogs/community.toml'
-      - 'packaging/check_catalog.py'
+      - 'src/appglider_cli.nim'
+      - 'src/appglider/github/catalogcheck.nim'
+      - 'src/appglider/assets/catalogs/artcraft.toml'
       - '.github/workflows/catalog.yml'
   pull_request:
     paths:
       - 'docs/catalogs/community.toml'
-      - 'packaging/check_catalog.py'
+      - 'src/appglider_cli.nim'
+      - 'src/appglider/github/catalogcheck.nim'
+      - 'src/appglider/assets/catalogs/artcraft.toml'
       - '.github/workflows/catalog.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  NIM_VERSION: '2.4.0'
+
 jobs:
   check:
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/checkout@v4
+
+      - name: Setup Nim
+        uses: jiro4989/setup-nim-action@v2
         with:
-          python-version: '3.13'
-      - name: Install AppGlider
-        # The check uses AppGlider's release discovery, which needs no Qt.
-        run: python -m pip install --no-deps .
+          nim-version: ${{ env.NIM_VERSION }}
+
+      - name: Install Nimble dependencies
+        run: nimble install -y --depsOnly
+
+      # The command line tool needs neither nimvcl nor the SDL3 libraries; at run
+      # time it loads only the system's OpenSSL.
+      - name: Build the command line tool
+        run: nim c -d:release -o:build/appglider_cli src/appglider_cli.nim
+
       - name: Check the community catalog
         env:
-          # Read-only token for GitHub's larger request limit; the check sends it to the API only.
+          # Read-only token for GitHub's larger request limit; it is sent to the API only.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python packaging/check_catalog.py docs/catalogs/community.toml
+        run: build/appglider_cli check-catalog docs/catalogs/community.toml

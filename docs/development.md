@@ -3,19 +3,22 @@
 ## Layout
 
 ```text
-src/appglider/   Application code, icons and asset licences
-tests/           Automated application tests
-packaging/       AppImage scripts, entry point and dependency locks
-.github/         GitHub Actions workflow
+src/             Application code, icons and asset licences
+tests/           Automated tests
+scripts/         The test runner
+packaging/       AppImage and documentation build scripts
+.github/         GitHub Actions workflows
 docs/            User guide and how-it-works pages, changelog, roadmap, design brief,
                  development and build docs, screenshots, catalogs and branding sources
+site/            The website
 ```
 
 Local generated directories are ignored by Git:
 
-- `.venv/` — development environment.
-- `build/` — packaging environment, cached downloads and temporary build files.
+- `build/` — compiler caches, test binaries and logs, packaging staging and cached downloads.
 - `dist/` — finished AppImage, its `.zsync` file and checksum file.
+- `deps/` — dependencies checked out by CI, such as nimvcl.
+- `.venv/` — an optional Python environment for the documentation tools.
 - `.backups/` — local recovery archives; preserve these when cleaning generated files.
 
 Keep obsolete research and extra screenshots in `.backups/`, outside the published docs.
@@ -23,150 +26,147 @@ Loose AppImages, logs, local `.env` files and editor temporary files are also ig
 
 ## Set up
 
-Use Python 3.11 or newer on a Linux desktop:
+You need, on a Linux desktop:
+
+- [Nim](https://nim-lang.org/) 2.2 or newer with nimble (CI uses 2.4.0) and a C compiler;
+- the SDL3, SDL3_ttf and SDL3_image libraries and OpenSSL 3. D-Bus (`libdbus-1`) is used for
+  the tray and notifications when present, and `squashfs-tools` for reading AppImages added
+  from a file;
+- a checkout of [nimvcl](https://github.com/Vyrnexis/nimvcl) at the commit CI pins
+  (`NIMVCL_REF` in [`appimage.yml`](../.github/workflows/appimage.yml)).
+
+`nim.cfg` sets the compiler options (`--mm:orc`, `--threads:on`, `-d:ssl`) and looks for
+nimvcl at `../../../Github/Vyrnexis/nimvcl/src`, relative to the repository folder. If yours
+is elsewhere, add `--path:/path/to/nimvcl/src` to the compiler command (and set
+`NIMVCL_PATH` for the AppImage build). Install the other dependencies, `nimcrypto` and
+`sdl3`, with nimble:
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[dev]'
-.venv/bin/python -O -m appglider
+nimble install -y --depsOnly
+nim c -r src/appglider.nim
 ```
 
-`app.py` accepts three internal command-line flags:
+`nimble gui` and `nimble cli` build release programs into `build/`.
 
-- `--tray`: used by the login entry to start hidden in the tray (or minimised when no tray is available or **Keep running in the tray** is off); ignored alongside `--smoke-test`.
-- `--smoke-test`: skips the single-instance lock and self-update cleanup, prints a JSON status summary after 200 ms and exits (used by `packaging/smoke_test.py`).
-- `--after-update`: used by **Restart now** after a self-update to wait for the closing instance to release its lock and retry removing the replaced image after 10 s.
+## Command-line flags
+
+The command line is `appglider --cli <command>` (or the `appglider_cli` program); run it with
+`--help` for the commands. The graphical program accepts these flags:
+
+- `--tray`: used by the login entry to start hidden in the tray, without raising a window that
+  is already open.
+- `--after-update`: used by **Restart now** after a self-update to wait for the closing
+  instance to release its lock and retry removing the replaced image after 10 s.
+- `--smoke`: shows the window once, prints a JSON status summary and exits, skipping the
+  single-instance lock and self-update cleanup (used by `packaging/smoke_test.py`). It skips
+  the normal startup, so also open the window itself before handing a build to someone.
+- `--demo`: runs on a temporary library of sample apps.
+- `--screenshot <file.png>`, `--theme dark|light`, `--accent blue|green|amber|teal`,
+  `--page library|updates|app|add|settings`, `--settings-section 0..4`: for pictures of the
+  interface.
 
 ## Source layout
 
-The interface is one main window with a sidebar and stacked pages. Code lives in
-`src/appglider/`, grouped by what it touches:
+The interface is one main window with a sidebar and stacked pages. The module map, the
+threading model, the data shared with 1.x and the test layout are in the
+[technical notes](technical-notes.md).
 
-| Module | Responsibility |
-| --- | --- |
-| `app.py`, `__init__.py`, `__main__.py` | Entry point, launcher command, package version |
-| `instance.py` | Single-instance lock and the local socket that wakes the running window |
-| `core/catalog.py`, `core/catalogfile.py` | Built-in and custom repositories, release and build preferences; catalog files |
-| `core/preferences.py`, `core/storage.py` | Theme, accent, check interval, pinned apps and order; atomic persistence |
-| `github/versions.py` | Tag parsing (`release_version()`), version ordering (`version_key()`), cancellation |
-| `github/http.py` | Restricted GitHub requests, rate limits and the ETag cache |
-| `github/assets.py` | Release data, AppImage and CPU selection, build choice, checksums, the REST API |
-| `github/pages.py` | Release discovery from public pages when the allowance is used up |
-| `github/download.py` | Release cache and verified, cancellable downloads |
-| `github/release_info.py`, `github/status.py` | Stable and preview metadata; GitHub status for display, with no requests |
-| `github/icons.py` | Bounded icon discovery and image normalisation |
-| `install/library.py` | Managed installs, ownership, rollback, launching and uninstall |
-| `install/manual.py`, `install/records.py` | Apps added from a file; installation records and file checks |
-| `install/processes.py` | Find and force close an app's processes |
-| `install/place.py` | Copy a chosen AppImage safely and read its details with `unsquashfs` |
-| `install/appimage.py` | AppImage header checks, the clean launch environment and platform checks |
-| `install/shortcuts.py`, `install/desktopentry.py` | Menu entries, the login entry and the app's own `.desktop` details |
-| `install/hooks.py`, `install/launch_options.py` | Before- and after-install commands; per-app arguments and environment variables |
-| `install/self_update.py` | Check for, download and install new AppGlider versions; remove the replaced image |
-| `ui/window.py` | Main window: sidebar, banners, footer, tasks, theme selection |
-| `ui/tray.py` | Tray icon, its menu and update notifications |
-| `ui/errors.py` | Plain error descriptions shared across the interface |
-| `ui/jobs.py`, `ui/release_checks.py` | Cancellable workers and Qt result signals; the background release-check queue |
-| `ui/rows.py`, `ui/app_status.py` | Library row widgets, drag reordering; the status chip logic shared with the App page |
-| `ui/theme.py`, `ui/controls.py` | Colour tokens, palette, stylesheet and painted icons; switch, segmented and space-bar controls |
-| `ui/pages/app_page.py` | App page: release notes, versions, preferences (including launch options), Manage |
-| `ui/pages/settings_page.py` | Settings page and its five sections (instant apply), including Space used |
-| `ui/pages/add_page.py`, `ui/pages/icon_picker.py`, `ui/pages/catalog_preview.py` | Add app page; icon picker dialog; read-only preview before importing a catalog |
-
-Visual values (colours, radii, sizes) are defined once, as theme tokens, in `ui/theme.py`;
-[the design brief](design.md) describes them and the rules for new screens. Sidebar and
-check-button icons are drawn with `QPainter` in the current theme's colours, so they need
-no image files. App icons in SVG form are turned into PNG through Qt's SVG image plugin,
-which the AppImage build keeps.
+Visual values are theme tokens, defined in `ui/tokens.nim` and mapped to nimvcl in
+`ui/theme.nim`; [the design brief](design.md) describes them and the rules for new screens.
+Sidebar and button icons are drawn in the current theme's colours, so they need no image
+files. App icons are validated and turned into PNG by `github/icons.nim` with SDL3_image.
 
 ## Checks
 
 ```sh
-.venv/bin/ruff check .
-.venv/bin/ruff format --check .
-.venv/bin/mypy
-.venv/bin/python -m unittest discover -s tests -q
+nim check src/appglider.nim
+nim check src/appglider_cli.nim
+bash scripts/test.sh
 ```
 
-Set `QT_QPA_PLATFORM=offscreen` to run the tests without a display. Do not use `-O` for
-tests or the smoke test: assertions are part of the checks. GUI tests use
-Qt's offscreen platform, disposable settings and controlled downloads, so they never touch
-your real AppGlider library or install real apps. `tests/catalog_fixture.py` provides the
-example catalog's apps to tests that need a library with apps in it.
+`scripts/test.sh` compiles and runs every `tests/t*.nim` in parallel, one job per CPU
+(`-j N` changes that). Name files to run only those, as in
+`bash scripts/test.sh tests/tversions.nim`; other options such as `-d:` flags and `--path:`
+go to the compiler. Each test program runs with an empty `HOME` and XDG folders of its own,
+without your `GITHUB_TOKEN` or `APPGLIDER_*` variables, and is stopped after 300 seconds
+(`TEST_TIMEOUT`). Logs are in `build/test-logs/`. `nimble test` runs the same script. Set
+`SDL_VIDEODRIVER=dummy` on a machine without a display, as CI does. One test of real
+`unsquashfs` extraction is skipped when `squashfs-tools` is not installed.
+
+The community catalog has its own check, which asks GitHub about each entry:
+
+```sh
+nim c -r src/appglider_cli.nim check-catalog docs/catalogs/community.toml
+```
 
 ## Build the AppImage
 
-Build on Linux x86_64 with Python 3.11 or newer, `binutils`, `tar` and `zstd` installed
-(plus `zsync`, for the `.zsync` file). The script ignores `APPDIR`, `APPIMAGE`, `ARGV0` and `OWD`, so it also works from a
-terminal that was itself started inside an AppImage.
+Build on Linux x86_64 with Nim set up as above, Python 3.11 or newer (the build scripts use
+only its standard library) and `binutils`, plus `zsync` for the `.zsync` file and
+`squashfs-tools` so that `unsquashfs` can be bundled.
 
 ```sh
-python3 -m venv build/packaging-env
-build/packaging-env/bin/python -m pip install -r packaging/build-requirements.txt
-build/packaging-env/bin/python packaging/build_appimage.py
+python3 packaging/build_appimage.py
 ```
 
+The script compiles the release program, bundles SDL3, SDL3_ttf and SDL3_image from
+`SDL3_LIB_DIR` or the usual library folders, and takes nimvcl from `NIMVCL_PATH` if set. It
+ignores `APPDIR`, `APPIMAGE`, `ARGV0` and `OWD`, so it also works from a terminal that was
+itself started inside an AppImage.
+
 Output goes to `dist/`: `AppGlider-<version>-x86_64.AppImage` and `SHA256SUMS.txt`.
-The build embeds update information (`gh-releases-zsync|Vyrnexis|AppGlider|latest|…`),
-checks it with `--appimage-updateinformation`, and writes
+The build embeds update information (`gh-releases-zsync|Vyrnexis|AppGlider|latest|…`, or
+`APPGLIDER_UPDATE_INFORMATION`), checks it with `--appimage-updateinformation`, and writes
 `AppGlider-<version>-x86_64.AppImage.zsync` so AppImageUpdate and similar tools can update the
 image. If appimagetool cannot write that file, a local build skips it and CI stops.
-The version comes from `pyproject.toml`.
+The version comes from `appglider.nimble` and must match `src/appglider/version.nim`.
 
 Test the package without FUSE, using a disposable first-run home:
 
 ```sh
-python3 packaging/smoke_test.py dist/AppGlider-1.0.3-x86_64.AppImage
+python3 packaging/smoke_test.py dist/AppGlider-<version>-x86_64.AppImage
 ```
 
-The smoke test runs twice: once as an empty first run, and once with two sample repositories
-so the app rows are exercised too. Use the exact filename of your build (the version comes
-from `pyproject.toml`). Verify the checksum from inside `dist/` with
-`sha256sum -c SHA256SUMS.txt`.
+The smoke test runs the window three times (an empty first run, two sample repositories and
+the demo library) and `--cli --version`. Use the exact filename of your build. Verify the
+checksum from inside `dist/` with `sha256sum -c SHA256SUMS.txt`.
 Before a release, also exercise the tray, folder picker, themes and launching on real
 X11/Wayland desktops. The headless check does not qualify those interactions.
 
 ## Bundled runtime
 
-The build stages a portable [python-appimage](https://python-appimage.readthedocs.io/en/latest/apps/)
-Python runtime, installs the application wheel and pinned runtime requirements, and bundles
-selected Ubuntu 22.04 X11 libraries. User settings, installed apps and the development
-environment are excluded.
-
-`trim_appdir.py` removes unused Qt modules, QML components, development tools, pip, and the
-Python base image's Tk, IDLE, turtle demos and SQLite.
-It follows shared-library dependencies from retained Widgets bindings and desktop plugins.
-Update its retained binding list if the application starts importing another Qt module.
-Runtime licence texts and source/replacement instructions are bundled with the application;
-keep [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) current when dependencies change.
+The AppImage holds the program, the SDL3, SDL3_ttf and SDL3_image libraries, `unsquashfs`
+with the less common libraries it needs, and the assets. Fonts are embedded in the program by
+nimvcl. The host provides glibc, OpenSSL 3, D-Bus, FreeType and HarfBuzz; CI builds on
+Ubuntu 22.04, which sets the oldest supported glibc. User settings and installed apps are
+never included. Keep [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) current when
+dependencies change.
 
 `packaging/io.github.vyrnexis.AppGlider.appdata.xml` is the AppStream metadata (description,
-release list and screenshot URLs) that software catalogs and AppStream tools read. It replaces
-the Python runtime's own metadata. Its screenshots point at files in `docs/previews/`. Add each new version at the top of its `<releases>` list; the
-build stops if the newest entry does not match the project version. Check it with
-`appstreamcli validate packaging/io.github.vyrnexis.AppGlider.appdata.xml`.
+release list and screenshot URLs) that software catalogs and AppStream tools read. Its
+screenshots point at files in `docs/previews/`. Add each new version at the top of its
+`<releases>` list; the build stops if the newest entry does not match the project version.
+Check it with `appstreamcli validate packaging/io.github.vyrnexis.AppGlider.appdata.xml`.
 
-Review these files together when updating the runtime:
+Review these when updating what is bundled:
 
 | File | Purpose |
 | --- | --- |
-| `packaging/build-requirements.txt` | Build-tool version |
-| `packaging/runtime-requirements.txt` | Bundled Python dependencies |
-| `packaging/downloads.json` | Python AppImage (Python 3.13.17), packaging tool and runtime hashes |
-| `packaging/ubuntu-libs.json` | Bundled X11 library downloads and hashes |
+| `packaging/downloads.json` | appimagetool and AppImage runtime downloads and hashes |
+| `.github/workflows/appimage.yml` | Nim, nimvcl and SDL3 versions used for releases |
+| `appglider.nimble` | Nim package requirements |
 
 appimagetool is pinned to its numbered 1.9.1 release: its `continuous` build is replaced
-without notice, which once stopped a release build. The Python AppImage comes from a release
-that upstream updates in place. A changed download fails the hash check deliberately; review
-the replacement before updating its recorded hash.
+without notice, which once stopped a release build. A changed download fails the hash check
+deliberately; review the replacement before updating its recorded hash.
 The AppImage runtime is pinned to a specific GitHub asset ID and SHA-256; its cache
 filename includes that ID. The download requests binary content from GitHub's asset API.
 
 ## Local cleanup
 
-Extracted AppImages, old comparison builds, logs and tool caches are disposable.
+Extracted AppImages, old comparison builds, logs and compiler caches are disposable.
 Keep `.backups/` separate from build output, and retain `dist/` while testing the current
-AppImage. Recreating `build/packaging-env` and cached downloads requires network access.
+AppImage. Recreating the cached downloads in `build/` requires network access.
 
 See [GitHub Actions](builds.md) for the automated build process, and the
 [how-it-works pages](how-it-works/files-and-folders.md) for how the application itself behaves.
@@ -184,24 +184,24 @@ Each topic has one home; link to it from elsewhere instead of repeating it.
 | `docs/changelog.md` | What changed in each release, newest first |
 | `docs/roadmap.md` | Unapproved ideas |
 | `CONTRIBUTING.md` | How to contribute (published as a docs page too) |
-| `docs/development.md` | Contributor setup, source layout, checks and local builds (this page) |
+| `docs/development.md` | Contributor setup, checks and local builds (this page) |
+| `docs/technical-notes.md` | Module map, threading, data shared with 1.x and test layout |
 | `docs/builds.md` | GitHub Actions and the release process |
 | `docs/design.md` | Interface layout, tokens and wording rules |
 | `docs/branding.md` | Icons and brand colours |
 | `site/` | The website, appglider.org |
 
-`docs/nav.toml` lists the pages that are published at `https://appglider.org/docs/<slug>/`, in sidebar order, with a file and a slug for each. The first `# ` heading of a file is the page title and its first paragraph is the page description. `design.md`, `branding.md`, `builds.md` and `development.md` stay in the repository only. To add a page, write the Markdown file in its section folder and add it to `docs/nav.toml`.
+`docs/nav.toml` lists the pages that are published at `https://appglider.org/docs/<slug>/`, in sidebar order, with a file and a slug for each. The first `# ` heading of a file is the page title and its first paragraph is the page description. `design.md`, `branding.md`, `builds.md`, `development.md` and `technical-notes.md` stay in the repository only. To add a page, write the Markdown file in its section folder and add it to `docs/nav.toml`.
 
-Run `python packaging/build_docs.py` to build the pages into `site/docs/`, and preview the site with `python -m http.server -d site`. Link between pages with relative links to the `.md` files, so they also work on GitHub, and use GitHub's alert syntax (`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`) for callouts.
+Install `packaging/docs-requirements.txt` into a virtual environment, run `python packaging/build_docs.py` there to build the pages into `site/docs/` (`--check` only checks pages and links; `python -m unittest tests/test_build_docs.py` tests the builder), and preview the site with `python -m http.server -d site`. Link between pages with relative links to the `.md` files, so they also work on GitHub, and use GitHub's alert syntax (`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`) for callouts.
 
 The README and the user guide pages are for everyday users, who are not expected to be technical:
 plain language, no jargon, and what to try when something goes wrong. Update
 the pages under `docs/using/` whenever a button, menu item or setting changes, and re-take the screenshots
-in `docs/previews/` after visible interface changes or a version change (the version shows in
-the sidebar). Take them in the Dark theme from a disposable library, with the window at
-1040×720; the app page (1040×1110) and the Add app page (1040×980) are taller so the whole
-form shows. Use neutral paths such as `/home/you/.local/share/appglider/apps`, never your own. The website
-keeps its own copies in `site/assets/`, so refresh those at the same time.
+in `docs/previews/` after visible interface changes. Take them in the Dark theme from a
+disposable library, never your own (`--demo --theme dark --screenshot <file.png>` makes one),
+with neutral paths such as `/home/you/.local/share/appglider/apps`. The website keeps its own
+copies in `site/assets/`, so refresh those at the same time.
 
 The user guide uses annotated copies, `docs/previews/guide-*.png`: numbered pink outlines
 (`#ff4d8d`, a colour the interface never uses) drawn at the live widgets' positions, with

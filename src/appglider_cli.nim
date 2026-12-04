@@ -3,7 +3,7 @@
 import std/[options, strutils, tables]
 import appglider/[bootstrap, version]
 import appglider/core/[catalog, qtini]
-import appglider/github/[assets, http]
+import appglider/github/[assets, catalogcheck, http]
 import appglider/install/[library, updateall]
 
 const UsageText = """Usage: appglider <command> [options]
@@ -19,6 +19,7 @@ Commands:
   update <id>                          Update a single installed application
   update --all                         Update all eligible installed applications
   check [<id>]                         Check for available updates
+  check-catalog <file> [<file> ...]    Check catalog files against GitHub releases
 
 Options:
   -h, --help                           Show this help message
@@ -355,6 +356,8 @@ proc runCli*(args: openArray[string], lib: Library,
       return cmdUpdate(rest, lib, emitOut, emitErr)
     of "check":
       return cmdCheck(rest, lib, emitOut, emitErr)
+    of "check-catalog":
+      return runCatalogCheck(rest, emitOut)
     else:
       emitErr("Unknown command: " & cmd)
       return 2
@@ -363,6 +366,8 @@ proc runCli*(args: openArray[string], lib: Library,
     return 1
 
 proc runCliMain*(args: openArray[string]): int =
+  if args.len > 0 and args[0] == "check-catalog":
+    return runCli(args, nil)  # needs no library, so the user's own is never opened
   let dataDir = bootstrap.dataDir()
   let confPath = settingsPath()
   let prefs = loadQtIni(confPath)

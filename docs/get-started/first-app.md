@@ -15,7 +15,7 @@ A new library shows a welcome screen:
 Until you have added something, the welcome screen hides the search, filters and the refresh button, since there is nothing to search or check yet.
 
 > [!NOTE]
-> Adding an app only puts it on your list. Nothing is downloaded yet. The project needs a published release with an AppImage file and a published checksum.
+> Adding an app only puts it on your list. Nothing is downloaded yet. To install it, the project needs a published release with an AppImage file and a published checksum.
 
 ## Install
 

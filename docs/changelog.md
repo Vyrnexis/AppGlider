@@ -2,6 +2,39 @@
 
 What changed in each release of AppGlider, newest first. Releases up to 0.3.0 were published as AppHarbour. Full notes for each release are on the [Releases page](https://github.com/Vyrnexis/AppGlider/releases). Ideas that may come next are on the [roadmap](roadmap.md).
 
+## 2.0.0
+
+AppGlider has been rewritten from Python and Qt in [Nim](https://nim-lang.org/), with its
+interface drawn by [nimvcl](https://github.com/Vyrnexis/nimvcl) on SDL3. It looks and works
+much as before, and keeps the same folders and file formats, so your library, installed apps,
+menu entries and settings carry over.
+
+- **Much smaller.** The AppImage is about 6 MB instead of 47 MB, and no longer carries Python
+  or Qt. It uses your system's OpenSSL 3, FreeType and HarfBuzz.
+- **A command line.** Run the AppImage with `--cli` to `list`, `add`, `install`, `update` and
+  `check` apps, without opening a window.
+- **Drag and drop.** Drop an AppImage onto the window to add it. If the file says which GitHub
+  repository it comes from, AppGlider offers to follow that repository instead.
+- **Easier icons.** After an install, an app without an icon gets the one inside its AppImage,
+  or one from its repository. **Find on GitHub** on an app's page steps through what it finds,
+  and **Settings → Catalogs → Fetch missing icons** fills in the rest.
+- **Clearer downloads.** A download shows its speed and the time left, and up to four apps are
+  checked at once while GitHub's allowance is plentiful.
+- **Reading AppImage files works out of the box.** The tool that reads a picked file's name,
+  version and icon now comes inside the AppImage.
+- **Notifications and tray.** Update notifications are ordinary desktop notifications with a
+  **View updates** button, and the tray menu has **Update all**.
+
+Not in 2.0 yet (see the [roadmap](roadmap.md)):
+
+- Screen readers cannot read the new interface, and parts of the window, such as the sidebar,
+  cannot be reached with the keyboard alone.
+- You can no longer add and install an app in one step, change a build choice that still
+  works, check a single app from its page, create or repair a menu shortcut by hand, or
+  review library entries that are no longer on your list.
+- The row menu no longer has **Force close** or **Open repository**; both are on the app's
+  page.
+
 ## 1.0.3 — 29 November 2026
 
 - **Safer installs and updates.** If replacing an app fails, only the file AppGlider placed is undone. The previous copy is kept until it is no longer running, and reinstalling a missing file keeps it too. Files left behind by a crash or an interrupted download are cleaned up at startup, and uninstalling removes only AppGlider's own menu entries.

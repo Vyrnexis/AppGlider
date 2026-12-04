@@ -4,15 +4,15 @@ You can have AppGlider run a program of your own before and after it installs so
 
 ## Where to set them
 
-Under **Settings → Updates** you can name a command to run **before installing** and one to run **after installing**. Both are off until you type something. They are the same for every app. Both boxes are in their own **Install commands** panel at the bottom of **Settings → Updates**.
+Under **Settings → Updates** you can name a command to run **Before install** and one to run **After install**. Both are off until you type something. They are the same for every app. Both boxes are in their own **Install commands** panel at the bottom of **Settings → Updates**.
 
 ![The Install commands panel, with a virus scan before installing](../previews/guide-install-commands.png)
 
-They save when you press **Enter** or leave the box, and say **Saved** next to it for a moment. While an install or update is running you can still type, and the command is saved as soon as it ends.
+They save when you press **Enter**, leave the box or choose **Apply**, and say **Saved** under it.
 
 ## When they run
 
-They run for an install, an update, **Update all**, adding an AppImage from a file and replacing the file of an app you added by hand. They do not run for **Roll back** or for AppGlider's own updates. **Cancel** stops a command that is running.
+They run for an install, an update, **Update all**, adding an AppImage from a file and replacing the file of an app you added by hand. They do not run for **Roll back** or for AppGlider's own updates. **Cancel** on an install or update also stops a command that is running.
 
 - **Before installing** runs on the new file once it has been downloaded and checked (its size and checksum), before it is made executable or put in place. If the command fails (exits with an error, takes longer than 10 minutes or cannot start), the install stops and your current version is kept. For an app added from a file, nothing is added.
 - **After installing** runs once the new version is in place. If it fails or takes longer than 2 minutes, you only get a warning; the app stays installed.

@@ -35,8 +35,9 @@ These rules protect users and are not negotiable:
   version, and library changes are written atomically.
 
 These have been considered and are not planned for now, so please ask before working on
-them: a GitHub account or token, app stores and other download sources (such as
-AppImageHub or other forges), and installing files without a published checksum.
+them: signing in to a GitHub account or making a token necessary, app stores and other
+download sources (such as AppImageHub or other forges), and installing files without a
+published checksum.
 
 The [roadmap](docs/roadmap.md) lists ideas that may come next. Being listed there does not
 mean an idea is approved, so an issue is still the place to start.
@@ -59,9 +60,16 @@ AppImages and AppGlider cannot choose one. The format is described under
 
 A check runs on the pull request. It confirms that the entry is valid and not a duplicate,
 that the repository exists, and that its latest release has an AppImage AppGlider can
-install. You can run it yourself with
-`python packaging/check_catalog.py docs/catalogs/community.toml`. If GitHub's request limit
-stops it, run it again later. The maintainer reads each pull request and merges it by hand.
+install. You can run it yourself with Nim and the Nimble dependencies (see
+[below](#setting-up-and-checking-your-work); nimvcl and SDL3 libraries are not needed):
+
+```sh
+nim c -d:release -o:build/appglider_cli src/appglider_cli.nim
+build/appglider_cli check-catalog docs/catalogs/community.toml
+```
+
+If GitHub's request limit stops it, run it again later. The maintainer reads each pull
+request and merges it by hand.
 
 ## Interface changes
 
@@ -71,31 +79,43 @@ please include a screenshot or a mockup in the issue or pull request.
 
 ## Setting up and checking your work
 
-[Development and packaging](docs/development.md) explains the setup. In short, with
-Python 3.11 or newer on Linux:
+[Development and packaging](docs/development.md) explains the setup. In short, you need
+Linux, Nim 2.4 with Nimble, the SDL3, SDL3_ttf and SDL3_image libraries with their
+development files, OpenSSL 3 and a clone of
+[nimvcl](https://github.com/Vyrnexis/nimvcl). [`nim.cfg`](nim.cfg) looks for nimvcl at
+`../../../Github/Vyrnexis/nimvcl`, relative to the repository. If yours is somewhere else,
+add `--path:/path/to/nimvcl/src` to the `nim` and `scripts/test.sh` commands. GitHub Actions
+builds with the nimvcl commit pinned as `NIMVCL_REF` in
+[`appimage.yml`](.github/workflows/appimage.yml).
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[dev]'
-.venv/bin/python -O -m appglider
+nimble install -y --depsOnly
+nim c -r -o:build/appglider src/appglider.nim
 ```
 
-Before opening a pull request, run the same checks as GitHub Actions:
+Before opening a pull request, check both programs and run the tests, which GitHub Actions
+runs too:
 
 ```sh
-.venv/bin/ruff check .
-.venv/bin/ruff format --check .
-.venv/bin/mypy
-QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -q
+nim check src/appglider.nim
+nim check src/appglider_cli.nim
+bash scripts/test.sh
 ```
 
-- Add a test for any change in behaviour. Tests use Python's built-in `unittest` and
-  the helpers in `tests/`; please do not add pytest or other test frameworks.
+`bash scripts/test.sh tests/tversions.nim` runs a single file. On a machine without a
+display, set `SDL_VIDEODRIVER=dummy`.
+
+- Add a test for any change in behaviour. Tests use Nim's `std/unittest` and the helpers in
+  `tests/`; please do not add other test frameworks.
 - Tests must not use the network or your real AppGlider library. Use the existing helpers,
-  which work in temporary folders.
-- Code must work on Python 3.11, even if you use a newer version.
-- Please do not add new dependencies without discussing it first. The AppImage bundles
-  everything it needs, and each dependency makes it larger.
+  which work in temporary folders and stand in for GitHub with a local server.
+- Keep the window's rules in modules that can be tested without opening a window, such as
+  `src/appglider/ui/viewlogic.nim` and `src/appglider/ui/actionrules.nim`.
+- Please do not add new dependencies without discussing it first. The AppImage carries what
+  it needs, and each dependency makes it larger.
+- If you change the documentation, check its links with
+  `python3 packaging/build_docs.py --check` (Python 3.11 or newer, with
+  `packaging/docs-requirements.txt` installed).
 
 ## Pull requests
 

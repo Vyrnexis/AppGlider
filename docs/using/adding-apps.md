@@ -4,15 +4,16 @@ AppGlider installs apps from public GitHub repositories, and can also add an App
 
 ## Add an app from GitHub
 
-![The Add app page after inspecting a repository](../previews/guide-add-app.png)
+![The Add app page after looking up a repository](../previews/guide-add-app.png)
 
-1. Choose **Add app** in the sidebar and paste the repository's address, such as `https://github.com/owner/project`. `github.com/owner/project`, `owner/project` or a link to one of its pages, such as its releases, work too. You can change the **Name** it gets in your library.
-2. Leave **Release channel** on **Stable** unless you want to try test versions ([previews](updates-and-versions.md#stable-versions-and-previews)).
-3. Choose **Look up app** (or press **Enter**). If you change **Release channel** afterwards, look the app up again.
-4. AppGlider shows what it found: the version, the file it would download and whether the project published a checksum to check it with. Below that you can pick an icon, or use **Choose file…** to add your own to the list. If several downloads fit, a **Build variant** box asks which one you want.
-5. Choose **Add and install** to put the app on your list and install it straight away, or **Add to library** to only put it on your list and open its page. **Add to library** does not download anything. You can also press **Enter** in the **Name** box.
+1. Choose **Add app** in the sidebar and paste the repository's address, such as `https://github.com/owner/project`, into **Repository address**. `github.com/owner/project`, `owner/project` or a link to one of its pages, such as its releases, work too. **Display name** is optional: it is what the app is called in your library.
+2. Switch on **Include pre-releases** if you want to try test versions ([previews](updates-and-versions.md#stable-versions-and-previews)).
+3. Choose **Look up app** (or press **Enter** in either box). If several builds fit your computer, pick one from **Build variant** and AppGlider checks that build.
+4. AppGlider shows what it found: the app's name, newest version, download file and size, and confirms a published checksum was found.
+5. Pick one of the icons AppGlider found, **AppGlider default**, or use **Choose icon…** for your own.
+6. Choose **Add to library** to add it without downloading yet, or **Add and install** to add and install it straight away.
 
-The project needs a published release with an AppImage file and a published checksum. If something is missing, AppGlider tells you what. Leaving the page while it is still looking cancels the search.
+To add a project, AppGlider needs a published release with a version number it can read. To install it, the release also needs an AppImage file and a published checksum. If something is missing, AppGlider tells you what.
 
 To add many apps at once, use a [catalog](../catalogs.md).
 
@@ -23,23 +24,25 @@ To add many apps at once, use a [catalog](../catalogs.md).
 
 If you have an AppImage that did not come from GitHub, or from a project AppGlider cannot use, add it from a file. On the Add app page, at the bottom under **Add a file from this computer**:
 
-1. Choose **Choose AppImage…** and pick the file. The picker opens in your Downloads folder.
-2. AppGlider reads its name, version and icon from inside the file and shows them. You can change the **Name**. The repository form steps aside while a file is chosen; use **Choose another…** to pick a different file, or **Clear** to go back to the form.
-3. Choose **Add to library**. The file is copied into AppGlider's install folder, with a progress bar beside the button, and **Cancel** stops it. The original stays where it is, and you can delete it afterwards.
+1. Choose **Choose AppImage…** and pick the file, or drag the file onto AppGlider's window.
+2. AppGlider reads its name, version and icon from inside the file and shows them, with the file's name and size.
+3. Choose **Add to library**. The file is copied into AppGlider's install folder. The original stays where it is, and you can delete it afterwards.
+
+If a file you drag in says which GitHub project it comes from, AppGlider asks whether to follow that project for updates instead.
 
 The app gets a **◇ Manual** chip and works like any other installed app: **Launch**, a menu entry, launch options, **Pin to top**, **Force close** and **Uninstall**. The difference is that AppGlider cannot check it for updates, so it is left out of **Updates**, **Update all** and the update counts, and its page has no release notes or Versions.
 
-To update it, download a newer file yourself, open the app's page and choose **Replace with a newer file…** under **Preferences**. The old file is kept, so **Roll back** still works. **Uninstall** removes the app from your list as well, since there is nothing to download again. The file you first added is never touched. A file identical to one you already have is refused.
+To update it, download a newer file yourself, open the app's page and choose **Replace with a newer file…** under **Preferences**. The old file is kept, so **Roll back** still works. **Uninstall** removes the app from your list as well, since there is nothing to download again. The file you first added is never touched. Replacing it with the very same file is refused.
 
 ## Installing and launching
 
-Press **Install** on an app's row or its page. AppGlider:
+Press **Install** on an app's row or its page. If several downloads fit your computer, AppGlider asks you to [choose a build](updates-and-versions.md#choosing-a-build). It then:
 
 1. downloads the version that matches your computer,
 2. checks it against the checksum the project published, and that it really is an AppImage,
 3. adds an entry to your application menu, named after the app (**PhotoCraft**). If another menu entry already uses that name, AppGlider's reads **PhotoCraft (AppGlider)**.
 
-The row then shows **Launch**. A download that fails or that you cancel leaves nothing behind. Installed apps work offline. If an app fails to start, AppGlider tells you where to find its log file. When it quits with an error right after starting, the message also shows the end of that log.
+The row then shows **Launch**. A download that fails or that you cancel leaves nothing behind. Installed apps work offline. If AppGlider cannot start an app, or if it quits right after starting, AppGlider shows the exit code, the end of its log and FUSE advice when relevant; see [An app quits right after it starts](../troubleshooting.md#an-app-quits-right-after-it-starts).
 
 If you want a program to run before or after each install, such as a virus scan, see [Install commands](install-commands.md).
 

@@ -8,7 +8,7 @@ New to AppGlider? Start with [Install AppGlider](get-started/install.md), then [
 
 - [Install AppGlider](get-started/install.md): download it, make it runnable and start it.
 - [Your first app](get-started/first-app.md): add, install and launch an app.
-- [Updating AppGlider](get-started/updating-appglider.md): how AppGlider keeps itself up to date.
+- [Updating AppGlider](get-started/updating-appglider.md): how AppGlider keeps itself up to date, and moving from 1.x to 2.0.
 
 ## Using AppGlider
 
