@@ -4,6 +4,60 @@
   var REPO = 'Vyrnexis/AppGlider';
   var API = 'https://api.github.com/repos/' + REPO + '/releases/latest';
   var CACHE_KEY = 'appglider-latest-release';
+  var THEME_KEY = 'appglider-theme';
+
+  // Theme toggle: follows prefers-color-scheme until clicked, then saves the choice.
+  var root = document.documentElement;
+  var themeBtn = document.getElementById('theme-toggle');
+  var darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  function activeTheme() {
+    var forced = root.getAttribute('data-theme');
+    if (forced === 'dark' || forced === 'light') return forced;
+    return darkQuery && darkQuery.matches ? 'dark' : 'light';
+  }
+
+  function syncScreenshots(mode) {
+    Array.prototype.forEach.call(document.querySelectorAll('.panels picture'), function (pic) {
+      var img = pic.querySelector('img[data-dark][data-light]');
+      var src = pic.querySelector('source');
+      if (!img) return;
+      if (mode === 'dark' || mode === 'light') {
+        var target = img.getAttribute('data-' + mode);
+        if (src) src.setAttribute('media', 'not all');
+        img.setAttribute('src', target);
+      } else {
+        if (src) src.setAttribute('media', '(prefers-color-scheme: light)');
+        img.setAttribute('src', img.getAttribute('data-dark'));
+      }
+    });
+  }
+
+  function applyTheme(mode) {
+    if (mode === 'dark' || mode === 'light') {
+      root.setAttribute('data-theme', mode);
+    } else {
+      root.removeAttribute('data-theme');
+    }
+    syncScreenshots(mode);
+    if (themeBtn) {
+      var cur = activeTheme();
+      themeBtn.textContent = cur === 'dark' ? 'Light' : 'Dark';
+      themeBtn.setAttribute('aria-label', cur === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+    }
+  }
+
+  if (themeBtn) {
+    themeBtn.hidden = false;
+    var savedTheme = null;
+    try { savedTheme = localStorage.getItem(THEME_KEY); } catch (err) { savedTheme = null; }
+    applyTheme(savedTheme === 'dark' || savedTheme === 'light' ? savedTheme : null);
+    themeBtn.addEventListener('click', function () {
+      var next = activeTheme() === 'dark' ? 'light' : 'dark';
+      try { localStorage.setItem(THEME_KEY, next); } catch (err) { /* storage unavailable */ }
+      applyTheme(next);
+    });
+  }
 
   // Screenshot tabs: click, arrow keys, Home and End.
   var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
@@ -69,23 +123,40 @@
     });
   });
 
-  // Version: taken from the latest release when it can be read. Until then, and without it, the
-  // links lead to the latest release page; a data-version on the body would be shown meanwhile.
+  // Version & asset info: taken from the latest release when it can be read.
   var fallback = document.body.getAttribute('data-version');
   var downloads = document.querySelectorAll('[data-download]');
   var sums = document.querySelector('[data-sums]');
   var releasePage = document.querySelector('[data-release-page]');
   var versionLine = document.querySelector('[data-version-line]');
+  var codeChmod = document.getElementById('code-chmod');
+  var codeRun = document.getElementById('code-run');
 
-  function show(version, appImageUrl, sumsUrl, pageUrl, confirmed) {
+  function formatMb(bytes) {
+    if (typeof bytes !== 'number' || bytes <= 0) return '';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function show(version, appImageUrl, appImageName, sizeBytes, sumsUrl, pageUrl, confirmed) {
+    var sizeText = formatMb(sizeBytes);
     Array.prototype.forEach.call(downloads, function (a) {
       var long = a.hasAttribute('data-download-long');
-      a.textContent = long ? 'Download ' + version + ' for Linux' : 'Download';
+      if (long) {
+        a.textContent = 'Download ' + version + ' for Linux' + (sizeText ? ' (' + sizeText + ')' : '');
+      } else {
+        a.textContent = 'Download';
+      }
       if (appImageUrl) a.href = appImageUrl;
     });
+    if (appImageName && /^[A-Za-z0-9._-]+$/.test(appImageName)) {
+      if (codeChmod) codeChmod.textContent = 'chmod +x ' + appImageName;
+      if (codeRun) codeRun.textContent = './' + appImageName;
+    }
     if (sums && sumsUrl) sums.href = sumsUrl;
     if (releasePage && pageUrl) releasePage.href = pageUrl;
-    if (versionLine && confirmed) versionLine.textContent = 'Current version: ' + version + '.';
+    if (versionLine && confirmed) {
+      versionLine.textContent = 'Current version: ' + version + (sizeText ? ' (' + sizeText + ')' : '') + '.';
+    }
   }
 
   function apply(release) {
@@ -100,11 +171,12 @@
     function ok(asset) { return asset && typeof asset.browser_download_url === 'string' && asset.browser_download_url.indexOf(prefix) === 0; }
     var page = typeof release.html_url === 'string' && release.html_url.indexOf(prefix) === 0 ? release.html_url : null;
     if (!version || !ok(appImage)) return false;
-    show(version, appImage.browser_download_url, ok(sumsAsset) ? sumsAsset.browser_download_url : page, page, true);
+    show(version, appImage.browser_download_url, appImage.name, appImage.size,
+      ok(sumsAsset) ? sumsAsset.browser_download_url : page, page, true);
     return true;
   }
 
-  if (fallback) show(fallback, null, null, null, false);
+  if (fallback) show(fallback, null, null, 0, null, null, false);
 
   var cached = null;
   try { cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) || 'null'); } catch (err) { cached = null; }
@@ -115,7 +187,15 @@
     .then(function (response) { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); })
     .then(function (release) {
       if (apply(release)) {
-        try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ tag_name: release.tag_name, html_url: release.html_url, assets: (release.assets || []).map(function (a) { return { name: a.name, browser_download_url: a.browser_download_url }; }) })); } catch (err) { /* storage unavailable */ }
+        try {
+          sessionStorage.setItem(CACHE_KEY, JSON.stringify({
+            tag_name: release.tag_name,
+            html_url: release.html_url,
+            assets: (release.assets || []).map(function (a) {
+              return { name: a.name, size: a.size, browser_download_url: a.browser_download_url };
+            })
+          }));
+        } catch (err) { /* storage unavailable */ }
       }
     })
     .catch(function () { /* keep the fallback links */ });
