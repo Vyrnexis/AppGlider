@@ -107,7 +107,9 @@ proc inspectWorker(job: InspectJob) {.thread.} =
       msg.identify = shown.identify
       msg.note = shown.note
     except Cancelled:
-      return  # only quitting cancels a read, and `stopBackgroundWork` joins this thread
+      msg.error = "Cancelled."
+      runOnUi(msg, onInspectResult)
+      return
     except CatchableError as e:
       msg.error = describeError(e)
   runOnUi(msg, onInspectResult)
@@ -127,6 +129,7 @@ proc inspectLocalAppImage(win: MainWindow, path: string) =
   if win.inspectStarted:
     win.inspectPending = path
     return
+  win.addPage.showFileBusy("Reading AppImage…")
   win.inspectCancel = newCancelToken()
   createThread(win.inspectThread, inspectWorker,
                InspectJob(path: path, gen: win.inspectGen, cancel: win.inspectCancel))

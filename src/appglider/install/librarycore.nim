@@ -36,6 +36,7 @@ type
     commands: InstallCommands
     moves: seq[(string, string, string)]
     launched: Table[string, int]
+    exits: Table[int, int]  ## exit status of reaped launches, by pid, until taken
     catalogStamps: seq[FileStamp]
     catalogApps: seq[App]
     catalogLoaded: bool
@@ -141,6 +142,7 @@ proc newLibrary*(dataDir, appsDir: string, desktopDir = "", autostartDir = ""): 
     result.beforeTimeout = BeforeTimeout
     result.afterTimeout = AfterTimeout
   result.launched = initTable[string, int]()
+  result.exits = initTable[int, int]()
 
 proc free*(lib: Library) =
   ## Releases the library, and the GitHub client it made for itself.

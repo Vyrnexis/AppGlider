@@ -154,3 +154,14 @@ proc cannotFetchNote*(source, problem: string): string =
 
 proc exportedNote*(entries: int, fileName: string): string =
   "Exported " & $entries & (if entries == 1: " app" else: " apps") & " to " & fileName & "."
+
+proc orphansButtonLabel*(count: int): string =
+  "Review " & $count & " unrecognised " & (if count == 1: "entry…" else: "entries…")
+
+proc orphanEntryText*(appId, version, path: string): string =
+  let ver = if version.len > 0: " v" & version else: ""
+  appId & ver & " · " & path
+
+proc forgotOrphansNote*(count: int): string =
+  "Forgot " & $count & " unrecognised " & (if count == 1: "entry" else: "entries") &
+    ". No files were deleted."

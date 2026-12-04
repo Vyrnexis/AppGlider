@@ -99,3 +99,15 @@ method paint*(h: FilterHeader, c: Canvas) =
         c.fillRoundRect(rect, 6'f32, at.surface2)
       c.textRect(lbl, if active: pillBold else: pillFont, rect,
                  if active: at.text else: at.muted, taCenter, vaCenter)
+
+method canFocus*(h: FilterHeader): bool = h.isVisible and h.isEnabled and h.showPills
+
+method doKeyDown*(h: FilterHeader, key: var Key, shift: ShiftState) =
+  procCall doKeyDown(Control(h), key, shift)
+  if key == Key(0) or not h.showPills: return
+  if key in [keyLeft, keyRight, keySpace, keyEnter]:
+    h.filter = if h.filter == lfAll: lfInstalled else: lfAll
+    h.invalidate()
+    if h.onFilterChange != nil:
+      h.onFilterChange(h.filter)
+    key = Key(0)

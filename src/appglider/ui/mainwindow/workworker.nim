@@ -190,11 +190,19 @@ proc workWorker(job: WorkJob) {.thread.} =
         inc activeIdx
         let relOpt = if appId in releases: some(releases[appId]) else: none(Release)
         let errStr = errors.getOrDefault(appId)
+        var instOpt = none(Installed)
+        if errStr.len == 0 and job.lib != nil:
+          try:
+            let recs = job.lib.records()
+            if appId in recs: instOpt = some(recs[appId])
+          except CatchableError:
+            discard
         runOnUi(WorkResultMsg(
           kind: wkUpdateAll,
           done: false,
           stepDone: true,
           appId: appId,
+          installed: instOpt,
           release: relOpt,
           error: errStr,
         ), onWorkResult)

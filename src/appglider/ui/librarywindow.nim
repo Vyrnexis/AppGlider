@@ -12,7 +12,7 @@ import ../install/[appimage, hooks, launchoptions, library, manual, place,
                    records, selfupdate, shortcuts, updateall]
 import ./[addpage, appstatus, notes, settingspage, theme]
 import ./[banners, drawhelpers, filterheader, librarylist, metrics, refreshbutton, sidebar]
-import ./[actionrules, checkrules, notices, selfrules, viewlogic, welcomeview]
+import ./[actionrules, addrules, checkrules, launchrules, notices, selfrules, viewlogic, welcomeview]
 import ./mainwindow/settingshelpers
 import ./apppage except CardRadius, ButtonRadius
 
@@ -41,6 +41,7 @@ form MainWindow:
   caption = "AppGlider"
   width = PreferredWidth
   height = PreferredHeight
+  keyPreview = true
   constraints.minWidth = 860
   constraints.minHeight = 560
 
@@ -57,6 +58,7 @@ form MainWindow:
   var notesTrunc: bool
   var allApps: seq[App]
   var allRows: seq[RowItem]
+  var orphans: seq[Orphan]
   var pinnedIds: HashSet[string]
   var customOrderIds: seq[string]
   var demoRunning: HashSet[string]  ## shown as running in demo mode, never cleared
@@ -137,6 +139,9 @@ form MainWindow:
   var cleanupTimer: Timer  ## removes the file an update replaced, a while after the restart
   var heldForceCloses: seq[WorkResultMsg]  ## force close results waiting out a dialog
   var heldTimer: Timer  ## looks for the moment they can be shown
+  var launchWatches: seq[LaunchWatch]
+  var startFailures: seq[StartupFailure]
+  var launchTimer: Timer
   var lastCheckTime: float = 0.0
   var quitting: bool = false
 
@@ -193,10 +198,10 @@ form MainWindow:
         margins = spacing(0, 0, 0, 12)
         visible = false
 
-      NoticeBanner noticeBanner:
+      Button orphansBtn:
         align = alTop
-        height = 36
-        margins = spacing(0, 0, 0, 12)
+        height = 32
+        margins = spacing(0, 0, 0, 10)
         visible = false
 
       LibraryList libraryList:
@@ -205,6 +210,12 @@ form MainWindow:
       WelcomeView welcomeView:
         align = alClient
         visible = false
+
+    NoticeBanner noticeBanner:
+      align = alBottom
+      height = 36
+      margins = spacing(22, 0, 22, 14)
+      visible = false
 
     AppPageView appPage:
       align = alClient
@@ -244,12 +255,24 @@ form MainWindow:
   proc hideNotice(self: MainWindow) =
     self.noticeBanner.visible = false
 
+  proc taskBusy(self: MainWindow): bool =
+    ## A task holds the work slot, or AppGlider's own download runs: file changes wait.
+    self.updatingAll or self.workingAppId.len > 0 or self.actionRunning or self.selfUpdating
+
+  proc trayAvailable*(self: MainWindow): bool =
+    self.trayIcon != nil and self.trayIcon.available
+
   proc setActiveView(self: MainWindow, view: ActiveView) =
+    if self.activeView == avAdd and view != avAdd:
+      if self.addPage.leaveForm() and self.lookupCancel != nil:
+        self.lookupCancel.cancel()
     self.activeView = view
     self.libraryPanel.visible = view == avLibrary
     self.appPage.visible = view == avApp
     self.addPage.visible = view == avAdd
     self.settingsPage.visible = view == avSettings
+    if view == avAdd:
+      self.addPage.setWindowBusy(self.taskBusy)
     self.mainArea.relayoutAll()
     self.mainArea.invalidate()
 
@@ -267,6 +290,9 @@ form MainWindow:
     self.selfUpdateBanner.appTheme = at
     self.updatesBanner.appTheme = at
     self.noticeBanner.appTheme = at
+    self.orphansBtn.color = at.surface
+    self.orphansBtn.font = font(DefaultFamily, 13'f32)
+    self.orphansBtn.fontColor = at.accentText
     self.libraryList.appTheme = at
     self.welcomeView.applyTheme(at)
     self.appPage.applyTheme(at)
@@ -379,10 +405,6 @@ form MainWindow:
 
   proc launchApp(self: MainWindow, row: RowItem)
   proc startRunningScan(self: MainWindow, fromTimer = false)
-
-  proc taskBusy(self: MainWindow): bool =
-    ## A task holds the work slot, or AppGlider's own download runs: file changes wait.
-    self.updatingAll or self.workingAppId.len > 0 or self.actionRunning or self.selfUpdating
 
   proc syncTrayMenu(self: MainWindow) =
     if self.trayIcon == nil or not self.trayIcon.available:
@@ -579,6 +601,13 @@ form MainWindow:
       self.showNotice(describeError(e))
     let scanned = self.lib.scan(recs)
     let missingRecs = self.lib.missing(recs)
+    try:
+      self.orphans = self.lib.orphans()
+    except CatchableError:
+      self.orphans = @[]
+    self.orphansBtn.visible = self.orphans.len > 0
+    if self.orphans.len > 0:
+      self.orphansBtn.caption = orphansButtonLabel(self.orphans.len)
     let client = self.lib.client()
     for app in self.allApps:
       let current = app
@@ -607,25 +636,6 @@ form MainWindow:
       self.sidebar.invalidate()
     self.setActiveView(avApp)
     self.syncOpenAppPage()
-
-  proc launchApp(self: MainWindow, row: RowItem) =
-    if self.lib != nil and row.installed.isSome:
-      try:
-        discard self.lib.launch(row.app, row.installed.get)
-        self.scannedRunning.incl row.app.id
-        self.launchedAt[row.app.id] = getMonoTime()
-        self.rebuildRows()
-        self.startRunningScan()
-      except CatchableError as e:
-        let hint = fuseExplanation(e.msg)
-        if hint.isSome:
-          self.showNotice(hint.get)
-        else:
-          let tail = logTail(self.lib.dataDir / "logs" / (row.app.id & ".log"))
-          let logHint = fuseExplanation(tail)
-          self.showNotice(if logHint.isSome: logHint.get else: describeError(e))
-    else:
-      self.showNotice("Cannot launch " & row.app.name & ".")
 
   proc togglePin(self: MainWindow, appId: string): bool {.discardable.} =
     ## False when the pin limit refused it.
@@ -695,7 +705,8 @@ form MainWindow:
         win.activePage = npAddApp
         win.sidebar.activePage = npAddApp
         win.sidebar.invalidate()
-        addpage.reset(win.addPage)
+        if win.addPage.startForm() and win.lookupCancel != nil:
+          win.lookupCancel.cancel()
         win.setActiveView(avAdd)
       of npSettings:
         win.activePage = npSettings
@@ -743,6 +754,7 @@ var gActiveWindow: MainWindow
 include mainwindow/checks
 include mainwindow/selfupdates
 include mainwindow/workresults
+include mainwindow/launching
 include mainwindow/workworker
 include mainwindow/actions
 include mainwindow/lifecycle
@@ -797,6 +809,8 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
                          mtInformation, {mbOK}, title = "GitHub status")
   win.updatesBanner.onUpdateAll = proc(_: Control) =
     win.bannerAction()
+  win.orphansBtn.onClick = proc(_: Control) =
+    win.reviewOrphans()
   win.selfUpdateBanner.onOpenReleases = proc(_: Control) =
     win.startSelfUpdateDownload()
   win.libraryList.onPrimaryAction = proc(row: RowItem) =
@@ -805,5 +819,36 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
     win.openRowOverflowMenu(row, fx, fy)
   win.libraryList.onReorder = proc(fromId, toId: string) =
     win.reorderApp(fromId, toId)
+  win.onKeyDown = proc(_: Control, key: var Key, shift: ShiftState) =
+    if key == Key(ord('f')) and ssCtrl in shift and shift * {ssAlt, ssSuper} == {}:
+      if win.activeView != avLibrary:
+        win.openAppId = ""
+        if win.activePage notin {npLibrary, npUpdates}:
+          win.activePage = npLibrary
+          win.sidebar.activePage = npLibrary
+          win.sidebar.invalidate()
+        win.setActiveView(avLibrary)
+        win.rebuildRows()
+      setFocus(win.searchEdit)
+      key = Key(0)
+    elif key == keyF5 or (key == Key(ord('r')) and ssCtrl in shift and shift * {ssAlt, ssSuper} == {}):
+      if win.activeView == avApp:
+        let rowOpt = win.findRowById(win.openAppId)
+        if rowOpt.isSome and not rowOpt.get.app.manual:
+          win.checkSingleApp(rowOpt.get.app)
+          key = Key(0)
+          return
+      win.startRefresh(force = true)
+      key = Key(0)
+    elif key == keyEscape and shift * {ssCtrl, ssAlt, ssSuper} == {}:
+      if win.activeView == avApp:
+        win.openAppId = ""
+        win.setActiveView(avLibrary)
+        win.rebuildRows()
+        key = Key(0)
+      elif win.activeView == avLibrary and win.searchEdit.text.len > 0:
+        win.searchEdit.text = ""
+        win.rebuildRows()
+        key = Key(0)
   win.onClose = proc(sender: Form, action: var CloseAction) =
     win.stopBackgroundWork()

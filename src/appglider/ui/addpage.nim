@@ -3,8 +3,9 @@
 
 import std/[options, os, strutils]
 import nimvcl
-import ../github/icons
-import ./theme
+import ../core/catalog
+import ../github/assets
+import ./[addrules, theme, viewlogic]
 
 const
   PagePad = 22'f32
@@ -20,12 +21,14 @@ const
 
 type
   AddPageCallbacks* = object
-    onLookupRepo*: proc (address, customName: string)
-    onConfirmAddRepo*: proc (repo, name, description: string, preview: bool,
-                             iconPng: Option[string])
+    onLookupRepo*: proc (request: LookupRequest)
+    onCancelLookup*: proc ()
+    onAddRepo*: proc (installNow: bool)
     onChooseRepoIcon*: proc ()
     onChooseLocalFile*: proc ()
     onConfirmAddFile*: proc (filePath, name, version: string)
+    onCancelFileAdd*: proc ()
+    knownApps*: proc (): seq[App]
 
   CardBox = ref object of Panel
     fillCol: Color
@@ -40,39 +43,38 @@ type
   AddPageView* = ref object of ScrollBox
     callbacks*: AddPageCallbacks
     appTheme: AppTheme
+    form*: AddForm
 
     titleLbl: Label
 
     # Card 1: Add from GitHub
     githubCard: CardBox
     githubHeading: Label
+    githubNoteLbl: Label
     repoLabel: Label
     repoEdit: Edit
     nameLabel: Label
     nameEdit: Edit
+    previewSwitch: ToggleSwitch
+    previewHintLbl: Label
+    buildLabel: Label
+    buildCombo: ComboBox
+    buildHintLbl: Label
     lookupBtn: Button
+    repoStatusLbl: Label
 
     repoPreviewBox: CardBox
-    repoStatusLbl: Label
     repoTitleLbl: Label
     repoVersionLbl: Label
-    repoSubLbl: Label
-    repoDescLbl: Label
+    repoAssetLbl: Label
+    repoChecksumLbl: Label
     repoIconPreview: IconPreviewBox
     repoIconCombo: ComboBox
     chooseRepoIconBtn: Button
-    previewSwitch: ToggleSwitch
     confirmRepoBtn: Button
+    confirmInstallBtn: Button
 
-    hasRepoResult: bool
-    repoError: string
-    foundRepo: string
-    foundName: string
-    foundVersion: string
-    foundDesc: string
-    repoIconOptions: seq[IconCandidate]
-    customIconPng: Option[string]
-    syncingIcons: bool
+    syncingUi: bool
 
     # Card 2: Add a file from this computer
     fileCard: CardBox
@@ -86,9 +88,12 @@ type
     fileMetaLbl: Label
     fileNoteLbl: Label
     confirmFileBtn: Button
+    cancelFileBtn: Button
 
     hasFileResult: bool
     fileError: string
+    fileBusy: bool
+    fileBusyText: string
     pickedFilePath: string
     pickedName: string
     pickedVersion: string
@@ -135,6 +140,27 @@ proc setPreviewPng(p: IconPreviewBox, png: Option[string]) =
       p.img = nil
   p.invalidate()
 
+# ------------------------------------------------------------------ styling
+
+proc styleAccentButton(b: Button, at: AppTheme) =
+  b.color = at.accentFill
+  b.font = font(DefaultFamily, 13'f32, {fsBold})
+  b.fontColor = at.onAccent
+
+proc styleNormalButton(b: Button, at: AppTheme) =
+  b.color = at.surface2
+  b.font = font(DefaultFamily, 13'f32)
+  b.fontColor = at.text
+
+proc applyButtonState(b: Button, st: ButtonState, at: AppTheme) =
+  b.caption = st.label
+  b.hint = st.tip
+  b.enabled = st.enabled
+  if st.primary:
+    styleAccentButton(b, at)
+  else:
+    styleNormalButton(b, at)
+
 # ------------------------------------------------------------------- layout
 
 proc estimateWrappedHeight(text: string, availW, fontSize: float32): float32 =
@@ -163,7 +189,11 @@ proc relayoutContent(v: AddPageView) =
   # ---------------- Card 1: ADD FROM GITHUB ----------------
   var cy = CardPad
   v.githubHeading.setBounds(CardPad, cy, innerW, 18'f32)
-  cy += 18'f32 + 14'f32
+  cy += 18'f32 + 6'f32
+
+  let noteH = max(18'f32, estimateWrappedHeight(v.githubNoteLbl.caption, innerW, 13'f32))
+  v.githubNoteLbl.setBounds(CardPad, cy, innerW, noteH)
+  cy += noteH + 12'f32
 
   v.repoLabel.setBounds(CardPad, cy, innerW, 18'f32)
   cy += 18'f32 + 6'f32
@@ -173,78 +203,69 @@ proc relayoutContent(v: AddPageView) =
   v.nameLabel.setBounds(CardPad, cy, innerW, 18'f32)
   cy += 18'f32 + 6'f32
   v.nameEdit.setBounds(CardPad, cy, innerW, ControlH)
-  cy += ControlH + 14'f32
+  cy += ControlH + FieldGap
 
-  v.lookupBtn.setBounds(CardPad, cy, 128'f32, BtnH)
-  cy += BtnH
+  v.previewSwitch.setBounds(CardPad, cy, innerW, 26'f32)
+  cy += 26'f32 + 2'f32
+  let prevHintH = max(18'f32, estimateWrappedHeight(v.previewHintLbl.caption, innerW, 12'f32))
+  v.previewHintLbl.setBounds(CardPad, cy, innerW, prevHintH)
+  cy += prevHintH + FieldGap
 
-  let showRepoBox = v.repoError.len > 0 or v.hasRepoResult
+  let showBuilds = v.form.choices.len > 0
+  v.buildLabel.visible = showBuilds
+  v.buildCombo.visible = showBuilds
+  v.buildHintLbl.visible = showBuilds
+  if showBuilds:
+    v.buildLabel.setBounds(CardPad, cy, innerW, 18'f32)
+    cy += 18'f32 + 6'f32
+    v.buildCombo.setBounds(CardPad, cy, innerW, ControlH)
+    cy += ControlH + 4'f32
+    let bHintH = max(18'f32, estimateWrappedHeight(v.buildHintLbl.caption, innerW, 12'f32))
+    v.buildHintLbl.setBounds(CardPad, cy, innerW, bHintH)
+    cy += bHintH + FieldGap
+
+  v.lookupBtn.setBounds(CardPad, cy, 136'f32, BtnH)
+  cy += BtnH + 10'f32
+
+  let statusH = max(18'f32, estimateWrappedHeight(v.repoStatusLbl.caption, innerW, 13'f32))
+  v.repoStatusLbl.setBounds(CardPad, cy, innerW, statusH)
+  cy += statusH
+
+  let showRepoBox = v.form.release.isSome
   v.repoPreviewBox.visible = showRepoBox
   if showRepoBox:
-    cy += 14'f32
+    cy += 12'f32
     let pPad = 14'f32
     let pInnerW = max(innerW - pPad * 2, 160'f32)
     var py = pPad
 
-    if v.repoError.len > 0:
-      v.repoStatusLbl.visible = true
-      v.repoTitleLbl.visible = false
-      v.repoVersionLbl.visible = false
-      v.repoSubLbl.visible = false
-      v.repoDescLbl.visible = false
-      v.repoIconPreview.visible = false
-      v.repoIconCombo.visible = false
-      v.chooseRepoIconBtn.visible = false
-      v.previewSwitch.visible = false
-      v.confirmRepoBtn.visible = false
+    let verW = min(220'f32, pInnerW * 0.45'f32)
+    let titleW = max(pInnerW - verW - 8'f32, 100'f32)
+    v.repoTitleLbl.setBounds(pPad, py, titleW, 22'f32)
+    v.repoVersionLbl.setBounds(pPad + titleW + 8'f32, py, verW, 22'f32)
+    py += 22'f32 + 4'f32
 
-      let errH = max(20'f32, estimateWrappedHeight(v.repoError, pInnerW, 13'f32))
-      v.repoStatusLbl.setBounds(pPad, py, pInnerW, errH)
-      py += errH + pPad
-    else:
-      v.repoStatusLbl.visible = false
-      v.repoTitleLbl.visible = true
-      v.repoVersionLbl.visible = v.foundVersion.len > 0
-      v.repoSubLbl.visible = true
-      v.repoDescLbl.visible = v.foundDesc.len > 0
-      v.repoIconPreview.visible = true
-      v.repoIconCombo.visible = true
-      v.chooseRepoIconBtn.visible = true
-      v.previewSwitch.visible = true
-      v.confirmRepoBtn.visible = true
+    let assetH = max(18'f32, estimateWrappedHeight(v.repoAssetLbl.caption, pInnerW, 12'f32))
+    v.repoAssetLbl.setBounds(pPad, py, pInnerW, assetH)
+    py += assetH + 4'f32
 
-      let verW = if v.foundVersion.len > 0: min(140'f32, pInnerW * 0.35'f32) else: 0'f32
-      let titleW = if verW > 0: max(pInnerW - verW - 8'f32, 100'f32) else: pInnerW
-      v.repoTitleLbl.setBounds(pPad, py, titleW, 22'f32)
-      if verW > 0:
-        v.repoVersionLbl.setBounds(pPad + titleW + 8'f32, py, verW, 22'f32)
-      py += 22'f32 + 2'f32
+    v.repoChecksumLbl.setBounds(pPad, py, pInnerW, 18'f32)
+    py += 18'f32 + 10'f32
 
-      v.repoSubLbl.setBounds(pPad, py, pInnerW, 18'f32)
-      py += 18'f32 + 6'f32
+    const icoSz = 44'f32
+    const chooseW = 112'f32
+    v.repoIconPreview.setBounds(pPad, py, icoSz, icoSz)
+    let comboX = pPad + icoSz + 10'f32
+    let comboW = max(pInnerW - icoSz - 10'f32 - chooseW - 8'f32, 100'f32)
+    v.repoIconCombo.setBounds(comboX, py + 6'f32, comboW, 32'f32)
+    v.chooseRepoIconBtn.setBounds(comboX + comboW + 8'f32, py + 6'f32, chooseW, 32'f32)
+    py += icoSz + 14'f32
 
-      if v.foundDesc.len > 0:
-        let descH = max(20'f32, estimateWrappedHeight(v.foundDesc, pInnerW, 13'f32))
-        v.repoDescLbl.setBounds(pPad, py, pInnerW, descH)
-        py += descH + 10'f32
-      else:
-        py += 4'f32
-
-      # Icon preview + discovered candidates dropdown + Choose file button
-      const icoSz = 44'f32
-      const chooseW = 112'f32
-      v.repoIconPreview.setBounds(pPad, py, icoSz, icoSz)
-      let comboX = pPad + icoSz + 10'f32
-      let comboW = max(pInnerW - icoSz - 10'f32 - chooseW - 8'f32, 100'f32)
-      v.repoIconCombo.setBounds(comboX, py + 6'f32, comboW, 32'f32)
-      v.chooseRepoIconBtn.setBounds(comboX + comboW + 8'f32, py + 6'f32, chooseW, 32'f32)
-      py += icoSz + 12'f32
-
-      v.previewSwitch.setBounds(pPad, py, pInnerW, 26'f32)
-      py += 26'f32 + 12'f32
-
-      v.confirmRepoBtn.setBounds(pPad, py, 136'f32, BtnH)
-      py += BtnH + pPad
+    const addBtnW = 136'f32
+    const installBtnW = 144'f32
+    v.confirmRepoBtn.setBounds(pPad, py, addBtnW, BtnH)
+    v.confirmInstallBtn.setBounds(pPad + addBtnW + 10'f32, py, installBtnW, BtnH)
+    py += BtnH + pPad
 
     v.repoPreviewBox.setBounds(CardPad, cy, innerW, py)
     cy += py
@@ -265,7 +286,7 @@ proc relayoutContent(v: AddPageView) =
   v.chooseFileBtn.setBounds(CardPad, cy, 168'f32, BtnH)
   cy += BtnH
 
-  let showFileBox = v.fileError.len > 0 or v.hasFileResult
+  let showFileBox = v.fileError.len > 0 or v.hasFileResult or v.fileBusy
   v.filePreviewBox.visible = showFileBox
   if showFileBox:
     cy += 14'f32
@@ -273,12 +294,26 @@ proc relayoutContent(v: AddPageView) =
     let pInnerW = max(innerW - pPad * 2, 160'f32)
     var py = pPad
 
-    if v.fileError.len > 0:
+    if v.fileBusy:
       v.fileStatusLbl.visible = true
       v.fileTitleLbl.visible = false
       v.fileMetaLbl.visible = false
       v.fileNoteLbl.visible = false
       v.confirmFileBtn.visible = false
+      v.cancelFileBtn.visible = true
+
+      let busyH = max(20'f32, estimateWrappedHeight(v.fileBusyText, pInnerW, 13'f32))
+      v.fileStatusLbl.setBounds(pPad, py, pInnerW, busyH)
+      py += busyH + 10'f32
+      v.cancelFileBtn.setBounds(pPad, py, 108'f32, BtnH)
+      py += BtnH + pPad
+    elif v.fileError.len > 0:
+      v.fileStatusLbl.visible = true
+      v.fileTitleLbl.visible = false
+      v.fileMetaLbl.visible = false
+      v.fileNoteLbl.visible = false
+      v.confirmFileBtn.visible = false
+      v.cancelFileBtn.visible = false
 
       let errH = max(20'f32, estimateWrappedHeight(v.fileError, pInnerW, 13'f32))
       v.fileStatusLbl.setBounds(pPad, py, pInnerW, errH)
@@ -289,6 +324,7 @@ proc relayoutContent(v: AddPageView) =
       v.fileMetaLbl.visible = true
       v.fileNoteLbl.visible = v.pickedNote.len > 0
       v.confirmFileBtn.visible = true
+      v.cancelFileBtn.visible = false
 
       v.fileTitleLbl.setBounds(pPad, py, pInnerW, 22'f32)
       py += 22'f32 + 4'f32
@@ -319,17 +355,66 @@ method doResize*(v: AddPageView) =
   procCall doResize(ScrollBox(v))
   v.relayoutContent()
 
-# ------------------------------------------------------------------ styling
+# ------------------------------------------------------------- sync & theme
 
-proc styleAccentButton(b: Button, at: AppTheme) =
-  b.color = at.accentFill
-  b.font = font(DefaultFamily, 13'f32, {fsBold})
-  b.fontColor = at.onAccent
+proc syncForm*(v: AddPageView) =
+  ## Syncs all GitHub-form widgets from `v.form`.
+  v.syncingUi = true
+  if v.repoEdit.text != v.form.url:
+    v.repoEdit.text = v.form.url
+  if v.nameEdit.text != v.form.name:
+    v.nameEdit.text = v.form.name
+  v.previewSwitch.checked = v.form.preview
 
-proc styleNormalButton(b: Button, at: AppTheme) =
-  b.color = at.surface2
-  b.font = font(DefaultFamily, 13'f32)
-  b.fontColor = at.text
+  let editable = v.form.fieldsEnabled
+  v.repoEdit.enabled = editable
+  v.nameEdit.enabled = editable
+  v.previewSwitch.enabled = editable
+  v.buildCombo.enabled = editable
+  v.repoIconCombo.enabled = editable
+  v.chooseRepoIconBtn.enabled = editable and v.form.iconTarget
+
+  if v.form.choices.len > 0:
+    v.buildCombo.items = v.form.buildItems()
+    v.buildCombo.itemIndex = v.form.buildIndex()
+
+  v.repoStatusLbl.caption = v.form.status
+  v.repoStatusLbl.fontColor =
+    if v.form.isError: v.appTheme.danger else: v.appTheme.muted
+
+  if v.form.release.isSome:
+    let rel = v.form.release.get
+    let appName = if v.form.candidate.isSome: v.form.candidate.get.name else: ""
+    v.repoTitleLbl.caption = appName
+    var verStr = versionLine(rel)
+    let badge = versionBadge(rel)
+    if badge.len > 0:
+      verStr.add " · " & badge
+    v.repoVersionLbl.caption = verStr
+    var assetLine = rel.name
+    if rel.size > 0:
+      assetLine.add " · " & formatBytes(rel.size)
+    v.repoAssetLbl.caption = assetLine
+    v.repoChecksumLbl.caption = ChecksumFoundText
+
+    let items = v.form.iconItems()
+    v.repoIconCombo.items = items
+    if v.form.iconIndex >= 0 and v.form.iconIndex < items.len:
+      v.repoIconCombo.itemIndex = v.form.iconIndex
+    elif items.len > 0:
+      v.repoIconCombo.itemIndex = items.high
+    v.repoIconPreview.setPreviewPng(v.form.selectedIcon())
+
+  applyButtonState(v.lookupBtn, v.form.lookupButton(v.hasFileResult), v.appTheme)
+  applyButtonState(v.confirmRepoBtn, v.form.addButton(), v.appTheme)
+  applyButtonState(v.confirmInstallBtn, v.form.installButton(), v.appTheme)
+
+  v.chooseFileBtn.enabled = not v.fileBusy and not v.form.windowBusy
+  v.confirmFileBtn.enabled = not v.fileBusy and not v.form.windowBusy and v.hasFileResult
+  v.syncingUi = false
+
+  v.relayoutContent()
+  v.invalidate()
 
 proc applyTheme*(v: AddPageView, at: AppTheme) =
   ## Applies `AppTheme` colours and typography to every control on the Add App page.
@@ -345,6 +430,8 @@ proc applyTheme*(v: AddPageView, at: AppTheme) =
   v.githubCard.color = at.surface
   v.githubHeading.font = font(DefaultFamily, 13'f32, {fsBold})
   v.githubHeading.fontColor = at.muted
+  v.githubNoteLbl.font = font(DefaultFamily, 13'f32)
+  v.githubNoteLbl.fontColor = at.muted
   v.repoLabel.font = font(DefaultFamily, 13'f32, {fsBold})
   v.repoLabel.fontColor = at.text
   v.nameLabel.font = font(DefaultFamily, 13'f32, {fsBold})
@@ -353,28 +440,32 @@ proc applyTheme*(v: AddPageView, at: AppTheme) =
   v.repoEdit.color = at.surface2
   v.nameEdit.font = font(DefaultFamily, 14'f32)
   v.nameEdit.color = at.surface2
-  styleAccentButton(v.lookupBtn, at)
+  v.previewSwitch.font = font(DefaultFamily, 13'f32)
+  v.previewSwitch.fontColor = at.text
+  v.previewHintLbl.font = font(DefaultFamily, 12'f32)
+  v.previewHintLbl.fontColor = at.faint
+  v.buildLabel.font = font(DefaultFamily, 13'f32, {fsBold})
+  v.buildLabel.fontColor = at.text
+  v.buildCombo.font = font(DefaultFamily, 13'f32)
+  v.buildHintLbl.font = font(DefaultFamily, 12'f32)
+  v.buildHintLbl.fontColor = at.faint
+  v.repoStatusLbl.font = font(DefaultFamily, 13'f32)
 
   v.repoPreviewBox.fillCol = at.surface2
   v.repoPreviewBox.borderCol = at.line
   v.repoPreviewBox.color = at.surface2
-  v.repoStatusLbl.font = font(DefaultFamily, 13'f32)
-  v.repoStatusLbl.fontColor = at.danger
   v.repoTitleLbl.font = font(DefaultFamily, 14'f32, {fsBold})
   v.repoTitleLbl.fontColor = at.text
   v.repoVersionLbl.font = font(DefaultFamily, 12'f32, {fsBold})
   v.repoVersionLbl.fontColor = at.accentText
-  v.repoSubLbl.font = font(DefaultFamily, 12'f32)
-  v.repoSubLbl.fontColor = at.muted
-  v.repoDescLbl.font = font(DefaultFamily, 13'f32)
-  v.repoDescLbl.fontColor = at.faint
+  v.repoAssetLbl.font = font(DefaultFamily, 12'f32)
+  v.repoAssetLbl.fontColor = at.muted
+  v.repoChecksumLbl.font = font(DefaultFamily, 12'f32)
+  v.repoChecksumLbl.fontColor = at.ok
   v.repoIconPreview.fillCol = at.surface
   v.repoIconPreview.borderCol = at.line
   v.repoIconCombo.font = font(DefaultFamily, 13'f32)
   styleNormalButton(v.chooseRepoIconBtn, at)
-  v.previewSwitch.font = font(DefaultFamily, 13'f32)
-  v.previewSwitch.fontColor = at.text
-  styleAccentButton(v.confirmRepoBtn, at)
 
   # Card 2
   v.fileCard.fillCol = at.surface
@@ -390,7 +481,7 @@ proc applyTheme*(v: AddPageView, at: AppTheme) =
   v.filePreviewBox.borderCol = at.line
   v.filePreviewBox.color = at.surface2
   v.fileStatusLbl.font = font(DefaultFamily, 13'f32)
-  v.fileStatusLbl.fontColor = at.danger
+  v.fileStatusLbl.fontColor = if v.fileBusy: at.muted else: at.danger
   v.fileTitleLbl.font = font(DefaultFamily, 14'f32, {fsBold})
   v.fileTitleLbl.fontColor = at.text
   v.fileMetaLbl.font = font(DefaultFamily, 12'f32)
@@ -398,84 +489,68 @@ proc applyTheme*(v: AddPageView, at: AppTheme) =
   v.fileNoteLbl.font = font(DefaultFamily, 12'f32)
   v.fileNoteLbl.fontColor = at.faint
   styleAccentButton(v.confirmFileBtn, at)
+  styleNormalButton(v.cancelFileBtn, at)
 
-  v.invalidate()
+  v.syncForm()
 
 # ------------------------------------------------------------- public state
 
-proc selectedRepoIconPng*(v: AddPageView): Option[string] =
-  if v.customIconPng.isSome:
-    return v.customIconPng
-  let idx = v.repoIconCombo.itemIndex
-  if idx >= 0 and idx < v.repoIconOptions.len:
-    return some(v.repoIconOptions[idx].png)
-  none(string)
+proc startForm*(v: AddPageView): bool =
+  ## Resets the page when shown. Returns true if an in-flight lookup should be cancelled.
+  result = v.form.start()
+  v.hasFileResult = false
+  v.fileError = ""
+  v.fileBusy = false
+  v.fileBusyText = ""
+  v.pickedFilePath = ""
+  v.pickedName = ""
+  v.pickedVersion = ""
+  v.pickedSizeText = ""
+  v.pickedNote = ""
+  v.scrollTo(0, 0)
+  v.syncForm()
 
-proc showRepoIcons*(v: AddPageView, candidates: seq[IconCandidate]) =
-  ## Populates the icon dropdown and preview for the currently looked-up repo.
-  v.repoIconOptions = candidates
-  v.customIconPng = none(string)
-  var labels: seq[string]
-  for c in candidates:
-    labels.add c.name
-  labels.add "Default icon"
-  v.syncingIcons = true
-  v.repoIconCombo.items = labels
-  v.repoIconCombo.itemIndex = 0
-  v.syncingIcons = false
-  v.repoIconPreview.setPreviewPng(v.selectedRepoIconPng())
+proc leaveForm*(v: AddPageView): bool =
+  ## Marks the page inactive. Returns true if an in-flight lookup should be cancelled.
+  result = v.form.leave()
+  v.syncForm()
+
+proc setWindowBusy*(v: AddPageView, busy: bool) =
+  if v.form.windowBusy != busy:
+    v.form.windowBusy = busy
+    v.syncForm()
+
+proc lookupProgressed*(v: AddPageView, text: string) =
+  v.form.progressed(text)
+  v.syncForm()
+
+proc finishLookup*(v: AddPageView, outcome: LookupOutcome) =
+  v.form.finishLookup(outcome)
+  v.syncForm()
 
 proc setCustomRepoIcon*(v: AddPageView, label, png: string) =
   ## Selects a custom icon chosen from disk on the Add app page.
-  v.customIconPng = some(png)
-  var labels: seq[string]
-  for c in v.repoIconOptions:
-    labels.add c.name
-  labels.add "Default icon"
-  labels.add "Custom: " & label
-  v.syncingIcons = true
-  v.repoIconCombo.items = labels
-  v.repoIconCombo.itemIndex = labels.high
-  v.syncingIcons = false
-  v.repoIconPreview.setPreviewPng(v.customIconPng)
+  v.form.addIcon(label, png)
+  v.syncForm()
 
-proc showRepoLookup*(v: AddPageView, repo, name, version, description: string,
-                     error = "", iconCandidates: seq[IconCandidate] = @[]) =
-  ## Displays either a lookup error or the found GitHub release details with an
-  ## "Add to library" confirmation button.
-  v.repoError = error.strip()
-  if v.repoError.len > 0:
-    v.hasRepoResult = false
-    v.foundRepo = ""
-    v.foundName = ""
-    v.foundVersion = ""
-    v.foundDesc = ""
-    v.repoStatusLbl.caption = v.repoError
-  elif repo.strip().len > 0:
-    v.hasRepoResult = true
-    v.foundRepo = repo.strip()
-    v.foundName = if name.strip().len > 0: name.strip() else: v.foundRepo
-    v.foundVersion = version.strip()
-    v.foundDesc = description.strip()
-    v.repoTitleLbl.caption = v.foundName
-    v.repoVersionLbl.caption = v.foundVersion
-    v.repoSubLbl.caption = v.foundRepo
-    v.repoDescLbl.caption = v.foundDesc
-    v.showRepoIcons(iconCandidates)
+proc showFileBusy*(v: AddPageView, text: string) =
+  ## Shows progress and a Cancel button while copying or reading a local AppImage.
+  v.fileBusy = text.len > 0
+  v.fileBusyText = text
+  if v.fileBusy:
+    v.fileError = ""
+    v.fileStatusLbl.caption = text
+    v.fileStatusLbl.fontColor = v.appTheme.muted
   else:
-    v.hasRepoResult = false
-    v.foundRepo = ""
-    v.foundName = ""
-    v.foundVersion = ""
-    v.foundDesc = ""
-
-  v.relayoutContent()
-  v.invalidate()
+    v.fileStatusLbl.fontColor = v.appTheme.danger
+  v.syncForm()
 
 proc showPickedFile*(v: AddPageView, filePath, name, version, sizeText,
                      note: string, error = "") =
   ## Displays either a file error or the inspected local AppImage details with an
   ## "Add to library" confirmation button.
+  v.fileBusy = false
+  v.fileBusyText = ""
   v.fileError = error.strip()
   if v.fileError.len > 0:
     v.hasFileResult = false
@@ -485,6 +560,7 @@ proc showPickedFile*(v: AddPageView, filePath, name, version, sizeText,
     v.pickedSizeText = ""
     v.pickedNote = ""
     v.fileStatusLbl.caption = v.fileError
+    v.fileStatusLbl.fontColor = v.appTheme.danger
   elif filePath.strip().len > 0:
     v.hasFileResult = true
     v.pickedFilePath = filePath.strip()
@@ -512,52 +588,42 @@ proc showPickedFile*(v: AddPageView, filePath, name, version, sizeText,
     v.pickedSizeText = ""
     v.pickedNote = ""
 
-  v.relayoutContent()
-  v.invalidate()
+  v.syncForm()
+
+proc triggerLookup(v: AddPageView) =
+  if v.form.busy:
+    if v.form.cancelLookup():
+      v.syncForm()
+      if v.callbacks.onCancelLookup != nil:
+        v.callbacks.onCancelLookup()
+    return
+  let known =
+    if v.callbacks.knownApps != nil: v.callbacks.knownApps()
+    else: @[]
+  let req = v.form.beginLookup(known)
+  v.syncForm()
+  if req.isSome and v.callbacks.onLookupRepo != nil:
+    v.callbacks.onLookupRepo(req.get)
 
 proc prefillRepo*(v: AddPageView, repo: string) =
   ## Populates `repo` in the GitHub field and triggers lookup.
-  v.repoEdit.text = repo.strip()
-  if v.callbacks.onLookupRepo != nil and v.repoEdit.text.len > 0:
-    v.callbacks.onLookupRepo(v.repoEdit.text, v.nameEdit.text.strip())
+  v.form.active = true
+  v.form.setUrl(repo.strip())
+  v.syncForm()
+  if v.form.url.len > 0:
+    v.triggerLookup()
 
 proc reset*(v: AddPageView) =
-  ## Clears form fields and hides lookup/file previews.
-  v.repoEdit.text = ""
-  v.nameEdit.text = ""
-  v.previewSwitch.checked = false
-  v.hasRepoResult = false
-  v.repoError = ""
-  v.foundRepo = ""
-  v.foundName = ""
-  v.foundVersion = ""
-  v.foundDesc = ""
-  v.repoIconOptions.setLen(0)
-  v.customIconPng = none(string)
-  v.repoIconPreview.setPreviewPng(none(string))
-  v.hasFileResult = false
-  v.fileError = ""
-  v.pickedFilePath = ""
-  v.pickedName = ""
-  v.pickedVersion = ""
-  v.pickedSizeText = ""
-  v.pickedNote = ""
-  v.scrollTo(0, 0)
-  v.relayoutContent()
-  v.invalidate()
+  discard v.startForm()
 
 # ------------------------------------------------------------- construction
-
-proc triggerLookup(v: AddPageView) =
-  let cb = v.callbacks.onLookupRepo
-  if cb != nil:
-    cb(v.repoEdit.text.strip(), v.nameEdit.text.strip())
 
 proc initAddPageView*(v: AddPageView, owner: Component = nil) =
   v.initScrollBox(owner)
   v.hScrollMode = sbmNever
   v.vScrollMode = sbmAuto
   v.autoContentSize = false
+  v.form = initAddForm()
 
   v.titleLbl = newLabel(v, "Add app", 0, 0, 200, 28)
   v.titleLbl.layout = vaCenter
@@ -566,38 +632,54 @@ proc initAddPageView*(v: AddPageView, owner: Component = nil) =
   v.githubCard = newCardBox(v, CardRadius)
   v.githubHeading = newLabel(v.githubCard, "ADD FROM GITHUB", 0, 0, 200, 18)
   v.githubHeading.layout = vaCenter
+  v.githubNoteLbl = newLabel(v.githubCard, AddNote, 0, 0, 320, 20)
+  v.githubNoteLbl.wordWrap = true
 
   v.repoLabel = newLabel(v.githubCard, "Repository address", 0, 0, 200, 18)
   v.repoEdit = newEdit(v.githubCard, "", 0, 0, 300, ControlH)
-  v.repoEdit.placeholder = "owner/repo or GitHub URL"
+  v.repoEdit.placeholder = RepositoryPlaceholder
+  v.repoEdit.hint = RepositoryHint
   v.repoLabel.focusControl = v.repoEdit
 
   v.nameLabel = newLabel(v.githubCard, "Display name (optional)", 0, 0, 200, 18)
   v.nameEdit = newEdit(v.githubCard, "", 0, 0, 300, ControlH)
-  v.nameEdit.placeholder = "Leave blank to use the repository name"
+  v.nameEdit.placeholder = NamePlaceholder
+  v.nameEdit.hint = NameHint
   v.nameLabel.focusControl = v.nameEdit
 
-  v.lookupBtn = newButton(v.githubCard, "Look up app", 0, 0, 128, BtnH)
+  v.previewSwitch = newToggleSwitch(v.githubCard, "Include pre-releases", false,
+                                    0, 0, 220, 26)
+  v.previewHintLbl = newLabel(v.githubCard, ChannelHint, 0, 0, 320, 18)
+  v.previewHintLbl.wordWrap = true
+
+  v.buildLabel = newLabel(v.githubCard, "Build variant", 0, 0, 200, 18)
+  v.buildCombo = newComboBox(v.githubCard, csDropDownList, 0, 0, 300, ControlH)
+  v.buildHintLbl = newLabel(v.githubCard, BuildHint, 0, 0, 320, 18)
+  v.buildHintLbl.wordWrap = true
+  v.buildLabel.visible = false
+  v.buildCombo.visible = false
+  v.buildHintLbl.visible = false
+
+  v.lookupBtn = newButton(v.githubCard, LookUpLabel, 0, 0, 136, BtnH)
+  v.repoStatusLbl = newLabel(v.githubCard, AddPrompt, 0, 0, 320, 20)
+  v.repoStatusLbl.wordWrap = true
 
   v.repoPreviewBox = newCardBox(v.githubCard, InnerRadius)
   v.repoPreviewBox.visible = false
-  v.repoStatusLbl = newLabel(v.repoPreviewBox, "", 0, 0, 200, 20)
-  v.repoStatusLbl.wordWrap = true
   v.repoTitleLbl = newLabel(v.repoPreviewBox, "", 0, 0, 200, 22)
   v.repoTitleLbl.layout = vaCenter
-  v.repoVersionLbl = newLabel(v.repoPreviewBox, "", 0, 0, 100, 22)
+  v.repoVersionLbl = newLabel(v.repoPreviewBox, "", 0, 0, 160, 22)
   v.repoVersionLbl.alignment = taRight
   v.repoVersionLbl.layout = vaCenter
-  v.repoSubLbl = newLabel(v.repoPreviewBox, "", 0, 0, 200, 18)
-  v.repoSubLbl.layout = vaCenter
-  v.repoDescLbl = newLabel(v.repoPreviewBox, "", 0, 0, 200, 20)
-  v.repoDescLbl.wordWrap = true
+  v.repoAssetLbl = newLabel(v.repoPreviewBox, "", 0, 0, 200, 18)
+  v.repoAssetLbl.wordWrap = true
+  v.repoChecksumLbl = newLabel(v.repoPreviewBox, ChecksumFoundText, 0, 0, 260, 18)
+  v.repoChecksumLbl.layout = vaCenter
   v.repoIconPreview = newIconPreviewBox(v.repoPreviewBox)
   v.repoIconCombo = newComboBox(v.repoPreviewBox, csDropDownList, 0, 0, 180, 32)
   v.chooseRepoIconBtn = newButton(v.repoPreviewBox, "Choose icon…", 0, 0, 112, 32)
-  v.previewSwitch = newToggleSwitch(v.repoPreviewBox, "Include pre-releases", false,
-                                    0, 0, 220, 26)
-  v.confirmRepoBtn = newButton(v.repoPreviewBox, "Add to library", 0, 0, 136, BtnH)
+  v.confirmRepoBtn = newButton(v.repoPreviewBox, AddLabel, 0, 0, 136, BtnH)
+  v.confirmInstallBtn = newButton(v.repoPreviewBox, AddInstallLabel, 0, 0, 144, BtnH)
 
   # Card 2: ADD A FILE FROM THIS COMPUTER
   v.fileCard = newCardBox(v, CardRadius)
@@ -620,35 +702,59 @@ proc initAddPageView*(v: AddPageView, owner: Component = nil) =
   v.fileMetaLbl.layout = vaCenter
   v.fileNoteLbl = newLabel(v.filePreviewBox, "", 0, 0, 200, 20)
   v.fileNoteLbl.wordWrap = true
-  v.confirmFileBtn = newButton(v.filePreviewBox, "Add to library", 0, 0, 136, BtnH)
+  v.confirmFileBtn = newButton(v.filePreviewBox, AddLabel, 0, 0, 136, BtnH)
+  v.cancelFileBtn = newButton(v.filePreviewBox, CancelLabel, 0, 0, 108, BtnH)
+  v.cancelFileBtn.visible = false
 
   # Wire events
   let view = v
+  v.repoEdit.onChange = proc(_: Control) =
+    if view.syncingUi: return
+    view.form.setUrl(view.repoEdit.text)
+    view.syncForm()
+
+  v.nameEdit.onChange = proc(_: Control) =
+    if view.syncingUi: return
+    view.form.setName(view.nameEdit.text)
+    view.syncForm()
+
+  v.previewSwitch.onChange = proc(_: Control) =
+    if view.syncingUi: return
+    view.form.setPreview(view.previewSwitch.checked)
+    view.syncForm()
+
+  v.buildCombo.onChange = proc(_: Control) =
+    if view.syncingUi: return
+    if view.form.chooseBuild(view.buildCombo.itemIndex):
+      view.triggerLookup()
+
   v.lookupBtn.onClick = proc(_: Control) =
     view.triggerLookup()
 
   let enterLookup: KeyEvent = proc(_: Control, key: var Key, shift: ShiftState) =
     if key == keyEnter and shift * {ssCtrl, ssAlt, ssSuper} == {}:
       key = Key(0)
-      view.triggerLookup()
+      if not view.form.busy:
+        view.triggerLookup()
   v.repoEdit.onKeyDown = enterLookup
   v.nameEdit.onKeyDown = enterLookup
 
   v.repoIconCombo.onChange = proc(_: Control) =
-    if view.syncingIcons: return
-    if view.repoIconCombo.itemIndex <= view.repoIconOptions.len:
-      view.customIconPng = none(string)
-    view.repoIconPreview.setPreviewPng(view.selectedRepoIconPng())
+    if view.syncingUi: return
+    view.form.selectIcon(view.repoIconCombo.itemIndex)
+    view.repoIconPreview.setPreviewPng(view.form.selectedIcon())
 
   v.chooseRepoIconBtn.onClick = proc(_: Control) =
     if view.callbacks.onChooseRepoIcon != nil:
       view.callbacks.onChooseRepoIcon()
 
   v.confirmRepoBtn.onClick = proc(_: Control) =
-    if view.hasRepoResult and view.callbacks.onConfirmAddRepo != nil:
-      view.callbacks.onConfirmAddRepo(
-        view.foundRepo, view.foundName, view.foundDesc,
-        view.previewSwitch.checked, view.selectedRepoIconPng())
+    if view.callbacks.onAddRepo != nil:
+      view.callbacks.onAddRepo(false)
+
+  v.confirmInstallBtn.onClick = proc(_: Control) =
+    if view.callbacks.onAddRepo != nil:
+      view.callbacks.onAddRepo(true)
 
   v.chooseFileBtn.onClick = proc(_: Control) =
     if view.callbacks.onChooseLocalFile != nil:
@@ -659,8 +765,11 @@ proc initAddPageView*(v: AddPageView, owner: Component = nil) =
       view.callbacks.onConfirmAddFile(
         view.pickedFilePath, view.pickedName, view.pickedVersion)
 
+  v.cancelFileBtn.onClick = proc(_: Control) =
+    if view.callbacks.onCancelFileAdd != nil:
+      view.callbacks.onCancelFileAdd()
+
   v.applyTheme(buildAppTheme("Dark", "Blue"))
-  v.relayoutContent()
 
 proc newAddPageView*(parent: Container = nil): AddPageView {.discardable.} =
   new result

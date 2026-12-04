@@ -55,6 +55,14 @@ proc startRefresh*(win: MainWindow, force = true) =
     win.startSelfUpdateCheck(explicit = true)
   win.refreshReleases(force)
 
+proc checkSingleApp*(win: MainWindow, app: App) =
+  ## Checks one app's releases (installed or not), bypassing cache freshness.
+  if win.lib == nil or win.quitting or app.manual: return
+  if win.checking:
+    win.showNotice("Already checking for updates.")
+    return
+  win.launchRefresh(@[app], force = true)
+
 proc scheduledCheck*(win: MainWindow) =
   ## Checks AppGlider and the installed apps on the chosen schedule, without disturbing a
   ## running task; what they find is announced together once both are done.
@@ -195,6 +203,11 @@ proc stopBackgroundWork*(win: MainWindow) =
     win.heldTimer.free()
     win.heldTimer = nil
   win.heldForceCloses.setLen(0)
+  if win.launchTimer != nil:
+    win.launchTimer.free()
+    win.launchTimer = nil
+  win.launchWatches.setLen(0)
+  win.startFailures.setLen(0)
   if gOfflineTimer != nil:
     gOfflineTimer.free()
     gOfflineTimer = nil

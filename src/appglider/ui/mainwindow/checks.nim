@@ -292,52 +292,28 @@ proc refreshWorker(job: RefreshJob) {.thread.} =
 proc onRepoLookupResult(msg: RepoLookupResultMsg) {.nimcall.} =
   let win = gActiveWindow
   if win == nil: return
-  win.addPage.showRepoLookup(msg.repo, msg.name, msg.version, msg.description,
-                             msg.error, msg.iconCandidates)
+  if not msg.done:
+    win.addPage.lookupProgressed(msg.progress)
+    return
+  if win.lookupThreadStarted:
+    joinThread(win.lookupThread)
+    win.lookupThreadStarted = false
+  if win.lookupCancel != nil:
+    free(win.lookupCancel)
+    win.lookupCancel = nil
+  win.addPage.finishLookup(msg.outcome)
 
 proc repoLookupWorker(job: RepoLookupJob) {.thread.} =
   {.cast(gcsafe).}:
-    try:
-      let info = job.lib.discoverReleases(job.app, job.cancel, force = false, cheap = false)
-      let ch =
-        if info.stable.isSome: info.stable
-        elif info.preview.isSome: info.preview
-        else: info.newerStable
-      var ver = ""
-      if ch.isSome:
-        ver = versionText(ch.get.version)
-      var foundIcons: seq[IconCandidate]
-      if job.lib.client() != nil:
-        try:
-          foundIcons = icons.discoverIcons(job.lib.client(), job.app, job.cancel)
-        except Cancelled:
-          return
-        except CatchableError:
-          discard
-      runOnUi(RepoLookupResultMsg(
-        repo: job.app.repo,
-        name: job.app.name,
-        version: ver,
-        description: job.app.description,
-        iconCandidates: foundIcons,
-      ), onRepoLookupResult)
-    except Cancelled:
-      discard  # a newer lookup replaced this one, or the window is closing
-    except CatchableError as e:
-      runOnUi(RepoLookupResultMsg(
-        repo: job.app.repo,
-        name: job.app.name,
-        error: e.msg,
-      ), onRepoLookupResult)
+    let progress: IconProgress = proc(text: string) {.gcsafe.} =
+      runOnUi(RepoLookupResultMsg(done: false, progress: text), onRepoLookupResult)
+    let outcome = inspectRepository(job.lib, job.request, job.cancel, progress)
+    runOnUi(RepoLookupResultMsg(done: true, outcome: outcome), onRepoLookupResult)
 
-proc startRepoLookup(win: MainWindow, address, customName: string) =
-  let (found, problem) = lookupApp(address, customName)
-  if found.isNone:
-    win.addPage.showRepoLookup("", "", "", "", error = problem)
-    return
-  let app = found.get
+proc startRepoLookup(win: MainWindow, request: LookupRequest) =
   if win.lib == nil:
-    win.addPage.showRepoLookup(app.repo, app.name, "", app.description)
+    win.addPage.finishLookup(LookupOutcome(
+      app: request.app, target: request.app, error: "Library is not available."))
     return
   if win.lookupCancel != nil:
     win.lookupCancel.cancel()
@@ -348,5 +324,5 @@ proc startRepoLookup(win: MainWindow, address, customName: string) =
     free(win.lookupCancel)
   win.lookupCancel = newCancelToken()
   createThread(win.lookupThread, repoLookupWorker,
-               RepoLookupJob(lib: win.lib, app: app, cancel: win.lookupCancel))
+               RepoLookupJob(lib: win.lib, request: request, cancel: win.lookupCancel))
   win.lookupThreadStarted = true

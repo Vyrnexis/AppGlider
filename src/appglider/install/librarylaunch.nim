@@ -60,24 +60,46 @@ proc spawnProcess*(command: seq[string], environment: seq[(string, string)], cwd
     newSession: true,
   )).pid)
 
-proc exited(pid: int): bool =
-  ## Whether a launched process has ended (and is now reaped). Test pids (<= 0) never end.
-  if pid <= 0: return false
+proc exited(pid: int): tuple[ended: bool, code: Option[int]] =
+  ## Whether a launched process has ended (and is now reaped), with its exit status: the
+  ## exit code, or minus the signal that killed it; none when someone else reaped it.
+  ## Test pids (<= 0) never end.
+  if pid <= 0: return
   var status: cint
   let r = waitpid(Pid(pid), status, WNOHANG)
-  r == Pid(pid) or (r < 0 and errno == ECHILD)
+  if r == Pid(pid):
+    let code =
+      if WIFSIGNALED(status): -int(WTERMSIG(status))
+      else: int(WEXITSTATUS(status))
+    (true, some(code))
+  else:
+    (r < 0 and errno == ECHILD, none(int))
 
 proc reapProcesses*(lib: Library) =
   ## Forgets launched applications that have exited so they do not linger as zombies.
+  ## Their exit status is kept for `takeExit`.
   withLock lib.memLock:
     var alive = initTable[string, int]()
     for appId, pid in lib.launched:
-      if not exited(pid): alive[appId] = pid
+      let (ended, code) = exited(pid)
+      if not ended: alive[appId] = pid
+      elif code.isSome: lib.exits[pid] = code.get
     lib.launched = alive
+
+proc takeExit*(lib: Library, pid: int): Option[int] =
+  ## How the launched process `pid` ended, once; none while it runs, or when its status is
+  ## not known. Whichever thread reaped it, the status is here.
+  lib.reapProcesses()
+  withLock lib.memLock:
+    if pid in lib.exits:
+      result = some(lib.exits[pid])
+      lib.exits.del(pid)
 
 proc trackProcess*(lib: Library, appId: string, pid: int) =
   ## Records a launched process for `launch` and `reapProcesses`.
-  withLock lib.memLock: lib.launched[appId] = pid
+  withLock lib.memLock:
+    lib.exits.del(pid)  # left by an earlier process that had the same number
+    lib.launched[appId] = pid
 
 proc forgetProcess*(lib: Library, appId: string) =
   ## Drops the record of a launched process (it stays running).
@@ -92,8 +114,9 @@ proc launchedApps*(lib: Library): seq[string] =
   withLock lib.memLock:
     for appId in lib.launched.keys: result.add appId
 
-proc launch*(lib: Library, app: App, installed: Installed): string =
-  ## Starts the installed app with its launch options; returns the log file.
+proc launchTracked*(lib: Library, app: App, installed: Installed): tuple[log: string, pid: int] =
+  ## Starts the installed app with its launch options; returns the log file and the
+  ## process, whose end `takeExit` reports.
   if not installed.managed:
     raise newException(ValueError, "Only apps installed by AppGlider can be launched here.")
   discard lib.owned(app, installed.path)
@@ -139,4 +162,8 @@ proc launch*(lib: Library, app: App, installed: Installed): string =
     else:
       spawnProcess(command, environment, parentDir(installed.path), log)
   lib.trackProcess(app.id, pid)
-  log
+  (log, pid)
+
+proc launch*(lib: Library, app: App, installed: Installed): string =
+  ## Starts the installed app with its launch options; returns the log file.
+  lib.launchTracked(app, installed).log

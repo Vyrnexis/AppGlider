@@ -417,7 +417,7 @@ proc main(): int =
         if heldInst[].acceptWake():
           mainForm.bringToFront()
       wakeTimer.enabled = true
-    if opts.tray:
+    if opts.tray and mainForm.trayAvailable and closeToTray(settings):
       Application.stayAliveWhenHidden = true
       Application.mainForm = mainForm
       Application.run()

@@ -289,7 +289,12 @@ proc runTool(tool: string, args: openArray[string], captureStdout: bool,
   ## Runs `tool` with a clean environment, stdin from `/dev/null`, and a hard timeout.
   ## Setting `cancel` kills it and raises `Cancelled`.
   checkCancel(cancel)
-  let envTable = cleanEnvironment()
+  var envTable = cleanEnvironment()
+  let appDir = getEnv("APPDIR")
+  if appDir.len > 0 and tool.startsWith(appDir / ""):
+    let bundledLib = appDir / "usr" / "lib"
+    if dirExists(bundledLib):
+      envTable["LD_LIBRARY_PATH"] = bundledLib
   var env = newSeqOfCap[(string, string)](envTable.len)
   for k, v in envTable.pairs:
     env.add((k, v))

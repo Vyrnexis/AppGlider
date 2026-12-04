@@ -196,8 +196,8 @@ type
     rakRemoveFromLibrary
 
   RowMenuKind* = enum
-    rmDetails, rmLaunch, rmPin, rmSeparator, rmMoveUp, rmMoveDown, rmHold, rmRollback,
-    rmRemoval
+    rmDetails, rmLaunch, rmForceClose, rmOpenRepo, rmPin, rmSeparator,
+    rmMoveUp, rmMoveDown, rmHold, rmRollback, rmRemoval
 
   RowMenuEntry* = tuple[kind: RowMenuKind, caption: string]
 
@@ -248,6 +248,10 @@ proc rowMenuEntries*(row: RowItem, reorderable: bool): seq[RowMenuEntry] =
   result.add (rmDetails, "Open details")
   if row.installed.isSome:
     result.add (rmLaunch, "Launch")
+  if row.installed.isSome and row.running:
+    result.add (rmForceClose, "Force close")
+  if not row.app.manual:
+    result.add (rmOpenRepo, "Open repository")
   result.add (rmPin, if row.pinned: "Unpin" else: "Pin to top")
   if reorderable:
     result.add (rmMoveUp, "Move up")

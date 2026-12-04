@@ -258,6 +258,18 @@ method paint*(b: UpdatesBanner, c: Canvas) =
       c.fillRoundRect(dismissR, ButtonRadius, tint(at.warn, 0.16))
     c.textRect("×", font(DefaultFamily, 16'f32), dismissR, at.muted, taCenter, vaCenter)
 
+method canFocus*(b: UpdatesBanner): bool = b.isVisible and b.isEnabled
+
+method doKeyDown*(b: UpdatesBanner, key: var Key, shift: ShiftState) =
+  procCall doKeyDown(Control(b), key, shift)
+  if key == Key(0): return
+  if key in [keyEnter, keySpace] and b.actionLabel.len > 0 and not b.busy:
+    if b.onUpdateAll != nil: b.onUpdateAll(b)
+    key = Key(0)
+  elif key == keyEscape and b.showDismiss:
+    if b.onDismiss != nil: b.onDismiss(b)
+    key = Key(0)
+
 # -------------------------------------------------------------- NoticeBanner
 
 const

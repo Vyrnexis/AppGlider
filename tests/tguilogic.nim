@@ -651,11 +651,15 @@ suite "app page":
 
   test "the row menu offers only what fits the app state":
     check menu(rowOf(app)) ==
-      @["Open details", "Pin to top", "Move up", "Move down", "Remove from library"]
+      @["Open details", "Open repository", "Pin to top", "Move up", "Move down",
+        "Remove from library"]
     let installed = StatusInputs(installed: some(installedAt("1.0.0")))
     check menu(rowOf(app, installed)) ==
-      @["Open details", "Launch", "Pin to top", "Move up", "Move down", "Hold updates",
-        "Uninstall"]
+      @["Open details", "Launch", "Open repository", "Pin to top", "Move up", "Move down",
+        "Hold updates", "Uninstall"]
+    var runningRow = rowOf(app, installed)
+    runningRow.running = true
+    check "Force close" in menu(runningRow)
     check "Roll back" in menu(rowOf(app, installed, hasPrevious = true))
     # The removal is set apart from the rest.
     let entries = rowMenuEntries(rowOf(app), true)

@@ -102,6 +102,78 @@ proc ask(prompt: Prompt): tuple[button: int, ticked: bool] =
   finally:
     dlg.freeWindow()
 
+form OrphansForm:
+  ## Lists unrecognised entries in library.json so the user can choose which to forget.
+  caption = "Unrecognised library entries"
+  borderStyle = bsSingle
+  position = poScreenCenter
+  width = 560
+  height = 380
+  var checks: seq[tuple[appId: string, box: CheckBox]]
+  var forgetAccepted: bool = false
+  Label introLbl:
+    autoSize = false
+    wordWrap = true
+    layout = vaTop
+    caption = "These entries are in AppGlider's records but match no app in your library, " &
+      "for example a repository that was removed. They are kept untouched unless you tick " &
+      "them. Forgetting an entry never deletes files."
+  ScrollBox listBox:
+    hScrollMode = sbmNever
+    vScrollMode = sbmAuto
+    autoContentSize = false
+  Button forgetBtn:
+    caption = "Forget ticked entries"
+    isDefault = true
+  Button keepBtn:
+    caption = "Keep all"
+    isCancel = true
+
+  proc setup(self: OrphansForm, orphans: seq[Orphan]) =
+    let pad = 18'f32
+    let innerW = self.width - pad * 2
+    self.introLbl.setBounds(pad, pad, innerW, 56'f32)
+    let listY = pad + 64'f32
+    let listH = self.height - listY - 62'f32
+    self.listBox.setBounds(pad, listY, innerW, listH)
+    var cy = 8'f32
+    for o in orphans:
+      let cb = newCheckBox(self.listBox, orphanEntryText(o.appId, o.version, o.path),
+                           false, 8'f32, cy, innerW - 32'f32, 24'f32)
+      self.checks.add (appId: o.appId, box: cb)
+      cy += 28'f32
+    self.listBox.setContentSize(innerW - 16'f32, max(cy + 8'f32, listH))
+    let btnY = self.height - 46'f32
+    self.keepBtn.setBounds(self.width - pad - 96'f32, btnY, 96'f32, 30'f32)
+    self.forgetBtn.setBounds(self.width - pad - 96'f32 - 10'f32 - 164'f32, btnY, 164'f32, 30'f32)
+    let dlg = self
+    self.forgetBtn.onClick = proc(_: Control) =
+      dlg.forgetAccepted = true
+      dlg.modalResult = mrOk
+    self.keepBtn.onClick = proc(_: Control) =
+      dlg.forgetAccepted = false
+      dlg.modalResult = mrCancel
+
+proc reviewOrphans(win: MainWindow) =
+  if win.lib == nil or win.orphans.len == 0: return
+  let dlg = newOrphansForm()
+  dlg.setup(win.orphans)
+  var selected = initHashSet[string]()
+  try:
+    if dlg.showModal() == mrOk and dlg.forgetAccepted:
+      for item in dlg.checks:
+        if item.box.checked:
+          selected.incl item.appId
+  finally:
+    dlg.freeWindow()
+  if selected.len == 0: return
+  try:
+    win.lib.discardOrphans(selected)
+    win.loadFromLibrary()
+    win.showNotice(forgotOrphansNote(selected.len))
+  except CatchableError as e:
+    win.failureDialog("Couldn't update library records", describeError(e))
+
 # ------------------------------------------------------------------ work slot
 
 proc workSlotProblem(win: MainWindow): string =
@@ -444,6 +516,12 @@ proc openRowOverflowMenu(win: MainWindow, row: RowItem, formX, formY: float32) =
       win.rowMenu.addItem(entry.caption, proc(_: MenuItem) = targetWin.openAppPage(r.app))
     of rmLaunch:
       win.rowMenu.addItem(entry.caption, proc(_: MenuItem) = targetWin.launchApp(r))
+    of rmForceClose:
+      win.rowMenu.addItem(entry.caption, proc(_: MenuItem) = targetWin.askForceClose(r.app))
+    of rmOpenRepo:
+      win.rowMenu.addItem(entry.caption, proc(_: MenuItem) =
+        let url = sourceUrl(r.app)
+        if isSafeWebUrl(url): discard openURL(url.cstring))
     of rmPin:
       win.rowMenu.addItem(entry.caption, proc(_: MenuItem) = targetWin.togglePin(r.app.id))
     of rmSeparator:

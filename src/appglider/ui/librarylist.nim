@@ -138,17 +138,25 @@ proc chipWidth(status: AppStatus, textWidth: float32): float32 =
   let widest = if status.state == "busy": 260'f32 else: 180'f32
   min(max(ceil(textWidth) + 20'f32, 74'f32), widest)
 
+proc chipRect(l: LibraryList, idx: int, chipW: float32): RectF =
+  let (rowR, _, primaryR, _) = l.rowGeometry(idx)
+  rectF(primaryR.x - 12 - chipW, rowR.y, chipW, RowHeight)
+
 proc versionRect(l: LibraryList, idx: int, chipW: float32): RectF =
   let (rowR, _, primaryR, _) = l.rowGeometry(idx)
   rectF(primaryR.x - 12 - chipW - 12 - VersionW, rowR.y, VersionW, RowHeight)
 
-proc versionHint(l: LibraryList, idx: int, x, y: float32): string =
-  ## What the pointer's row says about its version, when it is over it.
+proc rowHint(l: LibraryList, idx: int, x, y: float32): string =
+  ## What the pointer's row says about its status chip or version, when over either.
   if idx notin 0 ..< l.rows.len or not l.canMeasure: return ""
   let status = l.rows[idx].status
   let chipW = chipWidth(status, l.measure(status.text, font(DefaultFamily, 12'f32)).w)
-  if l.versionRect(idx, chipW).contains(pointF(x, y)): rowVersionTooltip(l.rows[idx])
-  else: ""
+  let pt = pointF(x, y)
+  if chipW > 0 and l.chipRect(idx, chipW).contains(pt):
+    return status.tooltip
+  if l.versionRect(idx, chipW).contains(pt):
+    return rowVersionTooltip(l.rows[idx])
+  ""
 
 proc hitTestRow(l: LibraryList, x, y: float32): tuple[idx: int, part: RowHitKind] =
   if x < 1 or x >= l.contentWidth - 1 or y < 1 or y >= l.height - 1:
@@ -221,7 +229,7 @@ method doMouseMove*(l: LibraryList, shift: ShiftState, x, y: float32) =
     procCall doMouseMove(Container(l), shift, x, y)
     return
   let (idx, part) = l.hitTestRow(x, y)
-  l.hint = l.versionHint(idx, x, y)
+  l.hint = l.rowHint(idx, x, y)
   if idx != l.hoverRow or part != l.hoverPart:
     l.hoverRow = idx
     l.hoverPart = part
@@ -313,6 +321,12 @@ method doKeyDown*(l: LibraryList, key: var Key, shift: ShiftState) =
       let row = l.rows[l.selectedRow]
       if row.status.text != Waiting and l.onPrimaryAction != nil:
         l.onPrimaryAction(row)
+      key = Key(0)
+  elif key == keyF10 and ssShift in shift:
+    if l.selectedRow in 0 ..< l.rows.len and l.onOverflowClick != nil:
+      let (_, _, _, overflowR) = l.rowGeometry(l.selectedRow)
+      let formPt = l.clientToForm(pointF(overflowR.right, overflowR.bottom + 2))
+      l.onOverflowClick(l.rows[l.selectedRow], formPt.x, formPt.y)
       key = Key(0)
 
 method paint*(l: LibraryList, c: Canvas) =

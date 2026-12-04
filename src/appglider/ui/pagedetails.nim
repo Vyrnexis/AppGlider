@@ -84,7 +84,7 @@ proc checkedText*(checkedAt: Option[float], now = epochTime()): string =
   else:
     moment.format("dd MMM HH:mm")
 
-proc releaseBadge(prerelease, isLatest: bool): string =
+proc releaseBadge*(prerelease, isLatest: bool): string =
   if prerelease: PreReleaseBadge
   elif isLatest: LatestBadge
   else: ""

@@ -5,6 +5,7 @@
 import std/[math, options, os, strutils]
 import nimvcl
 import ../core/catalog
+import ../github/assets
 import ../install/[launchoptions, library]
 import ./[actionrules, appstatus, drawhelpers, pagedetails, theme, tokens, viewlogic]
 
@@ -44,6 +45,10 @@ type
     onFindIcon*: proc (app: App)
     onChooseIcon*: proc (app: App)
     onResetIcon*: proc (app: App)
+    onCheckNow*: proc (app: App)
+    onRepairShortcut*: proc (app: App)
+    onChangeBuild*: proc (app: App)
+    onRenameApp*: proc (app: App)
 
   ButtonVariant* = enum
     bvNormal
@@ -124,6 +129,7 @@ type
     installedKeyLbl, prevKeyLbl, stableKeyLbl, previewKeyLbl, checkedKeyLbl: Label
     installedVal, prevVal, stableVal, previewVal, checkedVal: VersionValue
     rollbackLink: LinkControl
+    checkNowLink: LinkControl
     rollbackHintLbl, versionNoteLbl, missingNoteLbl: Label
 
     # Right column (full-width for manual apps)
@@ -147,6 +153,12 @@ type
 
     manageCard: CardPanel
     manageTitle: Label
+    repairShortcutLbl, repairShortcutHint: Label
+    repairShortcutBtn: AppButton
+    changeBuildLbl, changeBuildHint: Label
+    changeBuildBtn: AppButton
+    renameLbl, renameHint: Label
+    renameBtn: AppButton
     forceCloseLbl, forceCloseHint: Label
     forceCloseBtn: AppButton
     manualRollbackLbl, manualRollbackHint: Label
@@ -682,6 +694,12 @@ proc initAppPageView*(v: AppPageView, owner: Component = nil) =
   v.rollbackLink.onClick = proc (_: Control) =
     if v.hasApp and v.callbacks.onRollback != nil:
       v.callbacks.onRollback(v.currentItem.app)
+  v.checkNowLink = newLinkControl(v.versionsCard, "Check now",
+                                  mutedIdle = false, alwaysUnderline = false,
+                                  fontSize = 13'f32)
+  v.checkNowLink.onClick = proc (_: Control) =
+    if v.hasApp and v.callbacks.onCheckNow != nil:
+      v.callbacks.onCheckNow(v.currentItem.app)
   v.rollbackHintLbl = makeRowLabel(v.versionsCard, "", size = 12'f32)
   v.rollbackHintLbl.wordWrap = true
   v.versionNoteLbl = makeRowLabel(v.versionsCard, "", size = 13'f32)
@@ -756,6 +774,27 @@ proc initAppPageView*(v: AppPageView, owner: Component = nil) =
   # Right column: MANAGE (danger panel)
   v.manageCard = newCardPanel(v, danger = true)
   v.manageTitle = makeSectionLabel(v.manageCard, "MANAGE")
+
+  v.repairShortcutLbl = makeRowLabel(v.manageCard, "Menu shortcut", bold = true, size = 14'f32)
+  v.repairShortcutHint = makeRowLabel(v.manageCard, "Create or repair the desktop menu entry", size = 12'f32)
+  v.repairShortcutBtn = newAppButton(v.manageCard, "Repair shortcut", bvNormal)
+  v.repairShortcutBtn.onClick = proc (_: Control) =
+    if v.hasApp and v.callbacks.onRepairShortcut != nil:
+      v.callbacks.onRepairShortcut(v.currentItem.app)
+
+  v.changeBuildLbl = makeRowLabel(v.manageCard, "Build variant", bold = true, size = 14'f32)
+  v.changeBuildHint = makeRowLabel(v.manageCard, "Automatic", size = 12'f32)
+  v.changeBuildBtn = newAppButton(v.manageCard, "Change build", bvNormal)
+  v.changeBuildBtn.onClick = proc (_: Control) =
+    if v.hasApp and v.callbacks.onChangeBuild != nil:
+      v.callbacks.onChangeBuild(v.currentItem.app)
+
+  v.renameLbl = makeRowLabel(v.manageCard, "Display name", bold = true, size = 14'f32)
+  v.renameHint = makeRowLabel(v.manageCard, "Change how this app appears in your library", size = 12'f32)
+  v.renameBtn = newAppButton(v.manageCard, "Rename…", bvNormal)
+  v.renameBtn.onClick = proc (_: Control) =
+    if v.hasApp and v.callbacks.onRenameApp != nil:
+      v.callbacks.onRenameApp(v.currentItem.app)
 
   v.forceCloseLbl = makeRowLabel(v.manageCard, "Force close", bold = true, size = 14'f32)
   v.forceCloseHint = makeRowLabel(v.manageCard, "Stop the running application", size = 12'f32)
@@ -842,6 +881,16 @@ proc applyTheme*(v: AppPageView, at: AppTheme) =
 
   v.manageCard.appTheme = at
   v.manageTitle.fontColor = at.danger
+  v.checkNowLink.appTheme = at
+  v.repairShortcutLbl.fontColor = at.text
+  v.repairShortcutHint.fontColor = at.faint
+  v.repairShortcutBtn.appTheme = at
+  v.changeBuildLbl.fontColor = at.text
+  v.changeBuildHint.fontColor = at.faint
+  v.changeBuildBtn.appTheme = at
+  v.renameLbl.fontColor = at.text
+  v.renameHint.fontColor = at.faint
+  v.renameBtn.appTheme = at
   v.forceCloseLbl.fontColor = at.text
   v.forceCloseHint.fontColor = at.faint
   v.forceCloseBtn.appTheme = at
@@ -976,8 +1025,20 @@ proc layoutVersionsCard(v: AppPageView, colW: float32): float32 =
   row(v.stableKeyLbl, v.stableVal, v.details.stable, valW)
   row(v.previewKeyLbl, v.previewVal, v.details.preview, valW)
   v.checkedKeyLbl.setBounds(CardPad, y, VersionCaptionW, VersionLineH)
-  v.checkedVal.setBounds(valX, y, valW, VersionLineH)
-  y += VersionLineH + 8'f32
+  let checkW = v.checkNowLink.preferredSize.w
+  v.checkNowLink.visible = not v.currentItem.app.manual
+  if v.checkNowLink.visible and v.checkedVal.naturalWidth + 10'f32 + checkW <= valW:
+    v.checkedVal.setBounds(valX, y, valW - checkW - 10'f32, VersionLineH)
+    v.checkNowLink.setBounds(CardPad + innerW - checkW, y - 1'f32, checkW, 22'f32)
+    y += VersionLineH + 8'f32
+  elif v.checkNowLink.visible:
+    v.checkedVal.setBounds(valX, y, valW, VersionLineH)
+    y += VersionLineH + 2'f32
+    v.checkNowLink.setBounds(valX - 2'f32, y, checkW, 22'f32)
+    y += 28'f32
+  else:
+    v.checkedVal.setBounds(valX, y, valW, VersionLineH)
+    y += VersionLineH + 8'f32
 
   v.placeText(v.versionNoteLbl, v.details.note, y, innerW)
   v.placeText(v.missingNoteLbl, v.details.missingNote, y, innerW)
@@ -1145,6 +1206,15 @@ proc layoutManageCard(v: AppPageView, colW: float32): float32 =
       btn.setBounds(CardPad, y + 44'f32, btnW, 32'f32)
       y += 78'f32
 
+  if v.repairShortcutBtn.visible:
+    addRow(v.repairShortcutLbl, v.repairShortcutHint, v.repairShortcutBtn)
+
+  if v.changeBuildBtn.visible:
+    addRow(v.changeBuildLbl, v.changeBuildHint, v.changeBuildBtn)
+
+  if v.renameBtn.visible:
+    addRow(v.renameLbl, v.renameHint, v.renameBtn)
+
   if v.forceCloseBtn.visible:
     addRow(v.forceCloseLbl, v.forceCloseHint, v.forceCloseBtn)
 
@@ -1187,8 +1257,9 @@ proc layoutPage(v: AppPageView) =
     v.prefsCard.setBounds(PagePad, y, innerW, prefsH)
     y += prefsH + PanelGap
 
-    let manageVisible = v.forceCloseBtn.visible or v.manualRollbackBtn.visible or
-                        v.removeBtn.visible
+    let manageVisible = v.repairShortcutBtn.visible or v.changeBuildBtn.visible or
+                        v.renameBtn.visible or v.forceCloseBtn.visible or
+                        v.manualRollbackBtn.visible or v.removeBtn.visible
     v.manageCard.visible = manageVisible
     if manageVisible:
       let manageH = v.layoutManageCard(innerW)
@@ -1219,8 +1290,9 @@ proc layoutPage(v: AppPageView) =
     v.prefsCard.setBounds(rightX, ry, rightW, prefsH)
     ry += prefsH + PanelGap
 
-    let manageVisible = v.forceCloseBtn.visible or v.manualRollbackBtn.visible or
-                        v.removeBtn.visible
+    let manageVisible = v.repairShortcutBtn.visible or v.changeBuildBtn.visible or
+                        v.renameBtn.visible or v.forceCloseBtn.visible or
+                        v.manualRollbackBtn.visible or v.removeBtn.visible
     v.manageCard.visible = manageVisible
     if manageVisible:
       let manageH = v.layoutManageCard(rightW)
@@ -1354,7 +1426,33 @@ proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
   finally:
     v.syncing = false
 
-  # Manage danger panel: show ONLY applicable actions
+  # Manage panel: show ONLY applicable actions
+  let showRepair = item.installed.isSome
+  v.repairShortcutLbl.visible = showRepair
+  v.repairShortcutHint.visible = showRepair
+  v.repairShortcutBtn.visible = showRepair
+  v.repairShortcutBtn.enabled = not busy
+
+  let showChangeBuild = not app.manual
+  v.changeBuildLbl.visible = showChangeBuild
+  v.changeBuildHint.visible = showChangeBuild
+  v.changeBuildBtn.visible = showChangeBuild
+  if showChangeBuild:
+    let lbl = if app.buildVariant.len > 0: variantLabel(app.buildVariant) else: ""
+    v.changeBuildHint.caption =
+      if lbl.len > 0: lbl
+      elif app.buildVariant.len > 0: app.buildVariant
+      else: "Automatic"
+    v.changeBuildBtn.enabled = not busy
+
+  let showRename = app.manual
+  v.renameLbl.visible = showRename
+  v.renameHint.visible = showRename
+  v.renameBtn.visible = showRename
+  v.renameBtn.enabled = not busy
+
+  v.checkNowLink.enabled = not busy and not inputs.refreshing
+
   v.forceCloseLbl.visible = item.running
   v.forceCloseHint.visible = item.running
   v.forceCloseBtn.visible = item.running

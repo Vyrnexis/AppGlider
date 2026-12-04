@@ -222,3 +222,24 @@ method paint*(s: SidebarView, c: Canvas) =
     else: at.faint
   c.textRect(s.githubText, statusFont, rectF(18, divY + 29, r.w - 32, 18),
              ghCol, taLeft, vaCenter)
+
+method canFocus*(s: SidebarView): bool = s.isVisible and s.isEnabled
+
+method doKeyDown*(s: SidebarView, key: var Key, shift: ShiftState) =
+  procCall doKeyDown(Control(s), key, shift)
+  if key == Key(0): return
+  let pages = [npLibrary, npUpdates, npAddApp, npSettings]
+  var idx = 0
+  for i, p in pages:
+    if p == s.activePage: idx = i
+  if key == keyDown:
+    idx = (idx + 1) mod pages.len
+  elif key == keyUp:
+    idx = (idx + pages.len - 1) mod pages.len
+  else:
+    return
+  key = Key(0)
+  s.activePage = pages[idx]
+  s.invalidate()
+  if s.onNavigate != nil:
+    s.onNavigate(s.activePage)

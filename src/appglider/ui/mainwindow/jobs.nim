@@ -19,7 +19,7 @@ type
 
   RepoLookupJob = object
     lib: Library
-    app: App
+    request: LookupRequest
     cancel: CancelToken
 
   RunningScanJob = object
@@ -63,12 +63,9 @@ type
     error: string
 
   RepoLookupResultMsg = object
-    repo: string
-    name: string
-    version: string
-    description: string
-    iconCandidates: seq[IconCandidate]
-    error: string
+    done: bool
+    progress: string
+    outcome: LookupOutcome
 
   SelfUpdateJob = object
     lib: Library

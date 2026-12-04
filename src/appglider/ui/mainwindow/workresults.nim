@@ -129,6 +129,7 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
   defer:
     if not win.windowGone:  # not closed or quitting while a dialog was up
       win.syncSortButton()
+      win.addPage.setWindowBusy(win.taskBusy)
       # Updates found on schedule are announced once the task that held them up is done.
       if msg.done and msg.kind != wkForceClose:
         win.notifyWhenIdle()
@@ -147,6 +148,13 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
 
   of wkAddFile:
     win.actionRunning = false
+    win.addPage.showFileBusy("")
+    if msg.cancelled:
+      if win.activeView == avAdd:
+        win.addPage.showPickedFile("", "", "", "", "", error = "Cancelled.")
+      else:
+        win.showNotice("Cancelled adding " & msg.appName & ".")
+      return
     if msg.error.len > 0:
       if win.activeView == avAdd:
         win.addPage.showPickedFile("", "", "", "", "", error = msg.error)
@@ -287,6 +295,8 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
         win.transferMap.del(msg.appId)
         var inp = win.statusMap.getOrDefault(msg.appId)
         inp.working = ""
+        if msg.installed.isSome:
+          inp.installed = msg.installed
         if msg.release.isSome:
           inp.release = msg.release
         if msg.error.len > 0:

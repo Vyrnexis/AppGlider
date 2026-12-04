@@ -198,3 +198,30 @@ proc followingMoves*[T](lib: Library, app: App, run: proc (app: App): T): T =
     result = run(app)
   except RepositoryMoved as moved:
     result = run(lib.moveRepository(app.id, moved.newRepo))
+
+proc renameManualApp*(lib: Library, appId, newName: string, refreshDatabase = true): App =
+  ## Changes the display name of an app added from a file, updating its menu entry.
+  var shortcutUpdated = false
+  libLocked(lib):
+    let known = lib.apps
+    var current = none(App)
+    for app in known:
+      if app.id == appId:
+        current = some(app)
+        break
+    if current.isNone or not current.get.manual:
+      raise newException(ValueError, "Only apps added from a file can be renamed.")
+    let old = current.get
+    result = manualApp(newName, old.file, some(old.id))
+    if result.name == old.name:
+      return old
+    lib.saveRepositories(known.mapIt(if it.id == appId: result else: it))
+    let scanned = lib.scan(lib.records)
+    if appId in scanned:
+      try:
+        discard lib.writeMenuEntry(result, scanned[appId].path)
+        shortcutUpdated = true
+      except OSError, IOError, ValueError:
+        discard
+  if shortcutUpdated and refreshDatabase:
+    lib.updateDesktopDatabase()

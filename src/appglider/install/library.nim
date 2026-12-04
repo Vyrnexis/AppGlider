@@ -47,12 +47,14 @@ export libraryregistry.Orphan, libraryregistry.PreviousCopy, libraryregistry.ent
   libraryregistry.owned
 export libraryshortcuts.iconPath, libraryshortcuts.shortcuts, libraryshortcuts.writeMenuEntry,
   libraryshortcuts.updateDesktopDatabase, libraryshortcuts.setLaunchOptions,
-  libraryshortcuts.writeIcon, libraryshortcuts.usesDefaultIcon, libraryshortcuts.setIcon
+  libraryshortcuts.writeIcon, libraryshortcuts.usesDefaultIcon, libraryshortcuts.setIcon,
+  libraryshortcuts.repairShortcut
 export librarylaunch.MaxLogBytes, librarylaunch.ForceCloseGraceSeconds,
-  librarylaunch.appRunning, librarylaunch.reapProcesses, librarylaunch.runningApps,
+  librarylaunch.appRunning, librarylaunch.reapProcesses, librarylaunch.takeExit,
+  librarylaunch.runningApps,
   librarylaunch.forceClose, librarylaunch.spawnProcess, librarylaunch.trackProcess,
   librarylaunch.forgetProcess, librarylaunch.launchedProcess, librarylaunch.launchedApps,
-  librarylaunch.launch
+  librarylaunch.launch, librarylaunch.launchTracked
 export libraryretire.removeEmptyRoot, libraryretire.removeAppFile, libraryretire.retireFiles
 export librarysweep.StaleStageSeconds, librarysweep.cleanupStale
 export libraryportable.PortableSuffixes, libraryportable.portableMoves,
@@ -60,7 +62,8 @@ export libraryportable.PortableSuffixes, libraryportable.portableMoves,
 export librarycatalog.ImportPlan, librarycatalog.addRepository, librarycatalog.planImport,
   librarycatalog.importCatalog, librarycatalog.exportEntries, librarycatalog.setUpdateHold,
   librarycatalog.removeRepository, librarycatalog.discardManualFiles,
-  librarycatalog.forgetMissing, librarycatalog.moveRepository, librarycatalog.followingMoves
+  librarycatalog.forgetMissing, librarycatalog.moveRepository, librarycatalog.followingMoves,
+  librarycatalog.renameManualApp
 when defined(appgliderTesting):
   export librarycore.Hook, libraryregistry.libraryParses
 

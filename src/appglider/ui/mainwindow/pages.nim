@@ -94,6 +94,37 @@ proc wirePageCallbacks(win: MainWindow) =
         win.showNotice("Reset icon for " & app.name & ".")
       except CatchableError as e:
         win.showNotice(describeError(e)),
+    onCheckNow: proc(app: App) =
+      win.checkSingleApp(app),
+    onRepairShortcut: proc(app: App) =
+      if win.lib == nil: return
+      try:
+        discard win.lib.repairShortcut(app, refreshDatabase = false)
+        win.startDesktopDbRefresh()
+        win.showNotice("Menu shortcut created or repaired for " & app.name & ".")
+      except CatchableError as e:
+        win.showNotice(describeError(e)),
+    onChangeBuild: proc(app: App) =
+      if win.lib == nil or app.manual: return
+      let rowOpt = win.findRowById(app.id)
+      if rowOpt.isSome:
+        win.pickBuild(rowOpt.get),
+    onRenameApp: proc(app: App) =
+      if win.lib == nil or not app.manual: return
+      var name = app.name
+      if not inputQuery("Rename app", "Display name for " & app.name & ":", name):
+        return
+      let trimmed = name.strip()
+      if trimmed.len == 0 or trimmed == app.name: return
+      try:
+        let renamed = win.lib.renameManualApp(app.id, trimmed, refreshDatabase = false)
+        win.startDesktopDbRefresh()
+        win.trayAppsKey.setLen(0)
+        win.loadFromLibrary()
+        win.syncOpenAppPage()
+        win.showNotice("Renamed to " & renamed.name & ".")
+      except CatchableError as e:
+        win.showNotice(describeError(e)),
   )
 
   proc handleDroppedFiles(win: MainWindow, files: seq[string]) =
@@ -122,30 +153,31 @@ proc wirePageCallbacks(win: MainWindow) =
     win.handleDroppedFiles(files)
 
   win.addPage.callbacks = AddPageCallbacks(
-    onLookupRepo: proc(address, customName: string) =
-      win.startRepoLookup(address, customName),
-    onConfirmAddRepo: proc(repo, name, description: string, preview: bool,
-                           iconPng: Option[string]) =
+    knownApps: proc(): seq[App] = win.allApps,
+    onLookupRepo: proc(request: LookupRequest) =
+      win.startRepoLookup(request),
+    onCancelLookup: proc() =
+      if win.lookupCancel != nil:
+        win.lookupCancel.cancel(),
+    onAddRepo: proc(installNow: bool) =
       if win.lib == nil: return
-      try:
-        let app = customApp(repo, some(name), includePrereleases = preview,
-                            description = description)
-        win.lib.addRepository(app)
-        if iconPng.isSome:
-          try:
-            win.lib.setIcon(app, iconPng)
-          except CatchableError:
-            discard
-        win.loadFromLibrary()
+      let added = win.lib.addInspected(win.addPage.form)
+      win.addPage.syncForm()
+      if added.isNone: return
+      let (app, warning) = added.get
+      win.loadFromLibrary()
+      if installNow:
+        win.openAppPage(app)
+        if warning.len > 0:
+          win.showNotice(warning.strip())
+        win.startAppInstall(app, isUpdate = false)
+      else:
         win.activePage = npLibrary
+        win.sidebar.activePage = npLibrary
+        win.sidebar.invalidate()
         win.setActiveView(avLibrary)
         win.rebuildRows()
-        win.showNotice("Added " & app.name & " to library.")
-        if iconPng.isNone:
-          if win.lib.usesDefaultIcon(app):
-            win.startIconDiscovery(app, interactive = false)
-      except CatchableError as e:
-        win.addPage.showRepoLookup("", "", "", "", error = describeError(e)),
+        win.showNotice(addedNote(app.name, warning)),
     onChooseRepoIcon: proc() =
       let dlg = newOpenDialog(win)
       dlg.title = "Choose icon"
@@ -179,6 +211,8 @@ proc wirePageCallbacks(win: MainWindow) =
         return
       if not win.prepareWorkSlot(): return
       win.actionRunning = true
+      win.addPage.showFileBusy("Adding " & app.name & "…")
+      win.addPage.setWindowBusy(true)
       win.startWork(WorkJob(
         kind: wkAddFile,
         lib: win.lib,
@@ -189,6 +223,14 @@ proc wirePageCallbacks(win: MainWindow) =
         identify: win.pickedIdentify,
         cancel: win.workCancel,
       )),
+    onCancelFileAdd: proc() =
+      if win.inspectStarted and win.inspectCancel != nil:
+        win.inspectPending = ""
+        win.inspectCancel.cancel()
+        win.addPage.showFileBusy("Cancelling…")
+      elif win.actionRunning and win.workCancel != nil:
+        win.workCancel.cancel()
+        win.addPage.showFileBusy("Cancelling…"),
   )
 
   win.settingsPage.callbacks = SettingsCallbacks(
@@ -300,7 +342,8 @@ proc showPage*(win: MainWindow, page: string, settingsSection = 0) =
     win.activePage = npAddApp
     win.sidebar.activePage = npAddApp
     win.sidebar.invalidate()
-    addpage.reset(win.addPage)
+    if win.addPage.startForm() and win.lookupCancel != nil:
+      win.lookupCancel.cancel()
     win.setActiveView(avAdd)
   of "settings":
     win.activePage = npSettings

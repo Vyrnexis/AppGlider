@@ -7,6 +7,10 @@ proc startupWorker(job: StartupJob) {.thread.} =
     except CatchableError:
       discard
     try:
+      discard job.lib.shortcuts.refreshShortcuts(job.cancel)
+    except CatchableError:
+      discard
+    try:
       discard job.lib.cleanupStale(job.cancel)
     except CatchableError:
       discard

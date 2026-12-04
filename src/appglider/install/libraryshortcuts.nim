@@ -157,3 +157,14 @@ proc discardDesktopFiles*(lib: Library, appId: string) =
     try:
       if not isLink(lib.dataDir / folder): removeFile(lib.dataDir / folder / name)
     except OSError: discard
+
+proc repairShortcut*(lib: Library, app: App, refreshDatabase = true): string =
+  ## Creates or rewrites the desktop menu shortcut for an installed app.
+  libLocked(lib):
+    let current = lib.currentApp(app.id)
+    let scanned = lib.scan(lib.records)
+    if current.id notin scanned:
+      raise newException(ValueError, "The app is not installed.")
+    result = lib.writeMenuEntry(current, scanned[current.id].path)
+  if refreshDatabase:
+    lib.updateDesktopDatabase()
