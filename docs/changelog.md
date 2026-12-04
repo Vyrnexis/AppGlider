@@ -2,7 +2,7 @@
 
 What changed in each release of AppGlider, newest first. Releases up to 0.3.0 were published as AppHarbour. Full notes for each release are on the [Releases page](https://github.com/Vyrnexis/AppGlider/releases). Ideas that may come next are on the [roadmap](roadmap.md).
 
-## 2.0.0
+## 2.0.0 — 4 December 2026
 
 AppGlider has been rewritten from Python and Qt in [Nim](https://nim-lang.org/), with its
 interface drawn by [nimvcl](https://github.com/Vyrnexis/nimvcl) on SDL3. It looks and works
