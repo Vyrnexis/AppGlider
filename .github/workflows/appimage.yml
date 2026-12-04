@@ -55,7 +55,7 @@ jobs:
           sudo apt-get install -y \
             build-essential cmake ninja-build pkg-config binutils squashfs-tools zsync zstd \
             libssl-dev libdbus-1-dev libfreetype-dev libharfbuzz-dev \
-            libwayland-dev libxkbcommon-dev libx11-dev libxext-dev \
+            libwayland-dev libdecor-0-dev libxkbcommon-dev libx11-dev libxext-dev \
             libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev \
             libgl1-mesa-dev libegl1-mesa-dev libgbm-dev libdrm-dev \
             libasound2-dev libpulse-dev libpipewire-0.3-dev
@@ -65,7 +65,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /tmp/sdl3-prefix
-          key: sdl3-${{ runner.os }}-${{ env.SDL3_VERSION }}-${{ env.SDL3_TTF_VERSION }}-${{ env.SDL3_IMAGE_VERSION }}
+          key: sdl3-${{ runner.os }}-${{ env.SDL3_VERSION }}-${{ env.SDL3_TTF_VERSION }}-${{ env.SDL3_IMAGE_VERSION }}-libdecor
 
       - name: Build SDL3, SDL3_ttf and SDL3_image
         if: steps.cache-sdl3.outputs.cache-hit != 'true'
@@ -81,9 +81,12 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PREFIX" \
             -DCMAKE_INSTALL_LIBDIR=lib \
+            -DSDL_WAYLAND_LIBDECOR=ON \
+            -DSDL_WAYLAND_LIBDECOR_SHARED=ON \
             -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
           cmake --build build-sdl3
           cmake --install build-sdl3
+          strings "$PREFIX/lib/libSDL3.so.0" | grep -F 'libdecor-0.so.0' >/dev/null
 
           curl -fsSL "https://github.com/libsdl-org/SDL_ttf/releases/download/release-${SDL3_TTF_VERSION}/SDL3_ttf-${SDL3_TTF_VERSION}.tar.gz" | tar xz
           cmake -S "SDL3_ttf-${SDL3_TTF_VERSION}" -B build-ttf -G Ninja \
