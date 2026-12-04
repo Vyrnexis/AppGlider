@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AppGlider: AppImage manager and updater for Linux</title>
+<meta name="description" content="AppGlider is a free AppImage manager for Linux. Install and update AppImages from GitHub releases, verify every download and roll back in one click.">
+<link rel="canonical" href="https://appglider.org/">
+<meta name="theme-color" content="#eef0f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15181e" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/assets/appglider-taskbar-icon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="/assets/appglider-taskbar-256.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="AppGlider">
+<meta property="og:title" content="AppGlider: AppImage manager and updater for Linux">
+<meta property="og:description" content="Install AppImages from GitHub releases, check each download before it runs, keep your menu tidy and roll back when an update misbehaves.">
+<meta property="og:url" content="https://appglider.org/">
+<meta property="og:image" content="https://appglider.org/assets/appglider-social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="AppGlider, an AppImage manager and updater for Linux, showing its Library page.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="AppGlider: AppImage manager and updater for Linux">
+<meta name="twitter:description" content="Install AppImages from GitHub releases, check each download before it runs, keep your menu tidy and roll back when an update misbehaves.">
+<meta name="twitter:image" content="https://appglider.org/assets/appglider-social.png">
+<meta name="twitter:image:alt" content="AppGlider, an AppImage manager and updater for Linux, showing its Library page.">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "AppGlider",
+  "description": "A free AppImage manager and updater for Linux that installs AppImages from GitHub releases, verifies each download and lets you roll back.",
+  "url": "https://appglider.org/",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Linux (x86_64)",
+  "downloadUrl": "https://github.com/Vyrnexis/AppGlider/releases/latest",
+  "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "image": "https://appglider.org/assets/appglider-social.png",
+  "screenshot": "https://appglider.org/assets/appglider-library.png",
+  "codeRepository": "https://github.com/Vyrnexis/AppGlider",
+  "author": { "@type": "Person", "name": "Vyrnexis", "url": "https://github.com/Vyrnexis" }
+}
+</script>
+<link rel="stylesheet" href="/styles.css">
+<script src="/site.js" defer></script>
+</head>
+<body data-version="1.0.3">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="/" aria-label="AppGlider home">
+      <img src="/assets/appglider-taskbar-icon.svg" width="32" height="32" alt="">
+      <span>AppGlider</span>
+    </a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a href="#questions">Questions</a>
+      <a href="/docs/">Docs</a>
+      <a href="https://github.com/Vyrnexis/AppGlider">GitHub</a>
+    </nav>
+    <a class="btn btn-primary btn-small" href="https://github.com/Vyrnexis/AppGlider/releases/latest" data-download>Download</a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero wrap" aria-labelledby="hero-title">
+    <div class="hero-text">
+      <h1 id="hero-title">Install and update AppImages straight from GitHub.</h1>
+      <p class="lead">AppGlider is a free AppImage manager for Linux. It installs AppImages from GitHub releases, checks each download before it runs, keeps your menu tidy and lets you roll back.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/Vyrnexis/AppGlider/releases/latest" data-download data-download-long>Download for Linux</a>
+        <a class="btn btn-secondary" href="https://github.com/Vyrnexis/AppGlider">View source</a>
+      </div>
+      <p class="small muted">x86_64 AppImage · GPL-3.0-or-later</p>
+    </div>
+
+    <div class="shots">
+      <div class="window">
+        <div class="window-bar" aria-hidden="true"><span>AppGlider</span></div>
+        <div class="tabs" role="tablist" aria-label="Screenshots">
+          <button type="button" role="tab" id="tab-library" aria-controls="panel-library" aria-selected="true">Library</button>
+          <button type="button" role="tab" id="tab-updates" aria-controls="panel-updates" aria-selected="false" tabindex="-1">Updates</button>
+          <button type="button" role="tab" id="tab-app" aria-controls="panel-app" aria-selected="false" tabindex="-1">App page</button>
+          <button type="button" role="tab" id="tab-storage" aria-controls="panel-storage" aria-selected="false" tabindex="-1">Storage</button>
+          <button type="button" role="tab" id="tab-add" aria-controls="panel-add" aria-selected="false" tabindex="-1">Add app</button>
+        </div>
+        <div class="panels">
+          <div role="tabpanel" id="panel-library" aria-labelledby="tab-library">
+            <img src="/assets/appglider-library.png" width="1040" height="720" alt="The Library page lists installed apps as rows. Each row has a version, one status chip and one button. Two rows show updates waiting.">
+          </div>
+          <div role="tabpanel" id="panel-updates" aria-labelledby="tab-updates" hidden>
+            <img src="/assets/appglider-updates.png" width="1040" height="720" loading="lazy" alt="The Updates page shows only the apps with a newer version, with an Update all button in a banner above them.">
+          </div>
+          <div role="tabpanel" id="panel-app" aria-labelledby="tab-app" hidden>
+            <img src="/assets/appglider-app-page.png" width="1040" height="1110" loading="lazy" alt="An app's page with release notes and versions on the left, and preferences and a Manage section with Roll back and Uninstall on the right.">
+          </div>
+          <div role="tabpanel" id="panel-storage" aria-labelledby="tab-storage" hidden>
+            <img src="/assets/appglider-storage.png" width="1040" height="720" loading="lazy" alt="Settings, Storage section. A bar splits disk space between versions in use and copies kept for roll back, with each app listed below.">
+          </div>
+          <div role="tabpanel" id="panel-add" aria-labelledby="tab-add" hidden>
+            <img src="/assets/appglider-add-app.png" width="1040" height="980" loading="lazy" alt="The Add app page, after inspecting a GitHub repository, showing the release and build that AppGlider found.">
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="section wrap" aria-labelledby="features-title">
+    <h2 id="features-title">What it does</h2>
+    <ul class="cards">
+      <li class="card">
+        <svg class="icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><path d="M12 3 5 6v5.5c0 4.2 2.9 7.6 7 9 4.1-1.4 7-4.8 7-9V6l-7-3Z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg>
+        <h3>Checked before it runs</h3>
+        <p>AppGlider needs a published SHA-256 checksum. Before an install is used, it checks the download against it, along with the file size, the AppImage header and the CPU type. A failed or cancelled download leaves the current version alone.</p>
+      </li>
+      <li class="card">
+        <svg class="icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+        <h3>Roll back in one click</h3>
+        <p>It keeps the previous version of each app. If an update misbehaves, roll back from the app's page or its menu. The Storage page shows how much space those kept copies use.</p>
+      </li>
+      <li class="card">
+        <svg class="icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v9M7.5 12h9"/></svg>
+        <h3>Any GitHub repository</h3>
+        <p>Paste a public repository address to add it, or add an AppImage you already have from a file. Choose stable releases or previews for each app, and pick a build when a release has several. Share your list as a plain-text catalog.</p>
+      </li>
+      <li class="card">
+        <svg class="icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><path d="M14 17h6.5M17.25 13.75v6.5"/></svg>
+        <h3>Menu entries that fit</h3>
+        <p>Each entry uses the app's own category, file types and window class. You can set launch arguments and environment variables for each app.</p>
+      </li>
+      <li class="card">
+        <svg class="icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-5"/><path d="M6 18h.01M18 18h.01M12 7v.01"/></svg>
+        <h3>Easy on GitHub's limits</h3>
+        <p>Routine checks of stable apps read GitHub's latest-release redirect instead of the API. The API is used when a new version appears, or when you add, inspect or install an app. No account or token is needed.</p>
+      </li>
+      <li class="card">
+        <svg class="icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/></svg>
+        <h3>Keeps itself up to date</h3>
+        <p>AppGlider offers its own updates too. It can sit in the system tray, check on a schedule you choose and, if you turn it on, send a desktop notification when updates are found.</p>
+      </li>
+    </ul>
+  </section>
+
+  <section id="install" class="section wrap" aria-labelledby="install-title">
+    <h2 id="install-title">Install</h2>
+    <ol class="steps">
+      <li>
+        <h3>Download</h3>
+        <p>Get the <code>AppGlider-…-x86_64.AppImage</code> file from the <a href="https://github.com/Vyrnexis/AppGlider/releases/latest" data-release-page>latest release</a>. Keep it somewhere permanent, such as <code>~/Applications</code>.</p>
+      </li>
+      <li>
+        <h3>Make it runnable</h3>
+        <div class="code"><pre><code id="code-chmod">chmod +x AppGlider-*-x86_64.AppImage</code></pre><button class="copy" type="button" data-copy="code-chmod" aria-label="Copy the chmod command" hidden>Copy</button></div>
+      </li>
+      <li>
+        <h3>Run it</h3>
+        <div class="code"><pre><code id="code-run">./AppGlider-*-x86_64.AppImage</code></pre><button class="copy" type="button" data-copy="code-run" aria-label="Copy the run command" hidden>Copy</button></div>
+        <p>It adds itself to your application menu.</p>
+      </li>
+    </ol>
+    <p><strong>You need</strong> a 64-bit (x86_64) Linux desktop about as new as Ubuntu 22.04 (glibc 2.35 or newer). Everything else is included.</p>
+    <p>If it will not start and the message mentions FUSE, see <a href="/docs/troubleshooting/">if something goes wrong</a> in the guide.</p>
+    <p>On Nix, run:</p>
+    <div class="code"><pre><code id="code-nix">nix run github:Vyrnexis/AppGlider</code></pre><button class="copy" type="button" data-copy="code-nix" aria-label="Copy the Nix command" hidden>Copy</button></div>
+    <p class="small muted">The flake is contributed by the community and is not tested on aarch64-linux.</p>
+  </section>
+
+  <section id="verify" class="section wrap" aria-labelledby="verify-title">
+    <h2 id="verify-title">Check your download</h2>
+    <p>Each release has a <a href="https://github.com/Vyrnexis/AppGlider/releases/latest" data-sums>SHA256SUMS.txt</a> file. Download it into the same folder as the AppImage, then run:</p>
+    <div class="code"><pre><code id="code-sums">sha256sum -c --ignore-missing SHA256SUMS.txt</code></pre><button class="copy" type="button" data-copy="code-sums" aria-label="Copy the checksum command" hidden>Copy</button></div>
+    <p>It should print <code>OK</code> next to the AppImage's name.</p>
+    <p class="small muted" data-version-line></p>
+  </section>
+
+  <section id="questions" class="section wrap" aria-labelledby="questions-title">
+    <h2 id="questions-title">Questions</h2>
+    <div class="faq">
+      <details>
+        <summary>How is it different from Gear Lever or AppImageLauncher?</summary>
+        <p>Both put AppImages in your menu and keep them updated. Gear Lever, a Flatpak, is a good choice if you already have AppImage files, and it supports more sources, including GitLab, Codeberg, Forgejo, FTP and direct links.</p>
+        <p>AppImageLauncher adds AppImages to your menu when you first open them, and updates the ones that carry their own update information.</p>
+        <p>AppGlider starts from the GitHub repository instead. It requires a published checksum, keeps a version to roll back to and is an AppImage itself.</p>
+      </details>
+      <details>
+        <summary>Where does it keep files?</summary>
+        <p>Apps go in a folder you choose under Settings, then Storage. The default is <code>~/.local/share/appglider/apps</code>. Its library, caches and logs are in <code>~/.local/share/appglider</code>, and its settings are in <code>~/.config/AppGlider</code>.</p>
+        <p>Menu entries are in <code>~/.local/share/applications</code>. If you turn on Start with my desktop, one login entry is added in <code>~/.config/autostart</code>.</p>
+      </details>
+      <details>
+        <summary>Does it need root?</summary>
+        <p>No. Everything is installed in your home folder.</p>
+      </details>
+      <details>
+        <summary>How do I uninstall an app, or AppGlider?</summary>
+        <p>For an app, open its menu on the row and choose Uninstall. This removes the app and its menu entries. Your documents and the app's own settings stay.</p>
+        <p>AppGlider has no uninstaller of its own. Uninstall your apps first and turn off <strong>Start with my desktop</strong> in Settings. Then quit AppGlider and delete its AppImage and its menu entry, <code>~/.local/share/applications/appglider.desktop</code>. To remove its data too, delete <code>~/.local/share/appglider</code> and <code>~/.config/AppGlider</code>.</p>
+      </details>
+      <details>
+        <summary>Is it free?</summary>
+        <p>Yes. AppGlider is free software under the GPL-3.0-or-later licence, and the source is on <a href="https://github.com/Vyrnexis/AppGlider">GitHub</a>.</p>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap footer-inner">
+    <p>© 2026 Vyrnexis · <a href="https://github.com/Vyrnexis/AppGlider/blob/main/LICENSE">GPL-3.0-or-later</a></p>
+    <p class="footer-links">
+      <a href="https://github.com/Vyrnexis/AppGlider">Source</a>
+      <a href="/docs/">Docs</a>
+      <!--email_off--><a href="mailto:contact@appglider.org">contact@appglider.org</a><!--/email_off-->
+    </p>
+  </div>
+</footer>
+</body>
+</html>

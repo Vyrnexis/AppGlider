@@ -1,3 +1,4 @@
+# Nim build output
 build/
 deps/
 dist/
@@ -5,7 +6,40 @@ nimcache/
 *.out
 /appglider_cli
 /appglider
-.claude/
-AGENTS.md
-HANDOFF.md
-CLAUDE.md
+
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.backups/
+/docs/archive/
+
+# Local downloads and diagnostic output
+*.AppImage
+*.AppImage.zsync
+*.log
+.coverage
+.coverage.*
+htmlcov/
+
+# Local notes
+/AGENTS.md
+/HANDOFF.md
+/agents.md
+/handoff.md
+/.claude/
+/CLAUDE.md
+
+# Local environment and editor files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+/site/docs/
