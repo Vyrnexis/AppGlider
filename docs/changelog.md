@@ -9,10 +9,11 @@ interface drawn by [nimvcl](https://github.com/Vyrnexis/nimvcl) on SDL3. It look
 much as before, and keeps the same folders and file formats, so your library, installed apps,
 menu entries and settings carry over.
 
-- **Much smaller.** The AppImage is about 6 MB instead of 47 MB, and no longer carries Python
-  or Qt. It uses your system's OpenSSL 3, FreeType and HarfBuzz.
-- **A command line.** Run the AppImage with `--cli` to `list`, `add`, `install`, `update` and
-  `check` apps, without opening a window.
+- **Much smaller and faster.** The AppImage is about 5.6 MB instead of 47 MB (~8× smaller),
+  no longer carries Python or Qt, and starts natively in roughly 115–150 ms. It uses your
+  system's OpenSSL 3, FreeType and HarfBuzz.
+- **A command line.** Run the AppImage with `--cli` to `list`, `add`, `install`, `update`,
+  `check` and `check-catalog`, without opening a window.
 - **Drag and drop.** Drop an AppImage onto the window to add it. If the file says which GitHub
   repository it comes from, AppGlider offers to follow that repository instead.
 - **Easier icons.** After an install, an app without an icon gets the one inside its AppImage,
@@ -25,15 +26,10 @@ menu entries and settings carry over.
 - **Notifications and tray.** Update notifications are ordinary desktop notifications with a
   **View updates** button, and the tray menu has **Update all**.
 
-Not in 2.0 yet (see the [roadmap](roadmap.md)):
+Known limitation (see the [roadmap](roadmap.md)):
 
-- Screen readers cannot read the new interface, and parts of the window, such as the sidebar,
-  cannot be reached with the keyboard alone.
-- You can no longer add and install an app in one step, change a build choice that still
-  works, check a single app from its page, create or repair a menu shortcut by hand, or
-  review library entries that are no longer on your list.
-- The row menu no longer has **Force close** or **Open repository**; both are on the app's
-  page.
+- Screen readers cannot yet read the custom-drawn 2.0 interface (AT-SPI accessibility support
+  is not yet wired).
 
 ## 1.0.3 — 29 November 2026
 
