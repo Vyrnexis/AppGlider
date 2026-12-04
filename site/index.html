@@ -47,7 +47,7 @@
 <link rel="stylesheet" href="/styles.css">
 <script src="/site.js" defer></script>
 </head>
-<body data-version="1.0.3">
+<body>
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="nav">
@@ -91,19 +91,19 @@
         </div>
         <div class="panels">
           <div role="tabpanel" id="panel-library" aria-labelledby="tab-library">
-            <img src="/assets/appglider-library.png" width="1040" height="720" alt="The Library page lists installed apps as rows. Each row has a version, one status chip and one button. Two rows show updates waiting.">
+            <img src="/assets/appglider-library.png" width="1040" height="720" alt="The Library page lists apps as rows. Each row has a version, one status chip and one button. A banner shows an update ready, with an Update all button.">
           </div>
           <div role="tabpanel" id="panel-updates" aria-labelledby="tab-updates" hidden>
             <img src="/assets/appglider-updates.png" width="1040" height="720" loading="lazy" alt="The Updates page shows only the apps with a newer version, with an Update all button in a banner above them.">
           </div>
           <div role="tabpanel" id="panel-app" aria-labelledby="tab-app" hidden>
-            <img src="/assets/appglider-app-page.png" width="1040" height="1110" loading="lazy" alt="An app's page with release notes and versions on the left, and preferences and a Manage section with Roll back and Uninstall on the right.">
+            <img src="/assets/appglider-app-page.png" width="1040" height="1110" loading="lazy" alt="An app's page with release notes and versions, including Roll back, on the left, and preferences and a Manage section with Uninstall on the right.">
           </div>
           <div role="tabpanel" id="panel-storage" aria-labelledby="tab-storage" hidden>
             <img src="/assets/appglider-storage.png" width="1040" height="720" loading="lazy" alt="Settings, Storage section. A bar splits disk space between versions in use and copies kept for roll back, with each app listed below.">
           </div>
           <div role="tabpanel" id="panel-add" aria-labelledby="tab-add" hidden>
-            <img src="/assets/appglider-add-app.png" width="1040" height="980" loading="lazy" alt="The Add app page, after inspecting a GitHub repository, showing the release and build that AppGlider found.">
+            <img src="/assets/appglider-add-app.png" width="1040" height="980" loading="lazy" alt="The Add app page, after looking up a GitHub repository, showing the release and icon that AppGlider found.">
           </div>
         </div>
       </div>
@@ -126,7 +126,7 @@
       <li class="card">
         <svg class="icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v9M7.5 12h9"/></svg>
         <h3>Any GitHub repository</h3>
-        <p>Paste a public repository address to add it, or add an AppImage you already have from a file. Choose stable releases or previews for each app, and pick a build when a release has several. Share your list as a plain-text catalog.</p>
+        <p>Paste a public repository address to add it, or add an AppImage you already have by choosing the file or dropping it onto the window. Choose stable releases or previews for each app, and pick a build when a release has several. Share your list as a plain-text catalog.</p>
       </li>
       <li class="card">
         <svg class="icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><path d="M14 17h6.5M17.25 13.75v6.5"/></svg>
@@ -163,11 +163,11 @@
         <p>It adds itself to your application menu.</p>
       </li>
     </ol>
-    <p><strong>You need</strong> a 64-bit (x86_64) Linux desktop about as new as Ubuntu 22.04 (glibc 2.35 or newer). Everything else is included.</p>
+    <p><strong>You need</strong> a 64-bit (x86_64) Linux desktop about as new as Ubuntu 22.04 (glibc 2.35 or newer). AppGlider includes its SDL3 libraries and uses OpenSSL 3, D-Bus, FreeType and HarfBuzz from your system, which desktop distributions normally include.</p>
     <p>If it will not start and the message mentions FUSE, see <a href="/docs/troubleshooting/">if something goes wrong</a> in the guide.</p>
     <p>On Nix, run:</p>
     <div class="code"><pre><code id="code-nix">nix run github:Vyrnexis/AppGlider</code></pre><button class="copy" type="button" data-copy="code-nix" aria-label="Copy the Nix command" hidden>Copy</button></div>
-    <p class="small muted">The flake is contributed by the community and is not tested on aarch64-linux.</p>
+    <p class="small muted">This builds AppGlider from source. The flake began as a community contribution and is not tested on aarch64-linux.</p>
   </section>
 
   <section id="verify" class="section wrap" aria-labelledby="verify-title">
@@ -181,6 +181,10 @@
   <section id="questions" class="section wrap" aria-labelledby="questions-title">
     <h2 id="questions-title">Questions</h2>
     <div class="faq">
+      <details>
+        <summary>I used AppGlider 1.x. What changes in 2.0?</summary>
+        <p>AppGlider 2.0 is a rewrite that uses the same folders and files, so your library, installed apps, settings and menu entries carry over. A few things from 1.x are not in it yet, including support for screen readers. The <a href="/docs/changelog/">changelog</a> lists what is new and what is missing.</p>
+      </details>
       <details>
         <summary>How is it different from Gear Lever or AppImageLauncher?</summary>
         <p>Both put AppImages in your menu and keep them updated. Gear Lever, a Flatpak, is a good choice if you already have AppImage files, and it supports more sources, including GitLab, Codeberg, Forgejo, FTP and direct links.</p>

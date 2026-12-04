@@ -34,20 +34,6 @@
   <url type="help">https://appglider.org/docs/</url>
   <url type="bugtracker">https://github.com/Vyrnexis/AppGlider/issues</url>
   <url type="vcs-browser">https://github.com/Vyrnexis/AppGlider</url>
-  <screenshots>
-    <screenshot type="default">
-      <caption>The library with two updates waiting</caption>
-      <image>https://raw.githubusercontent.com/Vyrnexis/AppGlider/main/docs/previews/appglider-library.png</image>
-    </screenshot>
-    <screenshot>
-      <caption>An app's page with release notes, versions and preferences</caption>
-      <image>https://raw.githubusercontent.com/Vyrnexis/AppGlider/main/docs/previews/appglider-app-page.png</image>
-    </screenshot>
-    <screenshot>
-      <caption>Adding an app from a GitHub repository</caption>
-      <image>https://raw.githubusercontent.com/Vyrnexis/AppGlider/main/docs/previews/appglider-add-app.png</image>
-    </screenshot>
-  </screenshots>
   <categories>
     <category>Utility</category>
   </categories>
@@ -56,21 +42,6 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="1.0.3" date="2026-11-29"/>
-    <release version="1.0.2" date="2026-11-24"/>
-    <release version="1.0.1" date="2026-11-10"/>
-    <release version="1.0.0" date="2026-11-10"/>
-    <release version="0.9.9" date="2026-11-07"/>
-    <release version="0.9.8" date="2026-11-04"/>
-    <release version="0.9.7" date="2026-11-02"/>
-    <release version="0.9.6" date="2026-11-01"/>
-    <release version="0.9.5" date="2026-10-29"/>
-    <release version="0.9.4" date="2026-10-29"/>
-    <release version="0.9.3" date="2026-10-28"/>
-    <release version="0.9.2" date="2026-10-28"/>
-    <release version="0.9.1" date="2026-10-28"/>
-    <release version="0.9.0" date="2026-10-26"/>
-    <release version="0.8.1" date="2026-10-25"/>
-    <release version="0.8.0" date="2026-10-25"/>
+    <release version="2.0.0-rc.1" date="2026-12-04" type="development"/>
   </releases>
 </component>

@@ -23,8 +23,8 @@ for both are in `docs/branding/icons/`.
 
 The vector source is `docs/branding/appglider-icon.svg`: the feathers have real gaps cut
 between them so they render cleanly across light and dark backgrounds.
-`src/appglider/assets/icons/appglider.png` is its 1024 px render. Qt renders the same PNG at
-the sizes required by the window, sidebar, desktop shortcut and tray; no extra dependency is
+`src/appglider/assets/icons/appglider.png` is its 1024 px render. AppGlider scales these PNGs
+to the sizes it needs for the sidebar, desktop shortcut and tray; no extra dependency is
 needed. The bundled icons for the ArtCraft example catalog's apps remain separate.
 
 The names, file names and paths AppGlider uses are listed in the

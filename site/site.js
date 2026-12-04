@@ -69,7 +69,8 @@
     });
   });
 
-  // Version: one fallback in the body's data-version, replaced by the latest release when it can be read.
+  // Version: taken from the latest release when it can be read. Until then, and without it, the
+  // links lead to the latest release page; a data-version on the body would be shown meanwhile.
   var fallback = document.body.getAttribute('data-version');
   var downloads = document.querySelectorAll('[data-download]');
   var sums = document.querySelector('[data-sums]');

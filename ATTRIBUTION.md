@@ -16,8 +16,16 @@ Paths in this table are relative to `src/appglider/`. App names identify the man
 projects and do not imply endorsement. The example catalog's factual names and repository locations
 were checked against the upstream repositories; GUI implementation is original to this project.
 
+## Fonts
+
+The Noto Sans and Noto Sans Mono fonts that AppGlider draws its text with come from nimvcl
+and are built into the program. They are licensed under the SIL Open Font License 1.1; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which also lists the libraries in the
+AppImage.
+
 ## Nix flake
 
-`flake.nix` was originally contributed by NAX LAB under the MIT licence; the permission
-notice is in `src/appglider/assets/licenses/nax-lab-MIT.txt`. It is distributed with AppGlider, which is
+`flake.nix` was originally contributed by NAX LAB under the MIT licence, and has since been
+rewritten for the Nim version; the permission notice is in
+`src/appglider/assets/licenses/nax-lab-MIT.txt`. It is distributed with AppGlider, which is
 otherwise GPL-3.0-or-later.

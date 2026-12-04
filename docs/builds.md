@@ -12,17 +12,22 @@ producing downloadable AppImages and checksums.
 
 On pushes, pull requests and manual dispatch, the workflow:
 
-1. Starts an Ubuntu 22.04 x86_64 runner with Python 3.13.
-2. Installs application and development dependencies, using the pinned runtime versions.
-3. Runs Ruff, formatting checks, mypy and the application tests.
+1. Starts an Ubuntu 22.04 x86_64 runner and checks out the repository and
+   [nimvcl](https://github.com/Vyrnexis/nimvcl) at the pinned commit (`NIMVCL_REF`).
+2. Installs system packages, builds the pinned SDL3, SDL3_ttf and SDL3_image releases from
+   source (cached by version), installs Nim (`NIM_VERSION`) and the nimble dependencies.
+3. Runs `bash scripts/test.sh` with SDL's dummy video driver.
 
-Version-tag pushes and manual dispatch also install the packaging dependencies, build
-the trimmed AppImage with bundled Python and Qt, and open it with a disposable first-run
-home to check startup, certificates and its shortcut. They upload the AppImage, its
-`.zsync` file and `SHA256SUMS.txt` as a workflow artifact. In CI the build fails if no
-`.zsync` file is made (see [Build the AppImage](development.md#build-the-appimage)).
-Ordinary branch pushes and pull requests skip packaging, so pushing a commit and its tag
-builds the AppImage only once.
+Version-tag pushes and manual dispatch also build the AppImage, and open it with a disposable
+first-run home to check startup and the command line. They upload the AppImage, its `.zsync`
+file and `SHA256SUMS.txt` as a workflow artifact. In CI the build fails if no `.zsync` file is
+made (see [Build the AppImage](development.md#build-the-appimage)). Ordinary branch pushes and
+pull requests skip packaging, so pushing a commit and its tag builds the AppImage only once.
+A separate job validates the AppStream metadata on Ubuntu 24.04.
+
+[`catalog.yml`](../.github/workflows/catalog.yml) builds the command line and checks
+[the community catalog](catalogs.md) with `check-catalog` when the catalog or the check
+changes.
 
 Open **Actions → Linux AppImage**, select a successful tag or manual run and download
 **AppGlider-x86_64** under **Artifacts**. GitHub requires a signed-in
@@ -39,28 +44,29 @@ before GitHub can execute it.
 | --- | --- |
 | Pull request or ordinary push | Checks and tests |
 | Manual dispatch | Checks, tests and a test-build artifact |
-| Version tag such as `v1.0.3` | Checks, tests, build and a draft GitHub Release |
+| Version tag such as `v2.0.0` | Checks, tests, build and a draft GitHub Release (marked as a pre-release when the tag contains `-`) |
 | Maintainer publishes the draft | AppImage and checksum become release downloads |
 
 To prepare a release:
 
-1. Set the version in `pyproject.toml`, for example `1.0.3`, add it to the `<releases>` list
-   in `packaging/io.github.vyrnexis.AppGlider.appdata.xml`, and update any version numbers
-   written in the docs. The interface and HTTP User-Agent read the installed package version.
-   Reinstall an editable development checkout after a version change. Commit the changes.
+1. Set the version in `appglider.nimble` and `src/appglider/version.nim`, for example `2.0.0`,
+   add it to the `<releases>` list in `packaging/io.github.vyrnexis.AppGlider.appdata.xml`,
+   and update any version numbers written in the docs. The interface and HTTP User-Agent use
+   `version.nim`. Commit the changes.
 2. Push that commit to the GitHub repository.
 3. Create and push the matching tag:
 
    ```sh
-   git tag v1.0.3
-   git push origin v1.0.3
+   git tag v2.0.0
+   git push origin v2.0.0
    ```
 
-The tag must exactly match `v` plus the project version; a mismatch stops the build.
+The tag must exactly match `v` plus the version in `appglider.nimble`; a mismatch stops the
+build, as does a `version.nim` or newest AppStream release that differs.
 After all checks pass, the release job downloads the tested artifact, verifies its checksum
 and creates a draft on the repository's **Releases** page. The draft contains the AppImage,
-its `.zsync` file, `SHA256SUMS.txt`, the example catalog `artcraft.toml` (copied from
-`docs/catalogs/`) and generated release notes. No additional personal access token is required;
+its `.zsync` file, `SHA256SUMS.txt`, the example catalog `artcraft.toml` (from
+`src/appglider/assets/catalogs/`) and generated release notes. No additional personal access token is required;
 the job uses GitHub's workflow token.
 
 Test the AppImage on a real desktop, review the draft's notes, then choose **Publish release**.

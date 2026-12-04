@@ -6,13 +6,17 @@ Answers to common problems, each under the thing you see. If yours is not here, 
 
 Start it with `--appimage-extract-and-run` added, for example `./AppGlider-*.AppImage --appimage-extract-and-run`.
 
+## AppGlider will not start, and a library is missing
+
+AppGlider brings its own SDL3 libraries, but uses OpenSSL 3, D-Bus, FreeType and HarfBuzz from your system. Start it from a terminal to see which library cannot be loaded, then install what is missing with your package manager. If the message names `libSDL3_ttf`, which AppGlider includes, check that FreeType and HarfBuzz are installed. See [What you need](get-started/install.md#what-you-need).
+
 ## An app quits right after it starts
 
-The message shows the end of the app's log and says where the full log is. If it says AppImages need FUSE, install your distribution's FUSE 2 package (often called `fuse2` or `libfuse2`) and try again.
+AppGlider watches a launched app for a moment and, if it exits with an error right away, shows the exit code, the end of its log and FUSE advice when relevant. The full log is kept in `~/.local/share/appglider/logs/`. If it mentions FUSE, for example `libfuse.so.2`, install your distribution's FUSE 2 package (often called `fuse2` or `libfuse2`) and try again.
 
 ## An app will not run
 
-Apps installed through AppGlider are the projects' own AppImages, and some need libraries your system does not have. Check the project's page for what it needs, and the log file AppGlider points you to.
+Apps installed through AppGlider are the projects' own AppImages, and some need libraries your system does not have. Check the project's page for what it needs, and the app's log file in `~/.local/share/appglider/logs/`.
 
 ## AppGlider's own menu entry stopped working
 
@@ -24,28 +28,28 @@ AppGlider keeps each app's file in its own folder (see **Settings → Storage**)
 
 ![A row whose file is missing](previews/guide-file-missing.png)
 
-1. The **⚠ File missing** chip. Hover over it to see where the file used to be. The app's page shows the same under **Versions**.
+1. The **⚠ File missing** chip. Click the row to open the app's page, which says under **Versions** where the file used to be.
 2. **Reinstall** downloads and checks the app again.
 
-The usual cause is **AppImageLauncher**, a separate program that, the first time an AppImage runs, offers to "integrate" it and moves the file into `~/Applications`. Since version 0.9.4, AppGlider tells AppImageLauncher to leave its apps, and AppGlider itself, alone. A file it moved earlier stays where it went.
+The usual cause is **AppImageLauncher**, a separate program that, the first time an AppImage runs, offers to "integrate" it and moves the file into `~/Applications`. AppGlider tells AppImageLauncher to leave its apps, and AppGlider itself, alone. A file it moved earlier stays where it went.
 
 You have these choices:
 
 | Choose | If you want to | What happens |
 | --- | --- | --- |
 | **Reinstall** | keep using the app through AppGlider | A fresh copy is downloaded into AppGlider's folder |
-| **⋯ → Forget missing copy…** | look after the moved file yourself | The app stays on your list, as not installed |
-| **⋯ → Forget missing copy…**, with **Also remove from my library** ticked | stop using the app | The app is taken off your list too |
+| **⋯ → Forget missing copy** | look after the moved file yourself | The app stays on your list, as not installed |
+| **⋯ → Forget missing copy**, with **Also remove from my library** ticked | stop using the app | The app is taken off your list too |
 
 None of these touches the moved file. If you no longer need it, delete it yourself, for example from `~/Applications`. More about these actions is in [Uninstalling, forgetting and removing](using/updates-and-versions.md#uninstalling-forgetting-and-removing).
 
 ## A project cannot be added
 
-AppGlider needs a published release with an AppImage file and a published checksum, and says which is missing. If a project only publishes test versions, set **Release channel** to **Preview** first. See [Adding apps](using/adding-apps.md).
+To add a project, AppGlider needs a published release with a version number it can read. To install it, the release also needs an AppImage file and a published checksum; if one is missing, **Install** says which. If a project only publishes test versions, turn on **Include pre-releases** before you choose **Add to library**, or set **Release channel** to **Preview** on the app's page. See [Adding apps](using/adding-apps.md).
 
 ## A project renamed or moved its repository
 
-Nothing to do. When GitHub sends the old address to a new one, AppGlider follows it the next time it checks or installs the app, remembers the new address and says so at the bottom of the window ("LightCraft Classic moved to emmertex/chromaforge on GitHub"). The app keeps its install, preferences and icon. Adding an app by its old address adds it under the new one.
+For an app already on your list, there is nothing to do. When GitHub sends the old address to a new one, AppGlider follows it the next time it checks or installs the app, remembers the new address and says so in a message above the list ("LightCraft Classic moved to emmertex/chromaforge on GitHub; AppGlider now uses the new address."). The app keeps its install, preferences and icon. If you try to add an app by its old address, AppGlider tells you the new one; add it by that.
 
 ## There is no tray icon
 
@@ -53,11 +57,11 @@ Some desktops, such as GNOME, need an extension to show tray icons. AppGlider wo
 
 ## The sidebar says few GitHub requests remain
 
-You have used most of GitHub's hourly allowance. It resets by itself, and scheduled checks wait until then. See [GitHub requests](how-it-works/github-requests.md).
+The line at the bottom of the sidebar, such as **GitHub: 12/60**, shows how much of GitHub's hourly allowance is left; click it for details, including when it resets. When fewer than 30 requests remain, scheduled checks of your apps wait. **GitHub: limited** means requests are paused. The allowance resets by itself. See [GitHub requests](how-it-works/github-requests.md).
 
-## "Review N unrecognised entries…" appears at the bottom
+## An app you installed is no longer on your list
 
-AppGlider found apps it installed that are no longer on your list, for example from before you imported a catalog. Importing the catalog again usually matches them up. You can also tick the ones AppGlider should forget. Nothing on your disk is deleted. See [Library recovery](how-it-works/files-and-folders.md#library-recovery).
+AppGlider keeps its record of an app it installed even when the app is missing from your list. Add the same GitHub repository again, or import a catalog that includes it, and the install is recognised. Nothing on your disk is deleted. See [Files and folders](how-it-works/files-and-folders.md).
 
 ## On NixOS, no app will start
 

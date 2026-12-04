@@ -1,3 +1,12 @@
+# Nim build output
+build/
+deps/
+dist/
+nimcache/
+*.out
+/appglider_cli
+/appglider
+
 .venv/
 __pycache__/
 *.py[cod]
@@ -5,8 +14,6 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
-build/
-dist/
 .backups/
 /docs/archive/
 
@@ -24,6 +31,7 @@ htmlcov/
 /agents.md
 /handoff.md
 /.claude/
+/CLAUDE.md
 
 # Local environment and editor files
 .env

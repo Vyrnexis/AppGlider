@@ -1,10 +1,33 @@
 {
   description = "AppGlider: a Linux AppImage installer, updater and launcher";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+    # The Nim packages AppGlider builds with. nimvcl is at the commit named
+    # NIMVCL_REF in .github/workflows/appimage.yml; keep the two the same.
+    nimvcl = {
+      url = "github:Vyrnexis/nimvcl/a50ebe9333174746ea566d39124e2bd239997867";
+      flake = false;
+    };
+    nim-sdl3 = {
+      url = "github:nim-lang/sdl3/533d22196dab2ea637ea0131171ed3f8db61fe90";
+      flake = false;
+    };
+    nimcrypto = {
+      url = "github:cheatfate/nimcrypto/dc07e3058c6904eef965394493b6ea99aa2adefc";
+      flake = false;
+    };
+  };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      nimvcl,
+      nim-sdl3,
+      nimcrypto,
+    }:
     let
       systems = [
         "x86_64-linux"
@@ -12,75 +35,118 @@
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
 
-      pyproject = builtins.fromTOML (builtins.readFile ./pyproject.toml);
+      version = builtins.head (
+        builtins.match ".*\nversion *= *\"([^\"]+)\".*" (builtins.readFile ./appglider.nimble)
+      );
+
+      # nixpkgs has no Nim 2.4 yet, so its compiler is rebuilt from the 2.4.0
+      # sources, the version the releases are built with.
+      nimFor =
+        pkgs:
+        pkgs.nim.override {
+          nim-unwrapped = pkgs.nim-unwrapped.overrideAttrs (_: {
+            version = "2.4.0";
+            src = pkgs.fetchurl {
+              url = "https://nim-lang.org/download/nim-2.4.0.tar.xz";
+              hash = "sha256-T6AIU7xqyS692STY4s5CUJ0/cI12o//MA04WKI4OAyU=";
+            };
+          });
+        };
+
+      nimPaths = [
+        "--path:${nimvcl}/src"
+        "--path:${nim-sdl3}/src"
+        "--path:${nimcrypto}"
+      ];
+
+      # Libraries AppGlider loads by name while it runs.
+      runtimeLibs = pkgs: [
+        pkgs.sdl3
+        pkgs.sdl3-image
+        pkgs.sdl3-ttf
+        pkgs.openssl
+        pkgs.dbus
+      ];
 
       mkAppGlider =
         pkgs:
-        pkgs.python3Packages.buildPythonApplication {
+        pkgs.stdenv.mkDerivation {
           pname = "appglider";
-          version = pyproject.project.version;
-          pyproject = true;
+          inherit version;
 
           # Only the files the build needs, so editing flake.nix or docs
           # does not trigger a rebuild.
           src = pkgs.lib.fileset.toSource {
             root = ./.;
             fileset = pkgs.lib.fileset.unions [
-              ./pyproject.toml
-              ./README.md
+              ./appglider.nimble
+              ./nim.cfg
               ./LICENSE
               ./ATTRIBUTION.md
               ./THIRD_PARTY_NOTICES.md
               ./src
               ./packaging/appglider.desktop
+              ./packaging/io.github.vyrnexis.AppGlider.appdata.xml
             ];
           };
 
-          build-system = [ pkgs.python3Packages.setuptools ];
-
-          # nixpkgs ships Qt for Python as one package; PySide6-Essentials
-          # (the pip split) does not exist there.
-          dependencies = [ pkgs.python3Packages.pyside6 ];
-          pythonRemoveDeps = [ "PySide6-Essentials" ];
-
-          nativeBuildInputs = [ pkgs.qt6.wrapQtAppsHook ];
-          buildInputs = [
-            pkgs.qt6.qtbase
-            pkgs.qt6.qtwayland
+          nativeBuildInputs = [
+            (nimFor pkgs)
+            pkgs.makeWrapper
+            pkgs.patchelf
           ];
 
-          # Wrap through the Python wrapper instead of wrapping twice.
-          dontWrapQtApps = true;
-          preFixup = ''
-            makeWrapperArgs+=("''${qtWrapperArgs[@]}")
-          '';
-
-          # AppGlider writes its own ~/.local/share/applications entry using
-          # sys.executable, which here is the bare store Python without the
-          # Qt/PySide6 wrapper environment, so the menu entry cannot start.
-          # Point it at the wrapped `appglider` on PATH instead (this also
-          # survives rebuilds, unlike a store path).
+          # AppGlider writes its own ~/.local/share/applications entry using the
+          # path of the running program, which here is a store path behind the
+          # wrapper. Point it at `appglider` on PATH instead (this also survives
+          # rebuilds, unlike a store path).
           postPatch = ''
-            substituteInPlace src/appglider/app.py \
-              --replace-fail 'return [sys.executable, "-O", "-m", "appglider"]' \
-                             'return ["appglider"]'
+            substituteInPlace src/appglider.nim \
+              --replace-fail 'else: @[getAppFilename()]' 'else: @["appglider"]'
+            substituteInPlace src/appglider/ui/mainwindow/settingshelpers.nim \
+              --replace-fail 'selfupdate.runningImage().get(getAppFilename())' \
+                             'selfupdate.runningImage().get("appglider")'
           '';
 
-          postInstall = ''
+          buildPhase = ''
+            runHook preBuild
+            export HOME=$TMPDIR
+            nim c -d:release --noNimblePath ${toString nimPaths} \
+              --nimcache:$TMPDIR/nimcache --parallelBuild:$NIX_BUILD_CORES \
+              -o:build/appglider src/appglider.nim
+            runHook postBuild
+          '';
+
+          installPhase = ''
+            runHook preInstall
+            install -Dm755 build/appglider $out/bin/appglider
+            mkdir -p $out/share/appglider
+            cp -r src/appglider/assets $out/share/appglider/assets
             install -Dm644 packaging/appglider.desktop \
               $out/share/applications/appglider.desktop
+            install -Dm644 packaging/io.github.vyrnexis.AppGlider.appdata.xml \
+              $out/share/metainfo/io.github.vyrnexis.AppGlider.appdata.xml
             install -Dm644 src/appglider/assets/icons/appglider.png \
               $out/share/icons/hicolor/1024x1024/apps/appglider.png
+            install -Dm644 -t $out/share/doc/appglider LICENSE ATTRIBUTION.md THIRD_PARTY_NOTICES.md
+            runHook postInstall
           '';
 
-          pythonImportsCheck = [ "appglider" ];
+          # After the fixup phase, which would drop library paths nothing links
+          # to. An rpath, unlike LD_LIBRARY_PATH, is not passed on to the apps
+          # AppGlider launches.
+          postFixup = ''
+            patchelf --add-rpath ${pkgs.lib.makeLibraryPath (runtimeLibs pkgs)} $out/bin/appglider
+            wrapProgram $out/bin/appglider \
+              --suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.squashfsTools ]}
+          '';
 
-          # Tests live outside `src` above and use offscreen Qt; run them in
-          # `nix develop` instead (see devShells.default).
+          # Tests live outside `src` above; run them in `nix develop` instead
+          # (see devShells.default).
           doCheck = false;
 
           meta = {
-            description = pyproject.project.description;
+            description = "A Linux AppImage installer, updater and launcher";
             homepage = "https://github.com/Vyrnexis/AppGlider";
             license = pkgs.lib.licenses.gpl3Plus;
             mainProgram = "appglider";
@@ -106,20 +172,15 @@
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           packages = [
-            (pkgs.python3.withPackages (ps: [
-              ps.pyside6
-              ps.setuptools
-              ps.mypy
-              ps.markdown
-            ]))
-            pkgs.ruff
+            (nimFor pkgs)
+            pkgs.squashfsTools
+            (pkgs.python3.withPackages (ps: [ ps.markdown ]))
           ];
-          # Let PySide6 find the Wayland platform plugin inside the shell.
-          QT_PLUGIN_PATH = "${pkgs.qt6.qtbase}/${pkgs.qt6.qtbase.qtPluginPrefix}:${pkgs.qt6.qtwayland}/${pkgs.qt6.qtbase.qtPluginPrefix}";
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);
+          NIM_FLAGS = toString nimPaths;
           shellHook = ''
-            export PYTHONPATH="$PWD/src''${PYTHONPATH:+:$PYTHONPATH}"
-            echo "AppGlider dev shell. Run:  python -O -m appglider"
-            echo "Tests:                     QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -q"
+            echo "AppGlider dev shell. Run:  nim c -r \$NIM_FLAGS -o:build/appglider src/appglider.nim"
+            echo "Tests:                     bash scripts/test.sh \$NIM_FLAGS"
           '';
         };
       });

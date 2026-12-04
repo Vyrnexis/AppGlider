@@ -6,3 +6,4 @@ Exec=appglider
 Icon=appglider
 Terminal=false
 Categories=Utility;
+StartupWMClass=io.github.vyrnexis.AppGlider

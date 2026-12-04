@@ -34,6 +34,7 @@ An AppImage is an app packed into a single file that runs on most Linux distribu
 - Stay up to date: scheduled checks, release notes, **Update all**, stable versions by default, and a kept previous version to roll back to.
 - Fits your desktop: menu entries, a tray icon, light and dark themes, and your own order for the list.
 - Share your list as a plain text [catalog](https://appglider.org/docs/catalogs/).
+- Add an AppImage you already have by dropping it onto the window, or work from a terminal with `--cli`.
 
 AppGlider only manages the apps it installed itself. AppImages you already have, and apps from other launchers, are left alone.
 
@@ -64,7 +65,9 @@ AppGlider only manages the apps it installed itself. AppImages you already have,
 2. Make it runnable: right-click it, open **Properties → Permissions** and tick **Allow executing as a program**, or run `chmod +x AppGlider-*.AppImage` in a terminal.
 3. Double-click it, or run it from a terminal.
 
-You need a 64-bit (x86_64) Linux desktop about as new as Ubuntu 22.04 or newer. See [Install AppGlider](https://appglider.org/docs/install/) for the details, including Nix and NixOS, and [Your first app](https://appglider.org/docs/first-app/) for what to do next.
+You need a 64-bit (x86_64) Linux desktop about as new as Ubuntu 22.04 or newer (glibc 2.35 or newer). AppGlider includes its own copies of the SDL3 libraries and uses OpenSSL 3, D-Bus, FreeType and HarfBuzz from your system, which desktop distributions normally include. See [Install AppGlider](https://appglider.org/docs/install/) for the details, including Nix and NixOS, and [Your first app](https://appglider.org/docs/first-app/) for what to do next. With Nix, `nix run github:Vyrnexis/AppGlider` builds and starts it.
+
+AppGlider 2.0 is a rewrite of 1.x that uses the same folders and files, so your library and settings carry over. A few things from 1.x are not in it yet, including support for screen readers; the [changelog](https://appglider.org/docs/changelog/) lists them.
 
 ## Documentation
 
@@ -78,7 +81,21 @@ You need a 64-bit (x86_64) Linux desktop about as new as Ubuntu 22.04 or newer. 
 
 ## For developers
 
-AppGlider is written in Python with PySide6 and needs Python 3.11 or newer.
+AppGlider is written in [Nim](https://nim-lang.org/) 2.4, and its interface is drawn by
+[nimvcl](https://github.com/Vyrnexis/nimvcl) on SDL3. To build it from source you need:
+
+- Linux, with Nim 2.4 and Nimble;
+- the SDL3, SDL3_ttf and SDL3_image libraries with their development files, and OpenSSL 3;
+- a clone of nimvcl. [`nim.cfg`](nim.cfg) looks for it at `../../../Github/Vyrnexis/nimvcl`,
+  relative to the repository; if yours is somewhere else, add `--path:/path/to/nimvcl/src` to
+  the commands below. The command line tool alone does not need nimvcl.
+
+```sh
+nimble install -y --depsOnly
+nim c -d:release -o:build/appglider src/appglider.nim
+bash scripts/test.sh
+```
+
 [Development and packaging](docs/development.md) covers setup, checks and building the
 AppImage, [GitHub Actions](docs/builds.md) covers automated builds and releases, and the
 [design brief](docs/design.md) covers the interface. Want to help? Read
@@ -102,5 +119,5 @@ Releases up to and including 0.9.2 were published under the MIT licence and rema
 Later releases are GPL-3.0-or-later.
 
 The interface is original to this project. Application icons belong to their projects; see
-[ATTRIBUTION.md](ATTRIBUTION.md) for their sources and licences. The libraries bundled in
-the AppImage have their own [licences and source links](THIRD_PARTY_NOTICES.md).
+[ATTRIBUTION.md](ATTRIBUTION.md) for their sources and licences. The libraries and fonts
+included in the AppImage have their own [licences and source links](THIRD_PARTY_NOTICES.md).

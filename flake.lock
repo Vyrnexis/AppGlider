@@ -1,5 +1,56 @@
 {
   "nodes": {
+    "nim-sdl3": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1792210000,
+        "narHash": "sha256-2pEWhTDsQ4qeRpjJ++dLJTxNc314s+X/QMOOfdd50eU=",
+        "owner": "nim-lang",
+        "repo": "sdl3",
+        "rev": "533d22196dab2ea637ea0131171ed3f8db61fe90",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nim-lang",
+        "repo": "sdl3",
+        "rev": "533d22196dab2ea637ea0131171ed3f8db61fe90",
+        "type": "github"
+      }
+    },
+    "nimcrypto": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1728865977,
+        "narHash": "sha256-ibSjXv2M/uAkvDpRKuSFOQrbcwygNTXap97TlOwqRNo=",
+        "owner": "cheatfate",
+        "repo": "nimcrypto",
+        "rev": "dc07e3058c6904eef965394493b6ea99aa2adefc",
+        "type": "github"
+      },
+      "original": {
+        "owner": "cheatfate",
+        "repo": "nimcrypto",
+        "rev": "dc07e3058c6904eef965394493b6ea99aa2adefc",
+        "type": "github"
+      }
+    },
+    "nimvcl": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796311971,
+        "narHash": "sha256-X3F5rTHZlLNgH2fuUJ/u1EH/i7aA5bGvpjc7OyeoHy0=",
+        "owner": "Vyrnexis",
+        "repo": "nimvcl",
+        "rev": "a50ebe9333174746ea566d39124e2bd239997867",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Vyrnexis",
+        "repo": "nimvcl",
+        "rev": "a50ebe9333174746ea566d39124e2bd239997867",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1792502884,
@@ -18,6 +69,9 @@
     },
     "root": {
       "inputs": {
+        "nim-sdl3": "nim-sdl3",
+        "nimcrypto": "nimcrypto",
+        "nimvcl": "nimvcl",
         "nixpkgs": "nixpkgs"
       }
     }
