@@ -87,6 +87,8 @@ proc makeDummyAppImage(appsDir: string, app: App, version, filename: string,
   let padLen = max(0, sizeBytes - header.len)
   writeFile(result, header & repeat('#', padLen))
 
+proc findIconsDir(): string
+
 proc populateDemo(demoRoot: string): tuple[
     lib: Library,
     settings: QtIni,
@@ -108,37 +110,46 @@ proc populateDemo(demoRoot: string): tuple[
   let now = epochTime()
   let fakeSha = repeat("a", 64)
 
-  # 7 realistic sample apps covering every showcase state
+  # 7 realistic sample apps covering every showcase state, each with a bundled icon
   let photo = customApp("storytold/photocraft", "PhotoCraft",
-                        description = "Non-destructive RAW and raster photo editor")
+                        description = "Image editing and photo composition")
   let vector = customApp("storytold/vectorcraft", "VectorCraft",
-                         description = "Precision vector illustration studio")
-  let obsidian = customApp("obsidianmd/obsidian-releases", "Obsidian",
-                           description = "Local-first Markdown knowledge base")
-  var blender = customApp("blender/studio-app", "Blender Studio",
-                          description = "3D creation suite and animation pipeline")
-  blender.holdUpdates = true
-  var zed = customApp("zed-industries/zed", "Zed Preview",
-                      includePrereleases = true,
-                      description = "High-performance multiplayer code editor")
-  let krita = manualApp("Krita Portable", "Krita-5.2.6-x86_64.AppImage",
-                        appId = some("file-a1b2c3d4e5f6"))
-  let freecad = customApp("FreeCAD/FreeCAD", "FreeCAD",
-                          description = "Parametric 3D CAD modeler")
+                         description = "Vector illustration and graphics")
+  let film = customApp("storytold/filmcraft", "FilmCraft",
+                       description = "Non-linear video editing and grading")
+  var solid = customApp("Vyrnexis/SolidCraft", "SolidCraft",
+                        description = "Parametric 3D modelling and CAD")
+  solid.holdUpdates = true
+  var sound = customApp("storytold/soundcraft", "SoundCraft Preview",
+                        includePrereleases = true,
+                        description = "Multi-track audio recording and mixing")
+  let word = manualApp("WordCraft Portable", "WordCraft-0.19.1-x86_64.AppImage",
+                       appId = some("file-a1b2c3d4e5f6"))
+  let pdf = customApp("storytold/pdfcraft", "PdfCraft",
+                      description = "Read, organise and work with PDFs")
 
-  let demoApps = @[photo, vector, obsidian, blender, zed, krita, freecad]
+  let demoApps = @[photo, vector, film, solid, sound, word, pdf]
   saveApps(dataDir / "repositories.json", demoApps)
-  lib.saveUpdateHold(blender.id, true)
-  lib.saveReleasePreference(zed.id, true)
+  lib.saveUpdateHold(solid.id, true)
+  lib.saveReleasePreference(sound.id, true)
+
+  # Give demo apps whose id doesn't match a bundled filename their bundled icons
+  let iconsDir = findIconsDir()
+  if iconsDir.len > 0:
+    createDir(dataDir / "icons")
+    for (srcName, appId) in [("wordcraft.png", word.id), ("solidcraft.png", solid.id)]:
+      if fileExists(iconsDir / srcName):
+        try: copyFile(iconsDir / srcName, dataDir / "icons" / (appId & ".png"))
+        except OSError: discard
 
   # Create managed AppImage files on disk with varied sizes for Storage view
   let photoPrev = makeDummyAppImage(appsDir, photo, "1.2.9", "PhotoCraft-1.2.9-x86_64.AppImage", 180 * 1024)
   let photoPath = makeDummyAppImage(appsDir, photo, "1.3.2", "PhotoCraft-1.3.2-x86_64.AppImage", 260 * 1024)
   let vectorPath = makeDummyAppImage(appsDir, vector, "2.1.0", "VectorCraft-2.1.0-x86_64.AppImage", 210 * 1024)
-  let obsidianPath = makeDummyAppImage(appsDir, obsidian, "1.7.7", "Obsidian-1.7.7.AppImage", 190 * 1024)
-  let blenderPath = makeDummyAppImage(appsDir, blender, "4.2.0", "Blender-4.2.0-x86_64.AppImage", 145 * 1024)
-  let zedPath = makeDummyAppImage(appsDir, zed, "0.165.0-pre.2", "Zed-0.165.0-pre.2-x86_64.AppImage", 115 * 1024)
-  let kritaPath = makeDummyAppImage(appsDir, krita, "5.2.6", "Krita-5.2.6-x86_64.AppImage", 85 * 1024)
+  let filmPath = makeDummyAppImage(appsDir, film, "1.7.7", "FilmCraft-1.7.7-x86_64.AppImage", 190 * 1024)
+  let solidPath = makeDummyAppImage(appsDir, solid, "0.54.1", "SolidCraft-0.54.1-x86_64.AppImage", 145 * 1024)
+  let soundPath = makeDummyAppImage(appsDir, sound, "0.16.0-pre.2", "SoundCraft-0.16.0-pre.2-x86_64.AppImage", 115 * 1024)
+  let wordPath = makeDummyAppImage(appsDir, word, "0.19.1", "WordCraft-0.19.1-x86_64.AppImage", 85 * 1024)
 
   var recs = initOrderedTable[string, Installed]()
   recs[photo.id] = Installed(
@@ -149,11 +160,11 @@ proc populateDemo(demoRoot: string): tuple[
     previousVersion: some("1.2.9"),
   )
   recs[vector.id] = Installed(path: vectorPath, version: some("2.1.0"), managed: true)
-  recs[obsidian.id] = Installed(path: obsidianPath, version: some("1.7.7"), managed: true)
-  recs[blender.id] = Installed(path: blenderPath, version: some("4.2.0"), managed: true)
-  recs[zed.id] = Installed(path: zedPath, version: some("0.165.0-pre.2"),
-                           managed: true, prerelease: true)
-  recs[krita.id] = Installed(path: kritaPath, version: some("5.2.6"), managed: true)
+  recs[film.id] = Installed(path: filmPath, version: some("1.7.7"), managed: true)
+  recs[solid.id] = Installed(path: solidPath, version: some("0.54.1"), managed: true)
+  recs[sound.id] = Installed(path: soundPath, version: some("0.16.0-pre.2"),
+                             managed: true, prerelease: true)
+  recs[word.id] = Installed(path: wordPath, version: some("0.19.1"), managed: true)
   lib.saveRecords(recs)
 
   var settings = initQtIni()
@@ -209,48 +220,48 @@ proc populateDemo(demoRoot: string): tuple[
     )),
   )
 
-  # 3. Obsidian: running (1.7.7)
-  let obsRel = mkRelease(obsidian, "1.7.7", "Obsidian-1.7.7.AppImage")
-  statusMap[obsidian.id] = StatusInputs(
-    installed: some(recs[obsidian.id]),
-    release: some(obsRel),
+  # 3. FilmCraft: running (1.7.7)
+  let filmRel = mkRelease(film, "1.7.7", "FilmCraft-1.7.7-x86_64.AppImage")
+  statusMap[film.id] = StatusInputs(
+    installed: some(recs[film.id]),
+    release: some(filmRel),
     info: some(ReleaseInfo(
-      stable: some(ReleaseOption(version: "1.7.7", release: some(obsRel))),
+      stable: some(ReleaseOption(version: "1.7.7", release: some(filmRel))),
       checkedAt: now,
     )),
   )
 
-  # 4. Blender Studio: held with newer version out (4.2.0, 4.3.1 out)
-  let blenderRel = mkRelease(blender, "4.3.1", "Blender-4.3.1-x86_64.AppImage")
-  statusMap[blender.id] = StatusInputs(
-    installed: some(recs[blender.id]),
-    release: some(blenderRel),
+  # 4. SolidCraft: held with newer version out (0.54.1, 0.55.0 out)
+  let solidRel = mkRelease(solid, "0.55.0", "SolidCraft-0.55.0-x86_64.AppImage")
+  statusMap[solid.id] = StatusInputs(
+    installed: some(recs[solid.id]),
+    release: some(solidRel),
     info: some(ReleaseInfo(
-      stable: some(ReleaseOption(version: "4.3.1", release: some(blenderRel))),
+      stable: some(ReleaseOption(version: "0.55.0", release: some(solidRel))),
       checkedAt: now,
     )),
   )
 
-  # 5. Zed Preview: preview channel (0.165.0-pre.2)
-  let zedRel = mkRelease(zed, "0.165.0-pre.2", "Zed-0.165.0-pre.2-x86_64.AppImage", pre = true)
-  statusMap[zed.id] = StatusInputs(
-    installed: some(recs[zed.id]),
-    release: some(zedRel),
+  # 5. SoundCraft Preview: preview channel (0.16.0-pre.2)
+  let soundRel = mkRelease(sound, "0.16.0-pre.2", "SoundCraft-0.16.0-pre.2-x86_64.AppImage", pre = true)
+  statusMap[sound.id] = StatusInputs(
+    installed: some(recs[sound.id]),
+    release: some(soundRel),
     info: some(ReleaseInfo(
-      preview: some(ReleaseOption(version: "0.165.0-pre.2", release: some(zedRel))),
+      preview: some(ReleaseOption(version: "0.16.0-pre.2", release: some(soundRel))),
       checkedAt: now,
     )),
   )
 
-  # 6. Krita Portable: manual file app
-  statusMap[krita.id] = StatusInputs(
-    installed: some(recs[krita.id]),
+  # 6. WordCraft Portable: manual file app
+  statusMap[word.id] = StatusInputs(
+    installed: some(recs[word.id]),
   )
 
-  # 7. FreeCAD: not installed
-  statusMap[freecad.id] = StatusInputs()
+  # 7. PdfCraft: not installed
+  statusMap[pdf.id] = StatusInputs()
 
-  let runningIds = [obsidian.id].toHashSet
+  let runningIds = [film.id].toHashSet
   (lib, settings, confPath, statusMap, runningIds)
 
 proc findIconsDir(): string =
