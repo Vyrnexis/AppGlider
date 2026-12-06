@@ -63,6 +63,8 @@ proc syncScrollbar(l: LibraryList) =
     l.vScroll.position = l.scrollY
   else:
     l.scrollY = 0
+    l.vScroll.setRange(0, 0, viewH)
+    l.vScroll.position = 0
 
 proc initLibraryList*(l: LibraryList, owner: Component = nil) =
   l.initContainer(owner)
@@ -215,7 +217,7 @@ method doResize*(l: LibraryList) =
 method doMouseMove*(l: LibraryList, shift: ShiftState, x, y: float32) =
   if l.dragActive and l.dragFromIdx in 0 ..< l.rows.len:
     # Auto-scroll gently near top/bottom while dragging
-    if l.vScroll != nil and l.vScroll.canScroll:
+    if l.vScroll != nil and l.vScroll.visible and l.vScroll.canScroll:
       if y < 24'f32:
         l.vScroll.scrollBy(scWheel, -RowHeight * 0.4'f32)
       elif y > l.height - 24'f32:
@@ -251,7 +253,7 @@ method doMouseLeave*(l: LibraryList) =
 method doMouseWheel*(l: LibraryList, shift: ShiftState, dx, dy: float32, handled: var bool) =
   procCall doMouseWheel(Container(l), shift, dx, dy, handled)
   if handled or dy == 0: return
-  if l.vScroll != nil and l.vScroll.canScroll:
+  if l.vScroll != nil and l.vScroll.visible and l.vScroll.canScroll:
     l.vScroll.scrollBy(scWheel, -dy * RowHeight * 1.5'f32)
     handled = true
 
