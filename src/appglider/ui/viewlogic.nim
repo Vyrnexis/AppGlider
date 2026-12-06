@@ -2,7 +2,7 @@
 ## buttons, the tray, the App page's sources and a few size and label helpers.
 ## Pure Nim with no SDL or nimvcl dependencies so it can be tested headless.
 
-import std/[options, os, sets, strutils, tables]
+import std/[math, options, os, sets, strutils, tables]
 import ../core/[catalog, preferences, qtini]
 import ../version
 import ../github/[assets, releaseinfo]
@@ -454,6 +454,21 @@ proc windowSizeText*(width, height: float32): Option[string] =
     some($int(width) & "," & $int(height))
   else:
     none(string)
+
+proc parseUiScale*(raw: string): Option[float32] =
+  ## The interface zoom asked for by APPGLIDER_SCALE: a number, kept within 0.5 to 3.
+  ## None for an empty, unreadable, non-finite or non-positive value.
+  let text = raw.strip()
+  if text.len == 0:
+    return none(float32)
+  var value: float
+  try:
+    value = parseFloat(text)
+  except ValueError:
+    return none(float32)
+  if value.classify notin {fcNormal, fcSubnormal} or value <= 0:
+    return none(float32)
+  some(float32(clamp(value, 0.5, 3.0)))
 
 # ------------------------------------------------------- self-update banner
 

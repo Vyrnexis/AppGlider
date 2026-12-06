@@ -10,7 +10,7 @@ import appglider/[bootstrap, instance, version]
 import appglider/core/[catalog, preferences, qtini]
 import appglider/github/[assets, http, releaseinfo]
 import appglider/install/[library, records, selfupdate, shortcuts]
-import appglider/ui/[appstatus, librarywindow, selfrules, theme]
+import appglider/ui/[appstatus, librarywindow, selfrules, theme, viewlogic]
 
 type
   CliOptions = object
@@ -292,10 +292,17 @@ proc wireIcons(lib: Library) =
     let p = iconsDir / (app.id & ".png")
     if fileExists(p): p else: ""
 
+proc applyUiScale() =
+  ## APPGLIDER_SCALE zooms the whole interface; it must be set before any window size is read.
+  let zoom = parseUiScale(getEnv("APPGLIDER_SCALE"))
+  if zoom.isSome:
+    Application.userZoom = zoom.get
+
 proc tellUser(text, confPath: string) =
   ## A message for a launch that ends without opening the window.
   let (theme, accent) = appearanceChoice(loadQtIni(confPath))
   Application.theme = toNimvclTheme(buildAppTheme(theme, accent))
+  applyUiScale()
   Application.init()
   discard messageDlg(text, mtInformation, {mbOK}, title = "AppGlider")
   Application.shutdown()
@@ -377,6 +384,7 @@ proc main(): int =
   let appTheme = buildAppTheme(chosenTheme, chosenAccent)
 
   Application.theme = toNimvclTheme(appTheme)
+  applyUiScale()
   let mainForm = newMainWindow()
   if opts.demo:
     mainForm.statusMap = demoStatuses

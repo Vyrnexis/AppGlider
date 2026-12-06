@@ -234,6 +234,19 @@ suite "window size":
       check savedWindowSize("nonsense").isNone
       check savedWindowSize("").isNone
 
+suite "interface scale":
+  test "APPGLIDER_SCALE accepts a number and keeps it within 0.5 to 3":
+    check parseUiScale("1.5").get == 1.5'f32
+    check parseUiScale("  2 \n").get == 2.0'f32
+    check parseUiScale("0.25").get == 0.5'f32
+    check parseUiScale("8").get == 3.0'f32
+    check parseUiScale("0.5").get == 0.5'f32
+    check parseUiScale("3").get == 3.0'f32
+
+  test "APPGLIDER_SCALE ignores anything that is not a positive number":
+    for raw in ["", "   ", "abc", "1.5x", "0", "-1", "nan", "NaN", "inf", "-inf", "Infinity"]:
+      check parseUiScale(raw).isNone
+
 suite "moving AppGlider":
   test "the action shows only for a packaged image outside the folder":
     withTempRoot dir:

@@ -4,7 +4,7 @@
 ## (TrayIcon + D-Bus Notifier), and background work delivered via `runOnUi`.
 
 import std/[locks, math, monotimes, options, os, sets, strutils, tables, times]
-from sdl3 import openURL, getPrimaryDisplay, getDisplayUsableBounds, Rect
+from sdl3 import openURL
 import nimvcl
 import ../core/[cancel, catalog, catalogfile, preferences, qtini]
 import ../github/[assets, download, http, icons, releaseinfo, status]
@@ -740,7 +740,6 @@ form MainWindow:
 
     self.onShow = proc(_: Control) =
       if win.win != nil:
-        win.win.setMinSize(860, 560)
         if win.sidebar.brandIcon != nil:
           win.win.setIcon(win.sidebar.brandIcon)
       win.layoutToolbar()
@@ -765,12 +764,11 @@ include mainwindow/pages
 include mainwindow/tray
 
 proc screenArea(): Option[tuple[width, height: int]] =
-  ## The primary screen's usable area, or none when SDL knows no display.
+  ## The primary screen's usable area in logical pixels, or none when no display is known.
   initPlatform()
-  var area: Rect
-  let display = getPrimaryDisplay()
-  if display != 0 and getDisplayUsableBounds(display, area) and area.w > 0 and area.h > 0:
-    return some((width: int(area.w), height: int(area.h)))
+  let area = primaryScreenArea()
+  if area.ok and area.w > 0 and area.h > 0:
+    return some((width: area.w, height: area.h))
   none(tuple[width, height: int])
 
 proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
