@@ -143,6 +143,8 @@ form MainWindow:
   var startFailures: seq[StartupFailure]
   var launchTimer: Timer
   var lastCheckTime: float = 0.0
+  var normalWidth: float32 = PreferredWidth
+  var normalHeight: float32 = PreferredHeight
   var quitting: bool = false
 
   SidebarView sidebar:
@@ -738,6 +740,12 @@ form MainWindow:
     self.libraryList.onRowActivate = proc(row: RowItem) =
       win.openAppPage(row.app)
 
+    self.onResize = proc(_: Control) =
+      if not win.isMaximized and not win.isMinimized and
+          win.width >= MinWindowWidth and win.height >= MinWindowHeight:
+        win.normalWidth = win.width
+        win.normalHeight = win.height
+
     self.onShow = proc(_: Control) =
       if win.win != nil:
         if win.sidebar.brandIcon != nil:
@@ -780,9 +788,17 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
   win.settingsPath = settingsPath
   win.pinnedIds = pinnedApps(settings)
   win.customOrderIds = customOrder(settings)
-  let size = startWindowSize(settings.getStr("window/nim-rect"), screenArea())
-  win.width = float32(size.width)
-  win.height = float32(size.height)
+  let geom = startWindowGeometry(
+    settings.getStr("window/nim-rect"),
+    settings.getBool("window/nim-maximized", false),
+    screenArea(),
+  )
+  win.width = float32(geom.width)
+  win.height = float32(geom.height)
+  win.normalWidth = win.width
+  win.normalHeight = win.height
+  if geom.maximized:
+    win.windowState = wsMaximized
   win.libraryList.iconPathFn = proc(app: App): string =
     if win.lib != nil: win.lib.iconPath(app) else: ""
   if lib != nil and lib.defaultIcon.len > 0 and fileExists(lib.defaultIcon):

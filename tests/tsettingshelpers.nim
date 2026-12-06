@@ -234,6 +234,15 @@ suite "window size":
       check savedWindowSize("nonsense").isNone
       check savedWindowSize("").isNone
 
+  test "window geometry restores normal size and maximized state separately":
+    let hd = some((width: 1920, height: 1080))
+    check startWindowGeometry("1100,720", false, hd) == (1100, 720, false)
+    check startWindowGeometry("1100,720", true, hd) == (1100, 720, true)
+    let fallback = fitSize(PreferredWidth, PreferredHeight, 1920, 1080)
+    check startWindowGeometry("1920,1080", false, hd) ==
+      (fallback.width, fallback.height, true)
+    check startWindowGeometry("1920,1080", false) == (1920, 1080, false)
+
 suite "interface scale":
   test "APPGLIDER_SCALE accepts a number and keeps it within 0.5 to 3":
     check parseUiScale("1.5").get == 1.5'f32

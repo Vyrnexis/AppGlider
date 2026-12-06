@@ -448,6 +448,22 @@ proc startWindowSize*(saved: string,
     else: fitSize(PreferredWidth, PreferredHeight, area.width, area.height)
   (max(wanted.width, MinWindowWidth), max(wanted.height, MinWindowHeight))
 
+proc startWindowGeometry*(savedRect: string, savedMaximized: bool,
+                          screen = none(tuple[width, height: int])):
+    tuple[width, height: int, maximized: bool] =
+  ## The normal restore size and maximized state the window opens with. A legacy
+  ## full-screen size saved before maximized state was recorded promotes to maximized
+  ## with a default restore size.
+  let area = screen.get((1920, 1080))
+  let kept = savedWindowSize(savedRect)
+  let legacyFull = not savedMaximized and screen.isSome and kept.isSome and
+    kept.get.width >= area.width and kept.get.height >= area.height
+  let maximized = savedMaximized or legacyFull
+  let normalSize =
+    if legacyFull: startWindowSize("", screen)
+    else: startWindowSize(savedRect, screen)
+  (width: normalSize.width, height: normalSize.height, maximized: maximized)
+
 proc windowSizeText*(width, height: float32): Option[string] =
   ## What to save for the window's size, or none for a size below the minimum.
   if width >= MinWindowWidth and height >= MinWindowHeight:

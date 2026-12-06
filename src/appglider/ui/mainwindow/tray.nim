@@ -149,10 +149,14 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
   Application.stayAliveWhenHidden = closeToTray(win.settings) and tray.available
   win.refreshSettingsPage()
   win.onClose = proc(sender: Form, action: var CloseAction) =
-    let size = windowSizeText(win.width, win.height)
+    let maximized = win.isMaximized
+    win.settings.setBool("window/nim-maximized", maximized)
+    let size =
+      if maximized: windowSizeText(win.normalWidth, win.normalHeight)
+      else: windowSizeText(win.width, win.height)
     if size.isSome:
       win.settings.setStr("window/nim-rect", size.get)
-      win.saveSettingsSafe()
+    win.saveSettingsSafe()
     # A quit request (SIGTERM, SIGINT) clears stayAliveWhenHidden for the close, so the
     # window is not just hidden then and background work stops before shutdown.
     if Application.stayAliveWhenHidden and closeToTray(win.settings) and
