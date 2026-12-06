@@ -1,3 +1,3 @@
 ## The program version, sent in the User-Agent header and shown in the UI.
 
-const appVersion* = "2.0.2"
+const appVersion* = "2.0.3"

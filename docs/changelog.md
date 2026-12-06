@@ -2,6 +2,10 @@
 
 What changed in each release of AppGlider, newest first. Releases up to 0.3.0 were published as AppHarbour. Full notes for each release are on the [Releases page](https://github.com/Vyrnexis/AppGlider/releases). Ideas that may come next are on the [roadmap](roadmap.md).
 
+## 2.0.3 — 6 December 2026
+
+- **Library list scrolling.** Fixed the mouse wheel scrolling rows off-screen after switching from a scrollable list (such as **All**) to a shorter view (such as **Installed**) that fits without a scrollbar.
+
 ## 2.0.2 — 6 December 2026
 
 - **Display scaling on X11.** AppGlider now follows the desktop display scale on X11 (including Cinnamon fractional scaling) instead of rendering at 1× (#20).

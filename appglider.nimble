@@ -1,6 +1,6 @@
 # Package
 
-version       = "2.0.2"
+version       = "2.0.3"
 author        = "Vyrnexis"
 description   = "A Linux AppImage installer, updater and launcher"
 license       = "GPL-3.0-or-later"
