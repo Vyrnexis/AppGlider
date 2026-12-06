@@ -2,6 +2,12 @@
 
 What changed in each release of AppGlider, newest first. Releases up to 0.3.0 were published as AppHarbour. Full notes for each release are on the [Releases page](https://github.com/Vyrnexis/AppGlider/releases). Ideas that may come next are on the [roadmap](roadmap.md).
 
+## 2.0.2 — 6 December 2026
+
+- **Display scaling on X11.** AppGlider now follows the desktop display scale on X11 (including Cinnamon fractional scaling) instead of rendering at 1× (#20).
+- **Manual scale override.** Set `APPGLIDER_SCALE` (between `0.5` and `3.0`) to zoom the interface on top of the desktop scale on X11 or Wayland (#20).
+- **Maximized window state.** AppGlider now saves whether the window was maximized separately from its normal size, restoring real maximized state on startup instead of opening a full-screen-sized normal window (#20).
+
 ## 2.0.1 — 4 December 2026
 
 - **Window bar on GNOME Wayland.** The bundled SDL3 library is now built with `libdecor` support, restoring the window titlebar, close/minimise/maximise buttons and resize borders on GNOME and other Wayland desktops that use client-side decorations (#19).
