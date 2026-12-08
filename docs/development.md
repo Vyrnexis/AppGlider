@@ -36,9 +36,9 @@ You need, on a Linux desktop:
   (`NIMVCL_REF` in [`appimage.yml`](../.github/workflows/appimage.yml)).
 
 `nim.cfg` sets the compiler options (`--mm:orc`, `--threads:on`, `-d:ssl`) and looks for
-nimvcl at `../../../Github/Vyrnexis/nimvcl/src`, relative to the repository folder. If yours
-is elsewhere, add `--path:/path/to/nimvcl/src` to the compiler command (and set
-`NIMVCL_PATH` for the AppImage build). Install the other dependencies, `nimcrypto` and
+nimvcl at `../nimvcl/src`, relative to the repository folder. If yours is elsewhere, add
+`--path:/path/to/nimvcl/src` to the compiler command (and set `NIMVCL_PATH` for the AppImage
+build). Install the other dependencies, `nimcrypto` and
 `sdl3`, with nimble:
 
 ```sh

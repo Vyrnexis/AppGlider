@@ -83,8 +83,8 @@ please include a screenshot or a mockup in the issue or pull request.
 Linux, Nim 2.4 with Nimble, the SDL3, SDL3_ttf and SDL3_image libraries with their
 development files, OpenSSL 3 and a clone of
 [nimvcl](https://github.com/Vyrnexis/nimvcl). [`nim.cfg`](nim.cfg) looks for nimvcl at
-`../../../Github/Vyrnexis/nimvcl`, relative to the repository. If yours is somewhere else,
-add `--path:/path/to/nimvcl/src` to the `nim` and `scripts/test.sh` commands. GitHub Actions
+`../nimvcl/src`, relative to the repository. If yours is somewhere else, add
+`--path:/path/to/nimvcl/src` to the `nim` and `scripts/test.sh` commands. GitHub Actions
 builds with the nimvcl commit pinned as `NIMVCL_REF` in
 [`appimage.yml`](.github/workflows/appimage.yml).
 

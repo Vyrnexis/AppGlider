@@ -86,9 +86,9 @@ AppGlider is written in [Nim](https://nim-lang.org/) 2.4, and its interface is d
 
 - Linux, with Nim 2.4 and Nimble;
 - the SDL3, SDL3_ttf and SDL3_image libraries with their development files, and OpenSSL 3;
-- a clone of nimvcl. [`nim.cfg`](nim.cfg) looks for it at `../../../Github/Vyrnexis/nimvcl`,
-  relative to the repository; if yours is somewhere else, add `--path:/path/to/nimvcl/src` to
-  the commands below. The command line tool alone does not need nimvcl.
+- a clone of nimvcl. [`nim.cfg`](nim.cfg) looks for it at `../nimvcl/src`, relative to the
+  repository; if yours is somewhere else, add `--path:/path/to/nimvcl/src` to the commands
+  below. The command line tool alone does not need nimvcl.
 
 ```sh
 nimble install -y --depsOnly
