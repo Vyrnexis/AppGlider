@@ -10,6 +10,7 @@ export textutil.unquoteText
 
 const
   ReleasePages* = 3  ## listing pages read when previews are wanted
+  MaxPageFallbacks* = 5  ## maximum releases checked on public pages when newer ones lack an AppImage
   githubBase = "https://github.com"
   digestLabel = "Copy to clipboard digest for "
 
@@ -189,6 +190,18 @@ proc invalidTag(tag, location: string): bool =
   let mark = beforeHash.find('?')
   (mark >= 0 and mark + 1 < beforeHash.len) or (hash >= 0 and hash + 1 < location.len)
 
+proc pageListingEntries(c: GitHubClient, app: App, cancel: CancelToken): seq[JsonNode] =
+  for page in 1 .. ReleasePages:
+    checkCancel(cancel)
+    var parser = newReleaseListParser(app)
+    let url = app.sourceUrl & "/releases" & (if page > 1: "?page=" & $page else: "")
+    parser.feed(pageText(c, url, cancel))
+    if parser.entries.len == 0:
+      throwIfMoved(c, app)
+      raise newException(ValueError, "Could not read GitHub's public release listing; retry later.")
+    result.add parser.entries
+    if not parser.nextPage: break
+
 proc pageEntries*(c: GitHubClient, app: App, cancel: CancelToken = nil): seq[JsonNode] =
   ## Public release URLs remain usable when the REST API quota is exhausted.
   checkCancel(cancel)
@@ -211,16 +224,7 @@ proc pageEntries*(c: GitHubClient, app: App, cancel: CancelToken = nil): seq[Jso
   let data = %*{"tag_name": tag, "prerelease": false, "is_latest": true}
   if not (app.includePrereleases or tag.len == 0):
     return @[data]
-  for page in 1 .. ReleasePages:
-    checkCancel(cancel)
-    var parser = newReleaseListParser(app)
-    let url = app.sourceUrl & "/releases" & (if page > 1: "?page=" & $page else: "")
-    parser.feed(pageText(c, url, cancel))
-    if parser.entries.len == 0:
-      throwIfMoved(c, app)
-      raise newException(ValueError, "Could not read GitHub's public release listing; retry later.")
-    result.add parser.entries
-    if not parser.nextPage: break
+  result = pageListingEntries(c, app, cancel)
   if tag.len > 0: result.add data
 
 proc pageReleaseAsset*(c: GitHubClient, app: App, data: JsonNode,
@@ -262,6 +266,39 @@ proc pageReleaseAsset*(c: GitHubClient, app: App, data: JsonNode,
 
 proc pageRelease*(c: GitHubClient, app: App, cancel: CancelToken = nil,
                   arch = ""): Release =
-  ## The newest release the public pages show for `app`.
-  let data = newestRelease(c.pageEntries(app, cancel), app.includePrereleases)
-  c.pageReleaseAsset(app, data, cancel, arch)
+  ## The newest release the public pages show for `app`, falling back to an earlier
+  ## release when the newest has no matching AppImage.
+  let initial = c.pageEntries(app, cancel)
+  var ordered = orderedReleases(initial, app.includePrereleases)
+  var fetchedListing = app.includePrereleases or initial.len != 1
+  var firstMissing: ref NoAppImageError = nil
+  var tried = 0
+  var idx = 0
+  while idx < ordered.len and tried < MaxPageFallbacks:
+    let data = ordered[idx]
+    inc idx
+    inc tried
+    try:
+      return c.pageReleaseAsset(app, data, cancel, arch)
+    except NoAppImageError as missing:
+      if firstMissing == nil:
+        firstMissing = missing
+      if not fetchedListing:
+        fetchedListing = true
+        let failedTag = data["tag_name"].getStr
+        var listing: seq[JsonNode]
+        try:
+          for item in pageListingEntries(c, app, cancel):
+            if item.getOrDefault("tag_name").getStr != failedTag:
+              listing.add item
+        except ValueError:
+          discard
+        if listing.len > 0:
+          try:
+            ordered = orderedReleases(listing, app.includePrereleases)
+            idx = 0
+          except ValueError:
+            discard
+  if firstMissing != nil:
+    raise firstMissing
+  raise newException(ValueError, "No published release with a supported version was found.")

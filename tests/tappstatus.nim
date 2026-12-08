@@ -348,6 +348,23 @@ suite "appStatus priority ladder":
     check s.text == "↑ v1.2.0"
     check s.tooltip.startsWith("Running now\n")
 
+  test "skipped version without Linux AppImage keeps Up to date chip and explains in tooltip":
+    let app = makeApp()
+    let inst = some(makeInstalled(some("02.09.02.62")))
+    let rel = makeRelease("02.09.02.62", isLatest = false)
+    let info = some(makeInfo(
+      stable = some(ReleaseOption(
+        version: "02.09.02.62",
+        release: some(rel),
+        skippedVersion: "02.09.02.65",
+      )),
+    ))
+    let s = appStatus(app, inst, some(rel), info = info)
+    check s.mode == "launch"
+    check s.state == "ok"
+    check s.text == "✓ Up to date"
+    check "v02.09.02.65 has no Linux AppImage." in s.tooltip
+
 suite "library view model helpers":
   test "orderApps places pinned first, then customOrder, then A-Z case-insensitive":
     let a = makeApp(id = "a", name = "zebra")

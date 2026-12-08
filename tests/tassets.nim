@@ -785,4 +785,36 @@ suite "listing page sizes, moves and metadata edges":
       fake.route(prefix, reply(200, "{}"))
       check errorText(apiEntries(c, appPhoto)) == "GitHub returned an invalid release listing."
 
+  test "apiRelease falls back to an earlier release only on NoAppImageError":
+    withClient(c, dir):
+      let prefix = "api.github.com/repos/" & appBambu.repo & "/releases"
+      let older = bambuMetadata("02.09.02.62")
+      let chosen = chosenBambu(older)
+      var winOnly = bambuMetadata("02.09.02.65")
+      winOnly["assets"] = %*[{
+        "name": "Bambu_Studio_v02.09.02.65.exe",
+        "browser_download_url": "https://github.com/" & appBambu.repo &
+          "/releases/download/v02.09.02.65/Bambu_Studio_v02.09.02.65.exe",
+        "size": 1000,
+      }]
+      # selectAsset raises NoAppImageError specifically
+      expect NoAppImageError:
+        discard selectRelease(chosen, winOnly, "x86_64")
+      # Stable-only apiRelease fetches /releases/latest first, then falls back to listing
+      fake.route(prefix & "/latest", reply(200, $winOnly))
+      fake.route(prefix, reply(200, $(%*[winOnly, older])))
+      let rel = apiRelease(c, chosen, arch = "x86_64")
+      check rel.version == "02.09.02.62"
+      check not rel.isLatest
+      # All releases missing an AppImage still raises NoAppImageError
+      fake.route(prefix, reply(200, $(%*[winOnly])))
+      expect NoAppImageError:
+        discard apiRelease(c, chosen, arch = "x86_64")
+      # BuildChoiceRequired does NOT fall back to an earlier release
+      var multiLatest = bambuMetadata("02.09.02.65")
+      fake.route(prefix & "/latest", reply(200, $multiLatest))
+      fake.route(prefix, reply(200, $(%*[multiLatest, older])))
+      expect BuildChoiceRequired:
+        discard apiRelease(c, appBambu, arch = "x86_64")
+
 fake.stopFake()

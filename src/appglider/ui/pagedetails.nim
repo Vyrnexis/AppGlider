@@ -123,7 +123,12 @@ proc optionLine(option: Option[ReleaseOption], unchecked: bool): VersionLine =
   if option.isNone:
     return VersionLine(shown: true, text: if unchecked: "Not checked" else: "Unavailable")
   let found = option.get
-  result = VersionLine(shown: true, text: versionText(found.version), tooltip: found.error)
+  let tip =
+    if found.error.len > 0: found.error
+    elif found.skippedVersion.len > 0:
+      versionText(found.skippedVersion) & " has no Linux AppImage."
+    else: ""
+  result = VersionLine(shown: true, text: versionText(found.version), tooltip: tip)
   if found.release.isNone:
     result.text.add " · unavailable"
   else:
@@ -182,9 +187,14 @@ proc versionDetails*(app: App, inputs: StatusInputs, previous: Option[PreviousCo
   let error = if inputs.refreshError.len > 0: inputs.refreshError else: inputs.error
   if error == unreachableText:
     result.note = OfflineNote  # being offline is not a failed check
-  else:
+  elif error.len > 0:
     result.note = error
-    result.noteFailed = error.len > 0
+    result.noteFailed = true
+  elif info.isSome:
+    let chosen = info.get.choice(app.includePrereleases)
+    if chosen.isSome and chosen.get.skippedVersion.len > 0:
+      result.note = versionText(chosen.get.skippedVersion) &
+        " is out, but has no Linux AppImage."
   if missing.isSome:
     result.missingNote = "The file used to be at " & missing.get.path
 

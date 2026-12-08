@@ -222,4 +222,32 @@ suite "app page roll back":
       check not rollbackLink(rowOf(fromFile, inputs), previous).shown
       check not rollbackLink(rowOf(repoApp(), inputs), none(PreviousCopy)).shown
 
+  test "skipped version without Linux AppImage shows a neutral note and tooltip":
+    let rel = release("02.09.02.62", isLatest = false)
+    let info = ReleaseInfo(
+      stable: some(ReleaseOption(
+        version: "02.09.02.62",
+        release: some(rel),
+        skippedVersion: "02.09.02.65",
+      )),
+      checkedAt: 1700000000.0,
+    )
+    let details = versionDetails(
+      repoApp(),
+      StatusInputs(release: some(rel), info: some(info)),
+      none(PreviousCopy),
+    )
+    check details.stable.text == "v02.09.02.62"
+    check details.stable.tooltip == "v02.09.02.65 has no Linux AppImage."
+    check details.note == "v02.09.02.65 is out, but has no Linux AppImage."
+    check not details.noteFailed
+    # A real refresh error still takes precedence as a failed note
+    let withErr = versionDetails(
+      repoApp(),
+      StatusInputs(release: some(rel), info: some(info), refreshError: "GitHub is busy."),
+      none(PreviousCopy),
+    )
+    check withErr.note == "GitHub is busy."
+    check withErr.noteFailed
+
 fake.stopFake()

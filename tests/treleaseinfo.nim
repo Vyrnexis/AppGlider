@@ -1074,6 +1074,60 @@ suite "builds":
       check "ubu24" in second.choice(true).releaseOf.name
       check second.stable.get.buildRequired
 
+  test "a newer release without a Linux AppImage falls back to the newest one that has one":
+    withClient(c, dir):
+      let older = bambuMetadata("02.09.02.62")
+      let preview = bambuMetadata("02.08.04.57", preview = true)
+      var winOnly = bambuMetadata("02.09.02.65")
+      winOnly["assets"] = %*[{
+        "name": "Bambu_Studio_v02.09.02.65.exe",
+        "browser_download_url": "https://github.com/" & bambu.repo &
+          "/releases/download/v02.09.02.65/Bambu_Studio_v02.09.02.65.exe",
+        "size": 1000,
+      }]
+      let who = chosenBambu(older)
+      routeBambu(winOnly, [winOnly, older, preview])
+      let info = c.discoverRaw(dir, who, force = true)
+      check info.stable.isSome
+      check info.stable.get.version == "02.09.02.62"
+      check info.stable.get.release.isSome
+      check info.stable.get.error == ""
+      check info.stable.get.skippedVersion == "02.09.02.65"
+      check info.newerStable.isNone  # skipped is_latest must not re-appear in newer_stable
+      check info.choice(false).get.version == "02.09.02.62"
+      check info.choice(true).get.version == "02.09.02.62"
+      # Round-trips through the catalog cache and rejects invalid skipped_version
+      check c.cachedInfo(who, dir, arch) == some(info)
+      let path = infoPath(who, dir, arch)
+      let saved = readFile(path)
+      check "\"skipped_version\": \"02.09.02.65\"" in saved
+      path.mutate(proc (data: JsonNode) = data["stable"]["skipped_version"] = %"not-a-version")
+      check c.cachedInfo(who, dir, arch).isNone
+      writeFile(path, saved)
+      # If NO release in the channel has an AppImage, keep the original error from the newest
+      routeBambu(winOnly, [winOnly])
+      let noneFound = c.discoverRaw(dir, who, force = true)
+      check noneFound.stable.isSome
+      check noneFound.stable.get.version == "02.09.02.65"
+      check noneFound.stable.get.release.isNone
+      check "No supported x86_64 AppImage" in noneFound.stable.get.error
+      check noneFound.stable.get.skippedVersion == ""
+
+  test "public page discovery also falls back when the newest release has no AppImage":
+    withClient(c, dir):
+      let older = metadata("1.2.3")
+      let olderRel = selectRelease(app, older, arch)
+      fake.route(apiLatest, limited())
+      routePublic([("v1.3.0", "Latest"), ("v1.2.3", "")], "v1.3.0", [olderRel])
+      fake.route("github.com/" & app.repo & "/releases/expanded_assets/v1.3.0",
+        reply(200, "<a href=\"/" & app.repo & "/releases/download/v1.3.0/app-win.exe\">exe</a>"))
+      let info = c.discoverRaw(dir, force = true)
+      check info.stable.isSome
+      check info.stable.get.version == "1.2.3"
+      check info.stable.get.release.isSome
+      check info.stable.get.skippedVersion == "1.3.0"
+      check info.newerStable.isNone
+
 suite "status through discovery":
   test "API, cache failure and public fallback preserve the check times":
     withClient(c, dir):

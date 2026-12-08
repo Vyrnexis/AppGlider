@@ -61,6 +61,9 @@ type
     ## A release's files belong to another repository, perhaps one this repository moved to.
     repo*: string
 
+  NoAppImageError* = object of ValueError
+    ## The release has no matching AppImage asset for the requested architecture.
+
 proc initRelease*(version, name, url: string, size: int64, sha256: string,
                   prerelease = false, isLatest = true, notes = "",
                   published = ""): Release =
@@ -374,7 +377,7 @@ proc selectAsset*(app: App, assets: openArray[JsonNode], version, arch: string):
       unlabelled.add asset
   var candidates = if labelled.len > 0: labelled else: unlabelled
   if candidates.len == 0:
-    raise newException(ValueError,
+    raise newException(NoAppImageError,
       "No supported " & arch & " AppImage filename was found in this release.")
   if app.buildVariant.len > 0:
     var variants = newSeq[tuple[plain, kept: string]](candidates.len)
@@ -613,8 +616,16 @@ proc withChecksum*(client: GitHubClient, app: App, tag: string,
 
 # ---------------------------------------------------------------- REST API
 
-proc newestRelease*(entries: openArray[JsonNode], includePrereleases: bool): JsonNode =
-  ## Picks the newest eligible release entry by `versionKey`.
+proc sameTag(a, b: JsonNode): bool =
+  let ta = a.getOrDefault("tag_name")
+  let tb = b.getOrDefault("tag_name")
+  if ta == nil and tb == nil: true
+  elif ta == nil or tb == nil: false
+  else: ta == tb
+
+proc orderedReleases*(entries: openArray[JsonNode], includePrereleases: bool): seq[JsonNode] =
+  ## Eligible releases with recognised version tags, newest first by `versionKey`,
+  ## deduplicated by `tag_name` (keeping an `is_latest` entry when both exist).
   var published: seq[JsonNode]
   for entry in entries:
     if entry != nil and entry.kind == JObject and not isTruthy(entry.getOrDefault("draft")):
@@ -631,7 +642,16 @@ proc newestRelease*(entries: openArray[JsonNode], includePrereleases: bool): Jso
   var recognised: seq[JsonNode]
   for entry in eligible:
     if releaseVersion(entry.getOrDefault("tag_name")).isSome:
-      recognised.add entry
+      var existing = -1
+      for i, kept in recognised:
+        if sameTag(kept, entry):
+          existing = i
+          break
+      if existing < 0:
+        recognised.add entry
+      elif isTruthy(entry.getOrDefault("is_latest")) and
+          not isTruthy(recognised[existing].getOrDefault("is_latest")):
+        recognised[existing] = entry
   if recognised.len == 0:
     if eligible.len > 0:
       var hasAppImage = false
@@ -649,13 +669,14 @@ proc newestRelease*(entries: openArray[JsonNode], includePrereleases: bool): Jso
       let found = if hasAppImage: "An AppImage was found" else: "Published releases were found"
       raise newException(ValueError, found & ", but no release has a supported version tag.")
     raise newException(ValueError, "No published release with a supported version was found.")
-  result = recognised[0]
-  var bestKey = versionKey(releaseVersion(result["tag_name"]).get)
-  for i in 1 ..< recognised.len:
-    let key = versionKey(releaseVersion(recognised[i]["tag_name"]).get)
-    if key > bestKey:
-      result = recognised[i]
-      bestKey = key
+  result = recognised
+  result.sort(proc (a, b: JsonNode): int =
+    cmp(versionKey(releaseVersion(b["tag_name"]).get),
+        versionKey(releaseVersion(a["tag_name"]).get)))
+
+proc newestRelease*(entries: openArray[JsonNode], includePrereleases: bool): JsonNode =
+  ## Picks the newest eligible release entry by `versionKey`.
+  orderedReleases(entries, includePrereleases)[0]
 
 proc rememberedListingSize*(repo: string): int =
   ## The release listing page size currently remembered for `repo`.
@@ -700,13 +721,6 @@ proc releaseListing*(client: GitHubClient, repo, prefix: string,
       raise newException(ValueError, "GitHub returned an invalid release listing.")
   newJArray()
 
-proc sameTag(a, b: JsonNode): bool =
-  let ta = a.getOrDefault("tag_name")
-  let tb = b.getOrDefault("tag_name")
-  if ta == nil and tb == nil: true
-  elif ta == nil or tb == nil: false
-  else: ta == tb
-
 proc apiEntries*(client: GitHubClient, app: App, cancel: CancelToken = nil): seq[JsonNode] =
   ## Fetches candidate release entries from GitHub's REST API, tagging `is_latest`.
   checkCancel(cancel)
@@ -742,12 +756,44 @@ proc apiEntries*(client: GitHubClient, app: App, cancel: CancelToken = nil): seq
 
 proc apiRelease*(client: GitHubClient, app: App, cancel: CancelToken = nil,
                  arch = ""): Release =
-  ## Fetches, selects and checksum-verifies the newest eligible release from the REST API.
+  ## Fetches, selects and checksum-verifies the newest eligible release from the REST API,
+  ## falling back to an earlier release when the newest has no matching AppImage.
   let targetArch = if arch.len > 0: arch else: architecture()
-  let data = newestRelease(apiEntries(client, app, cancel), app.includePrereleases)
-  let release =
+  let initial = apiEntries(client, app, cancel)
+  var ordered = orderedReleases(initial, app.includePrereleases)
+  var fetchedListing = app.includePrereleases or initial.len != 1
+  var firstMissing: ref NoAppImageError = nil
+  var idx = 0
+  while idx < ordered.len:
+    let data = ordered[idx]
+    inc idx
     try:
-      selectRelease(app, data, targetArch)
-    except RepositoryMismatch as mismatch:
-      raise confirmedMove(client, app, mismatch)
-  withChecksum(client, app, data["tag_name"].getStr, release, cancel)
+      let release =
+        try:
+          selectRelease(app, data, targetArch)
+        except RepositoryMismatch as mismatch:
+          raise confirmedMove(client, app, mismatch)
+      return withChecksum(client, app, data["tag_name"].getStr, release, cancel)
+    except NoAppImageError as missing:
+      if firstMissing == nil:
+        firstMissing = missing
+      if not fetchedListing:
+        fetchedListing = true
+        let prefix = "https://api.github.com/repos/" & app.repo & "/releases"
+        let items = releaseListing(client, app.repo, prefix, cancel)
+        if items != nil and items.kind == JArray:
+          var listing: seq[JsonNode]
+          for item in items.elems:
+            if item != nil and item.kind == JObject and not sameTag(item, data):
+              var entry = item.copy()
+              entry["is_latest"] = %false
+              listing.add entry
+          if listing.len > 0:
+            try:
+              ordered = orderedReleases(listing, app.includePrereleases)
+              idx = 0
+            except ValueError:
+              discard
+  if firstMissing != nil:
+    raise firstMissing
+  raise newException(ValueError, "No published release with a supported version was found.")

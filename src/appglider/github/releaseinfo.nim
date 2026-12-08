@@ -14,6 +14,9 @@ type
     release*: Option[Release]
     error*: string
     buildRequired*: bool
+    skippedVersion*: string
+      ## Newest release in this channel that had no matching AppImage, when an earlier
+      ## release was used instead.
 
   ReleaseInfo* = object
     stable*, preview*, newerStable*: Option[ReleaseOption]
@@ -45,12 +48,14 @@ proc fresh*(info: ReleaseInfo, now = epochTime()): bool =
   age >= 0 and age < CacheSeconds
 
 proc toJson*(option: ReleaseOption): JsonNode =
-  %*{
+  result = %*{
     "version": option.version,
     "release": (if option.release.isSome: option.release.get.toJson else: newJNull()),
     "error": option.error,
     "build_required": option.buildRequired,
   }
+  if option.skippedVersion.len > 0:
+    result["skipped_version"] = %option.skippedVersion
 
 proc toJson*(info: ReleaseInfo): JsonNode =
   ## The saved form (the key order of Python's `asdict`).
@@ -103,12 +108,17 @@ proc cachedInfo*(c: GitHubClient, app: App, cacheDir: string,
       let version = item["version"]
       let error = item["error"]
       let required = item.getOrDefault("build_required")
+      let skippedNode = item.getOrDefault("skipped_version")
       if version.kind != JString or version.getStr.len > 128 or
           not isVersion(version.getStr) or error.kind != JString or
           error.getStr.runeLen > 4096 or
-          (required != nil and required.kind != JBool):
+          (required != nil and required.kind != JBool) or
+          (skippedNode != nil and (skippedNode.kind != JString or
+            skippedNode.getStr.len > 128 or
+            (skippedNode.getStr.len > 0 and not isVersion(skippedNode.getStr)))):
         return none(ReleaseInfo)
       let buildRequired = required != nil and required.getBool
+      let skippedVersion = if skippedNode != nil: skippedNode.getStr else: ""
       var release = none(Release)
       if item["release"].kind != JNull:
         var wide = app
@@ -120,7 +130,8 @@ proc cachedInfo*(c: GitHubClient, app: App, cacheDir: string,
         return none(ReleaseInfo)
       if release.isSome and buildRequired: return none(ReleaseInfo)
       options[slot] = some(ReleaseOption(version: version.getStr, release: release,
-                                         error: error.getStr, buildRequired: buildRequired))
+                                         error: error.getStr, buildRequired: buildRequired,
+                                         skippedVersion: skippedVersion))
     if options[0].isNone and options[1].isNone and options[2].isNone:
       return none(ReleaseInfo)
     some(ReleaseInfo(stable: options[0], preview: options[1], newerStable: options[2],
@@ -163,42 +174,83 @@ proc inspectEntries*(c: GitHubClient, app: App, entries: openArray[JsonNode],
       let matches =
         if flag == nil: not prerelease
         else: flag.kind == JBool and flag.getBool == prerelease
-      if matches: candidates.add entry
-    if channel == "stable":
-      var designated: seq[JsonNode]
-      for entry in candidates:
-        if isTruthy(entry.getOrDefault("is_latest")): designated.add entry
-      if designated.len > 0: candidates = designated
+      if not matches: continue
+      if channel == "newer_stable" and isTruthy(entry.getOrDefault("is_latest")):
+        continue
+      candidates.add entry
     if candidates.len == 0: continue
-    var data: JsonNode
+    var ordered: seq[JsonNode]
     try:
-      data = newestRelease(candidates, true)
+      ordered = orderedReleases(candidates, true)
     except ValueError as failure:
       versionErrors.add failure.msg
       continue
-    let version = releaseVersion(data["tag_name"]).get  # newestRelease keeps recognised tags
-    if channel == "newer_stable" and (options[0].isNone or
-        versionKey(version) <= versionKey(options[0].get.version)):
-      continue
-    try:
-      checkCancel(cancel)
-      var release: Release
-      if public:
-        release = c.pageReleaseAsset(app, data, cancel, arch)
-      else:
-        release = selectRelease(app, data, archOrDefault(arch))
-        release = c.withChecksum(app, data["tag_name"].getStr, release, cancel)
-      options[slot] = some(ReleaseOption(version: version, release: some(release)))
-    except RateLimited, Unreachable, ServerError:
-      raise
-    except RepositoryMismatch as mismatch:
-      raise confirmedMove(c, app, mismatch)
-    except BuildChoiceRequired as failure:
-      options[slot] = some(ReleaseOption(version: version,
-        error: truncateText(failure.msg, 4096), buildRequired: true))
-    except ValueError as failure:
-      options[slot] = some(ReleaseOption(version: version,
-                                         error: truncateText(failure.msg, 4096)))
+    if channel == "stable":
+      var designated, rest: seq[JsonNode]
+      for entry in ordered:
+        if isTruthy(entry.getOrDefault("is_latest")): designated.add entry
+        else: rest.add entry
+      if designated.len > 0:
+        let latestKey = versionKey(releaseVersion(designated[0]["tag_name"]).get)
+        var older: seq[JsonNode]
+        for entry in rest:
+          if versionKey(releaseVersion(entry["tag_name"]).get) < latestKey:
+            older.add entry
+        ordered = designated & older
+    if channel == "newer_stable":
+      if options[0].isNone:
+        continue
+      var floorKey = versionKey(options[0].get.version)
+      if options[0].get.skippedVersion.len > 0:
+        let skippedKey = versionKey(options[0].get.skippedVersion)
+        if skippedKey > floorKey: floorKey = skippedKey
+      var newer: seq[JsonNode]
+      for entry in ordered:
+        if versionKey(releaseVersion(entry["tag_name"]).get) > floorKey:
+          newer.add entry
+      if newer.len == 0:
+        continue
+      ordered = newer
+    let limit = if public: min(ordered.len, MaxPageFallbacks) else: ordered.len
+    var firstVersion = ""
+    var firstError = ""
+    var skippedVersion = ""
+    for i in 0 ..< limit:
+      let data = ordered[i]
+      let version = releaseVersion(data["tag_name"]).get  # orderedReleases keeps recognised tags
+      try:
+        checkCancel(cancel)
+        var release: Release
+        if public:
+          release = c.pageReleaseAsset(app, data, cancel, arch)
+        else:
+          release = selectRelease(app, data, archOrDefault(arch))
+          release = c.withChecksum(app, data["tag_name"].getStr, release, cancel)
+        options[slot] = some(ReleaseOption(version: version, release: some(release),
+                                           skippedVersion: skippedVersion))
+        break
+      except RateLimited, Unreachable, ServerError:
+        raise
+      except RepositoryMismatch as mismatch:
+        raise confirmedMove(c, app, mismatch)
+      except BuildChoiceRequired as failure:
+        options[slot] = some(ReleaseOption(version: version,
+          error: truncateText(failure.msg, 4096), buildRequired: true,
+          skippedVersion: skippedVersion))
+        break
+      except NoAppImageError as failure:
+        if firstError.len == 0:
+          firstVersion = version
+          firstError = truncateText(failure.msg, 4096)
+        if skippedVersion.len == 0:
+          skippedVersion = version
+      except ValueError as failure:
+        options[slot] = some(ReleaseOption(version: version,
+                                           error: truncateText(failure.msg, 4096),
+                                           skippedVersion: skippedVersion))
+        break
+    if options[slot].isNone and firstError.len > 0:
+      options[slot] = some(ReleaseOption(version: firstVersion, error: firstError))
   if options[0].isNone and options[1].isNone and options[2].isNone:
     if versionErrors.len > 0:
       raise newException(ValueError, versionErrors[0])

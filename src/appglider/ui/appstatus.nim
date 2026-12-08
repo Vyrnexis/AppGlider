@@ -226,6 +226,9 @@ proc appStatus*(app: App, installed: Option[Installed], release: Option[Release]
     elif release.get.isLatest:
       details.add versionText(release.get.version) & " is GitHub's latest release."
 
+  if ch.isSome and ch.get.skippedVersion.len > 0 and state != "busy":
+    details.add versionText(ch.get.skippedVersion) & " has no Linux AppImage."
+
   if offline:
     details.add "Offline: could not reach GitHub. Showing what was known before."
   elif effectiveError.len > 0:
