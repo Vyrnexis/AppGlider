@@ -46,7 +46,7 @@ proc newSidebarView*(parent: Container = nil, left = 0'f32, top = 0'f32,
   result.initSidebarView(parent)
   result.placeControl(parent, left, top, width, height)
 
-proc navItemRect(s: SidebarView, idx: int): RectF =
+proc navItemRect*(s: SidebarView, idx: int): RectF =
   const padX = 12'f32
   const itemH = 38'f32
   const gap = 4'f32
@@ -58,6 +58,11 @@ proc navItemRect(s: SidebarView, idx: int): RectF =
   of 3: rectF(padX, max(210'f32, s.height - 108'f32), w, itemH)
   else: rectF(0, 0, 0, 0)
 
+proc statusTextRect*(s: SidebarView): RectF =
+  ## Where `checkedText` is drawn.
+  let divY = max(258'f32, s.height - 60'f32)
+  rectF(18, divY + 10, max(s.width - 32, 40'f32), 18)
+
 proc hitNavItem(s: SidebarView, x, y: float32): int =
   let pt = pointF(x, y)
   for i in 0 .. 3:
@@ -65,7 +70,7 @@ proc hitNavItem(s: SidebarView, x, y: float32): int =
       return i
   -1
 
-proc githubStatusRect(s: SidebarView): RectF =
+proc githubStatusRect*(s: SidebarView): RectF =
   let divY = max(258'f32, s.height - 60'f32)
   rectF(12, divY + 26, max(s.width - 24, 40'f32), 22)
 

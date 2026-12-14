@@ -9,7 +9,7 @@ import ./[drawhelpers, metrics, selfrules, theme, tokens]
 const
   SelfButtonW = 158'f32
   NotesLinkW = 104'f32
-  CloseSelfTip = "Hide until a newer AppGlider is out"
+  CloseSelfTip* = "Hide until a newer AppGlider is out"
 
 type
   SelfUpdateBanner* = ref object of Control
@@ -38,7 +38,11 @@ proc view(b: SelfUpdateBanner): SelfBannerView =
     now = b.activity()
   selfBannerView(b.version, now, b.canSelfUpdate)
 
-proc selfBannerRects(b: SelfUpdateBanner,
+proc currentView*(b: SelfUpdateBanner): SelfBannerView =
+  ## What the banner shows right now.
+  b.view
+
+proc selfBannerRects*(b: SelfUpdateBanner,
                      notes: bool): tuple[notes, btn, dismiss: RectF] =
   let bh = 30'f32
   let by = floor((b.height - bh) / 2)
@@ -164,7 +168,7 @@ proc newUpdatesBanner*(parent: Container = nil, left = 0'f32, top = 0'f32,
 
 proc actionFont(): FontSpec = font(DefaultFamily, 13'f32, {fsBold})
 
-proc bannerRects(b: UpdatesBanner): tuple[btn, dismiss: RectF] =
+proc bannerRects*(b: UpdatesBanner): tuple[btn, dismiss: RectF] =
   let bh = 30'f32
   let by = floor((b.height - bh) / 2)
   let dismissW = if b.showDismiss: 32'f32 else: 0'f32
@@ -295,7 +299,7 @@ proc newNoticeBanner*(parent: Container = nil, left = 0'f32, top = 0'f32,
   result.initNoticeBanner(parent)
   result.placeControl(parent, left, top, width, height)
 
-proc closeRect(n: NoticeBanner): RectF =
+proc closeRect*(n: NoticeBanner): RectF =
   rectF(n.width - 34, floor((n.height - 26) / 2), 26, 26)
 
 proc noticeFont(): FontSpec = font(DefaultFamily, 13'f32)

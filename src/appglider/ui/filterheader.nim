@@ -34,7 +34,7 @@ proc newFilterHeader*(parent: Container = nil, left = 0'f32, top = 0'f32,
 proc pillLabels(h: FilterHeader): tuple[allLbl, instLbl: string] =
   pillLabels(h.allCount, h.installedCount)
 
-proc pillRects(h: FilterHeader): tuple[track, allR, instR: RectF] =
+proc pillRects*(h: FilterHeader): tuple[track, allR, instR: RectF] =
   let (allLbl, instLbl) = h.pillLabels()
   let x0 = 96'f32
   let y0 = 4'f32
@@ -45,6 +45,13 @@ proc pillRects(h: FilterHeader): tuple[track, allR, instR: RectF] =
   let allR = rectF(x0 + 3, y0 + 3, allW, ph - 6)
   let instR = rectF(x0 + 5 + allW, y0 + 3, instW, ph - 6)
   (track, allR, instR)
+
+proc selectFilter*(h: FilterHeader, filter: LibraryFilter) =
+  ## Picks a pill as a click on it does; nothing when it is already picked.
+  if h.filter == filter: return
+  h.filter = filter
+  h.invalidate()
+  if h.onFilterChange != nil: h.onFilterChange(filter)
 
 method doMouseMove*(h: FilterHeader, shift: ShiftState, x, y: float32) =
   var hit = -1
@@ -70,14 +77,10 @@ method doMouseUp*(h: FilterHeader, button: MouseButton, shift: ShiftState, x, y:
   if button == mbLeft and h.showPills:
     let (_, allR, instR) = h.pillRects()
     let pt = pointF(x, y)
-    if allR.contains(pt) and h.filter != lfAll:
-      h.filter = lfAll
-      h.invalidate()
-      if h.onFilterChange != nil: h.onFilterChange(lfAll)
-    elif instR.contains(pt) and h.filter != lfInstalled:
-      h.filter = lfInstalled
-      h.invalidate()
-      if h.onFilterChange != nil: h.onFilterChange(lfInstalled)
+    if allR.contains(pt):
+      h.selectFilter(lfAll)
+    elif instR.contains(pt):
+      h.selectFilter(lfInstalled)
   procCall doMouseUp(Control(h), button, shift, x, y)
 
 method paint*(h: FilterHeader, c: Canvas) =

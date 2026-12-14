@@ -35,7 +35,7 @@ type
     borderCol: Color
     radiusPx: float32
 
-  IconPreviewBox = ref object of Control
+  IconPreviewBox* = ref object of Control
     fillCol: Color
     borderCol: Color
     img: Image

@@ -84,13 +84,13 @@ type
     borderCol: Color
     dividerYs: seq[float32]
 
-  SettingsNavList = ref object of Control
+  SettingsNavList* = ref object of Control
     appTheme: AppTheme
     activeIdx: int
     hotIdx: int
     onSelect: proc (idx: int)
 
-  SpaceUsedPanel = ref object of Control
+  SpaceUsedPanel* = ref object of Control
     appTheme: AppTheme
     entries: seq[SpaceEntry]
     freeBytes: Option[int64]
@@ -226,6 +226,17 @@ proc newSettingsCard(parent: Container): SettingsCard =
 proc navRect(n: SettingsNavList, idx: int): RectF =
   rectF(0, float32(idx) * (NavItemH + NavItemGap), n.width, NavItemH)
 
+func sectionCount*(n: SettingsNavList): int = SectionNames.len
+func sectionName*(n: SettingsNavList, idx: int): string = SectionNames[idx]
+func selectedSection*(n: SettingsNavList): int = n.activeIdx
+
+proc sectionRect*(n: SettingsNavList, idx: int): RectF = n.navRect(idx)
+
+proc selectSection*(n: SettingsNavList, idx: int) =
+  ## Switches to section `idx` as a click on it does.
+  if idx in 0 ..< SectionNames.len and n.onSelect != nil:
+    n.onSelect(idx)
+
 proc hitNav(n: SettingsNavList, x, y: float32): int =
   let pt = pointF(x, y)
   for i in 0 ..< SectionNames.len:
@@ -319,6 +330,9 @@ const
   SpaceLegendH = 20'f32
   SpaceRowH = 40'f32
   SpaceFooterH = 38'f32
+
+func spaceEntries*(p: SpaceUsedPanel): seq[SpaceEntry] = p.entries
+func freeSpace*(p: SpaceUsedPanel): Option[int64] = p.freeBytes
 
 proc computeSpaceHeight(p: SpaceUsedPanel): float32 =
   var h = CardPad + SpaceHeaderH + 12'f32 + SpaceSummaryBarH + 10'f32 +

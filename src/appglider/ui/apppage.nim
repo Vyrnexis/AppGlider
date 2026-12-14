@@ -64,7 +64,7 @@ type
     appTheme*: AppTheme
     variant*: ButtonVariant
 
-  VersionValue = ref object of Control
+  VersionValue* = ref object of Control
     ## A version (or a short sentence about one) with its release badge.
     appTheme: AppTheme
     text, badge: string
@@ -78,7 +78,7 @@ type
   NotesView = ref object of RichView
     ## Release notes. Its height is set by the page, so the wheel always scrolls the page.
 
-  FadeOverlay = ref object of Control
+  FadeOverlay* = ref object of Control
     appTheme: AppTheme
 
   HeaderCard = ref object of CardPanel
@@ -264,6 +264,12 @@ proc newVersionValue(parent: Container, fontSize = 13'f32,
   result.font = font(DefaultFamily, fontSize, if bold: {fsBold} else: {})
   result.setBounds(0, 0, 120, VersionLineH)
   result.placeControl(parent, 0, 0, -1, -1)
+
+func readableText*(v: VersionValue): string =
+  ## The text with its release badge, as read out.
+  if v.badge.len == 0: v.text
+  elif v.text.len == 0: v.badge
+  else: v.text & ", " & v.badge
 
 proc heightFor(v: VersionValue, width: float32): float32 =
   ## One line while the text and badge fit `width`; else the text wraps and the badge

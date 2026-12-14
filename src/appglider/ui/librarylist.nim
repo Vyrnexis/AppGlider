@@ -136,6 +136,26 @@ proc rowGeometry(l: LibraryList, idx: int): tuple[rowR, handleR, primaryR, overf
                        btnW, PrimaryBtnH)
   (rowR, handleR, primaryR, overflowR)
 
+func selectedIndex*(l: LibraryList): int =
+  ## The selected row, or -1.
+  l.selectedRow
+
+proc rowBounds*(l: LibraryList, idx: int): RectF =
+  ## The part of row `idx` inside the list's viewport; empty when scrolled out of it.
+  if idx notin 0 ..< l.rows.len: return rectF(0, 0, 0, 0)
+  let rowR = l.rowGeometry(idx).rowR
+  let top = max(rowR.y, 1'f32)
+  let bottom = min(rowR.bottom, l.height - 1)
+  if bottom <= top: rectF(0, 0, 0, 0)
+  else: rectF(rowR.x, top, rowR.w, bottom - top)
+
+proc activateApp*(l: LibraryList, appId: string) =
+  ## Opens the row of `appId` as a click on it does, if it is still shown.
+  for row in l.rows:
+    if row.app.id == appId:
+      if l.onRowActivate != nil: l.onRowActivate(row)
+      return
+
 proc chipWidth(status: AppStatus, textWidth: float32): float32 =
   let widest = if status.state == "busy": 260'f32 else: 180'f32
   min(max(ceil(textWidth) + 20'f32, 74'f32), widest)
