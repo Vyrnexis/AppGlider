@@ -5,28 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Page not found — AppGlider</title>
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#eef0f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#15181e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#14191b">
 <link rel="icon" href="/assets/appglider-taskbar-icon.svg" type="image/svg+xml">
 <link rel="icon" href="/assets/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="stylesheet" href="/styles.css">
+<script src="/theme.js" defer></script>
 </head>
 <body>
 <header class="nav">
   <div class="wrap nav-inner">
     <a class="brand" href="/" aria-label="AppGlider home">
-      <img src="/assets/appglider-taskbar-icon.svg" width="32" height="32" alt="">
+      <img src="/assets/appglider-icon.svg" width="38" height="38" alt="">
       <span>AppGlider</span>
     </a>
     <nav class="nav-links" aria-label="Main">
-      <a href="/#features">Features</a>
+      <a href="/#tour">Take a tour</a>
       <a href="/#install">Install</a>
-      <a href="/#questions">Questions</a>
       <a href="/docs/">Docs</a>
-      <a href="https://github.com/Vyrnexis/AppGlider">GitHub</a>
+      <a href="https://github.com/Vyrnexis/AppGlider">GitHub ↗</a>
     </nav>
     <div class="nav-actions">
-      <a class="btn btn-primary btn-small" href="https://github.com/Vyrnexis/AppGlider/releases/latest">Download</a>
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch colour theme" hidden>Theme</button>
     </div>
   </div>
 </header>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>AppGlider Icon (Light)</title>
+  <defs>
+    <linearGradient id="tone0" x1="0" y1="1" x2=".85" y2=".15"><stop stop-color="#46784e"/><stop offset="1" stop-color="#87a65c"/></linearGradient>
+    <linearGradient id="tone1" x1="0" y1="1" x2=".85" y2=".15"><stop stop-color="#265f43"/><stop offset="1" stop-color="#61994e"/></linearGradient>
+    <linearGradient id="tone2" x1="0" y1="1" x2=".85" y2=".15"><stop stop-color="#123e35"/><stop offset="1" stop-color="#337451"/></linearGradient>
+  </defs>
+  <path id="feather-1" d="M30 354 C22 116 305 162 483 31 C448 247 165 164 30 354Z" fill="url(#tone0)"/>
+  <path d="M30 354 C106 173 353 228 483 31 C448 247 165 164 30 354Z" fill="#0c402d" opacity=".22"/>
+  <path id="feather-2" d="M59 425 C65 234 287 275 419 181 C377 351 170 290 59 425Z" fill="url(#tone1)"/>
+  <path d="M59 425 C124 287 313 328 419 181 C377 351 170 290 59 425Z" fill="#0c402d" opacity=".22"/>
+  <path id="feather-3" d="M90 481 C112 354 241 392 333 332 C299 453 162 401 90 481Z" fill="url(#tone2)"/>
+  <path d="M90 481 C144 394 261 432 333 332 C299 453 162 401 90 481Z" fill="#0c402d" opacity=".22"/>
+</svg>

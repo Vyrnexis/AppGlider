@@ -236,6 +236,23 @@ class BuildDocsTest(unittest.TestCase):
         for url in ("/docs/", "/docs/one/", "/docs/two/"):
             self.assertIn(f"<loc>https://appglider.org{url}</loc>", sitemap)
 
+    def test_header_and_footer_match_public_pages(self) -> None:
+        page = self.render("# One\n")
+
+        def block(text: str, start: str, end: str) -> str:
+            return text[text.index(start) : text.index(end)]
+
+        header = block(page, "<header", "</header>").replace(' aria-current="page"', "")
+        footer = block(page, '<footer class="footer">', "</body>")
+        self.assertIn('id="theme-toggle"', header)
+        self.assertIn('<script src="/theme.js" defer></script>', page)
+        for name in ("index.html", "404.html"):
+            with self.subTest(name=name):
+                text = (ROOT / "site" / name).read_text(encoding="utf-8")
+                self.assertEqual(header, block(text, "<header", "</header>"))
+                self.assertEqual(footer, block(text, '<footer class="footer">', "</body>"))
+                self.assertIn('<script src="/theme.js" defer></script>', text)
+
     def test_rebuild_is_clean_and_deterministic(self) -> None:
         self.pages("# Home\n", "# One\n")
         build_docs.build(self.root)

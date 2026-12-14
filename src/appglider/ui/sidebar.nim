@@ -19,7 +19,7 @@ type
 
   SidebarView* = ref object of Control
     appTheme*: AppTheme
-    brandIcon*: Image
+    brandIcon*, lightBrandIcon*: Image
     versionText*: string
     activePage*: NavPage
     totalCount*: int
@@ -157,8 +157,9 @@ method paint*(s: SidebarView, c: Canvas) =
   c.fillRect(rectF(r.w - 1, 0, 1, r.h), at.line)
 
   # Top brand header: AppGlider icon + "AppGlider" bold 16 px + version
-  if s.brandIcon != nil:
-    c.drawImage(s.brandIcon, rectF(18, 17, 26, 26))
+  let logo = if not at.dark and s.lightBrandIcon != nil: s.lightBrandIcon else: s.brandIcon
+  if logo != nil:
+    c.drawImage(logo, rectF(18, 17, 26, 26))
   else:
     let gx = 20'f32
     let gy = 23'f32

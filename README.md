@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="src/appglider/assets/icons/appglider.png" alt="AppGlider icon" width="96">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/branding/icons/appglider-256.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/branding/icons/appglider-light-256.png">
+    <img src="docs/branding/icons/appglider-taskbar-256.png" alt="AppGlider" width="96" height="96">
+  </picture>
 </p>
 
 <h1 align="center">AppGlider</h1>
@@ -22,7 +26,7 @@
   <a href="https://appglider.org/">Website</a>
 </p>
 
-![AppGlider's Library page with two updates waiting](docs/previews/appglider-library.png)
+![AppGlider's Library page with one update ready](site/assets/appglider-library.png)
 
 <p align="center"><em>The Library in the Dark theme. The versions shown are made up.</em></p>
 
@@ -42,16 +46,16 @@ AppGlider only manages the apps it installed itself. AppImages you already have,
 
 <table>
   <tr>
-    <td width="50%"><a href="docs/previews/appglider-app-page.png"><img src="docs/previews/appglider-app-page.png" alt="An app's page with release notes, versions, preferences and Manage"></a></td>
-    <td width="50%"><a href="docs/previews/appglider-add-app.png"><img src="docs/previews/appglider-add-app.png" alt="The Add app page after inspecting a repository"></a></td>
+    <td width="50%"><a href="site/assets/appglider-app-page.png"><img src="site/assets/appglider-app-page.png" alt="An app's page with release notes, versions, preferences and Manage"></a></td>
+    <td width="50%"><a href="site/assets/appglider-add-app.png"><img src="site/assets/appglider-add-app.png" alt="The Add app page with options for a GitHub repository or a local AppImage"></a></td>
   </tr>
   <tr>
     <td align="center"><strong>An app's page</strong>: release notes, versions and preferences</td>
     <td align="center"><strong>Add app</strong>: paste a GitHub address and check it first</td>
   </tr>
   <tr>
-    <td width="50%"><a href="docs/previews/appglider-updates.png"><img src="docs/previews/appglider-updates.png" alt="The Updates page with two updates waiting"></a></td>
-    <td width="50%"><a href="docs/previews/appglider-storage.png"><img src="docs/previews/appglider-storage.png" alt="Settings, Storage with the space used by each app"></a></td>
+    <td width="50%"><a href="site/assets/appglider-updates.png"><img src="site/assets/appglider-updates.png" alt="The Updates page with one update ready"></a></td>
+    <td width="50%"><a href="site/assets/appglider-storage.png"><img src="site/assets/appglider-storage.png" alt="Settings, Storage with the space used by each app"></a></td>
   </tr>
   <tr>
     <td align="center"><strong>Updates</strong>: everything waiting, in one list</td>

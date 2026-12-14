@@ -4,82 +4,42 @@
   var REPO = 'Vyrnexis/AppGlider';
   var API = 'https://api.github.com/repos/' + REPO + '/releases/latest';
   var CACHE_KEY = 'appglider-latest-release';
-  var THEME_KEY = 'appglider-theme';
 
-  // Theme toggle: follows prefers-color-scheme until clicked, then saves the choice.
-  var root = document.documentElement;
-  var themeBtn = document.getElementById('theme-toggle');
-  var darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  // Keep the tour and installer independent. Without JS both install methods are visible.
+  document.querySelectorAll('[role="tablist"]').forEach(function (list) {
+    var tabs = Array.from(list.querySelectorAll('[role="tab"]'));
+    var vertical = list.getAttribute('aria-orientation') === 'vertical';
 
-  function activeTheme() {
-    var forced = root.getAttribute('data-theme');
-    if (forced === 'dark' || forced === 'light') return forced;
-    return darkQuery && darkQuery.matches ? 'dark' : 'light';
-  }
-
-  function syncScreenshots(mode) {
-    Array.prototype.forEach.call(document.querySelectorAll('.panels picture'), function (pic) {
-      var img = pic.querySelector('img[data-dark][data-light]');
-      var src = pic.querySelector('source');
-      if (!img) return;
-      if (mode === 'dark' || mode === 'light') {
-        var target = img.getAttribute('data-' + mode);
-        if (src) src.setAttribute('media', 'not all');
-        img.setAttribute('src', target);
-      } else {
-        if (src) src.setAttribute('media', '(prefers-color-scheme: light)');
-        img.setAttribute('src', img.getAttribute('data-dark'));
-      }
-    });
-  }
-
-  function applyTheme(mode) {
-    if (mode === 'dark' || mode === 'light') {
-      root.setAttribute('data-theme', mode);
-    } else {
-      root.removeAttribute('data-theme');
+    function select(tab) {
+      tabs.forEach(function (item) {
+        var active = item === tab;
+        item.setAttribute('aria-selected', String(active));
+        item.tabIndex = active ? 0 : -1;
+        if (item.dataset.guide) document.getElementById(item.dataset.guide).hidden = !active;
+        document.getElementById(item.getAttribute('aria-controls')).hidden = !active;
+      });
     }
-    syncScreenshots(mode);
-    if (themeBtn) {
-      var cur = activeTheme();
-      themeBtn.textContent = cur === 'dark' ? 'Light' : 'Dark';
-      themeBtn.setAttribute('aria-label', cur === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
-    }
-  }
 
-  if (themeBtn) {
-    themeBtn.hidden = false;
-    var savedTheme = null;
-    try { savedTheme = localStorage.getItem(THEME_KEY); } catch (err) { savedTheme = null; }
-    applyTheme(savedTheme === 'dark' || savedTheme === 'light' ? savedTheme : null);
-    themeBtn.addEventListener('click', function () {
-      var next = activeTheme() === 'dark' ? 'light' : 'dark';
-      try { localStorage.setItem(THEME_KEY, next); } catch (err) { /* storage unavailable */ }
-      applyTheme(next);
+    tabs.forEach(function (tab, i) {
+      var panel = document.getElementById(tab.getAttribute('aria-controls'));
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', tab.id);
+      panel.tabIndex = 0;
+      tab.addEventListener('click', function () { select(tab); });
+      tab.addEventListener('keydown', function (event) {
+        var next;
+        if (event.key === (vertical ? 'ArrowDown' : 'ArrowRight')) next = (i + 1) % tabs.length;
+        else if (event.key === (vertical ? 'ArrowUp' : 'ArrowLeft')) next = (i + tabs.length - 1) % tabs.length;
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = tabs.length - 1;
+        else return;
+        event.preventDefault();
+        select(tabs[next]);
+        tabs[next].focus();
+      });
     });
-  }
-
-  // Screenshot tabs: click, arrow keys, Home and End.
-  var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
-  function select(tab, focus) {
-    tabs.forEach(function (t) {
-      var on = t === tab;
-      t.setAttribute('aria-selected', on ? 'true' : 'false');
-      t.tabIndex = on ? 0 : -1;
-      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
-    });
-    if (focus) tab.focus();
-  }
-  tabs.forEach(function (tab, i) {
-    tab.addEventListener('click', function () { select(tab, false); });
-    tab.addEventListener('keydown', function (e) {
-      var next = null;
-      if (e.key === 'ArrowRight') next = tabs[(i + 1) % tabs.length];
-      else if (e.key === 'ArrowLeft') next = tabs[(i - 1 + tabs.length) % tabs.length];
-      else if (e.key === 'Home') next = tabs[0];
-      else if (e.key === 'End') next = tabs[tabs.length - 1];
-      if (next) { e.preventDefault(); select(next, true); }
-    });
+    select(tabs[0]);
+    list.hidden = false;
   });
 
   // Copy buttons: shown only when scripting is available.
@@ -124,7 +84,6 @@
   });
 
   // Version & asset info: taken from the latest release when it can be read.
-  var fallback = document.body.getAttribute('data-version');
   var downloads = document.querySelectorAll('[data-download]');
   var sums = document.querySelector('[data-sums]');
   var releasePage = document.querySelector('[data-release-page]');
@@ -137,15 +96,9 @@
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   }
 
-  function show(version, appImageUrl, appImageName, sizeBytes, sumsUrl, pageUrl, confirmed) {
+  function show(version, appImageUrl, appImageName, sizeBytes, sumsUrl, pageUrl) {
     var sizeText = formatMb(sizeBytes);
     Array.prototype.forEach.call(downloads, function (a) {
-      var long = a.hasAttribute('data-download-long');
-      if (long) {
-        a.textContent = 'Download ' + version + ' for Linux' + (sizeText ? ' (' + sizeText + ')' : '');
-      } else {
-        a.textContent = 'Download';
-      }
       if (appImageUrl) a.href = appImageUrl;
     });
     if (appImageName && /^[A-Za-z0-9._-]+$/.test(appImageName)) {
@@ -154,8 +107,8 @@
     }
     if (sums && sumsUrl) sums.href = sumsUrl;
     if (releasePage && pageUrl) releasePage.href = pageUrl;
-    if (versionLine && confirmed) {
-      versionLine.textContent = 'Current version: ' + version + (sizeText ? ' (' + sizeText + ')' : '') + '.';
+    if (versionLine) {
+      versionLine.textContent = 'v' + version + (sizeText ? ' · ' + sizeText : '');
     }
   }
 
@@ -172,11 +125,9 @@
     var page = typeof release.html_url === 'string' && release.html_url.indexOf(prefix) === 0 ? release.html_url : null;
     if (!version || !ok(appImage)) return false;
     show(version, appImage.browser_download_url, appImage.name, appImage.size,
-      ok(sumsAsset) ? sumsAsset.browser_download_url : page, page, true);
+      ok(sumsAsset) ? sumsAsset.browser_download_url : page, page);
     return true;
   }
-
-  if (fallback) show(fallback, null, null, 0, null, null, false);
 
   var cached = null;
   try { cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) || 'null'); } catch (err) { cached = null; }
