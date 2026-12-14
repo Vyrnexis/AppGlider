@@ -214,20 +214,22 @@ suite "catalog render":
     check parse(text).entries.mapIt(it.repo) == @["o/c", "o/a", "o/b"]
 
 suite "starter catalog":
-  test "the bundled catalog parses to 14 apps without problems":
+  test "the bundled catalog parses to 21 apps without problems":
     let catalog = read(ExampleCatalog)
-    check catalog.entries.len == 14
+    check catalog.entries.len == 21
     check catalog.skipped.len == 0 and catalog.ignored.len == 0
-    check catalog.entries.mapIt(it.repo).toHashSet == KnownIds.mapIt(it[0]).toHashSet
+    check KnownIds.mapIt(it[0]).toHashSet <= catalog.entries.mapIt(it.repo).toHashSet
     check parse(ExampleCatalogText).entries == catalog.entries
 
   test "the bundled catalog matches the test fixture":
     check readFile(ExampleCatalog) == readFixture("artcraft.toml")
 
-  test "every built-in repository gets its historic id":
+  test "every historic repository gets its historic id":
+    let known = KnownIds.toTable
     for entry in starter():
-      let app = customApp(entry.repo, entry.name)
-      check app.id == KnownIds.toTable[entry.repo]
+      if entry.repo in known:
+        let app = customApp(entry.repo, entry.name)
+        check app.id == known[entry.repo]
 
   test "render then read gives the same entries":
     withTempRoot root:
@@ -235,7 +237,7 @@ suite "starter catalog":
       writeFile(root / "c.toml", render(entries, "Round"))
       let back = read(root / "c.toml")
       check back.name == "Round"
-      check back.entries.len == 14
+      check back.entries.len == 21
       for entry in entries: check entry in back.entries
 
 suite "catalog read":

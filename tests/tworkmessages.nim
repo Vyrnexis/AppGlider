@@ -332,13 +332,13 @@ suite "catalog import":
     let parsed = catalogfile.parse(ExampleCatalogText)
     var plan = e.lib.planImport(parsed.entries)
     check "ArtCraft apps and SolidCraft" in catalogQuestion(parsed.name, parsed, plan)
-    check "… and 2 more" in catalogQuestion(parsed.name, parsed, plan)
+    check "… and 9 more" in catalogQuestion(parsed.name, parsed, plan)
     let added = e.lib.importCatalog(parsed.entries).new.len
-    check e.lib.apps.len == 14
-    check "Added 14 apps from artcraft.toml" in catalogAddedNote(added, "artcraft.toml")
+    check e.lib.apps.len == 21
+    check "Added 21 apps from artcraft.toml" in catalogAddedNote(added, "artcraft.toml")
     plan = e.lib.planImport(parsed.entries)  # everything is already there
     check plan.new.len == 0
-    check "all 14 apps are already in your library" in
+    check "all 21 apps are already in your library" in
       nothingNewNote(parsed.name, plan.existing.len)
 
 const

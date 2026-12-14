@@ -4,9 +4,27 @@ format = 1
 name = "ArtCraft apps and SolidCraft"
 
 [[app]]
+repo = "storytold/anicraft"
+name = "AniCraft"
+description = "2D animation editor"
+stable_only = true
+
+[[app]]
+repo = "storytold/artcraft"
+name = "ArtCraft"
+description = "Intentional crafting engine for artists, designers and filmmakers"
+stable_only = true
+
+[[app]]
 repo = "storytold/cadcraft"
 name = "CADCraft"
 description = "Computer-aided design and drafting"
+stable_only = true
+
+[[app]]
+repo = "storytold/craft-anything"
+name = "Craft Anything"
+description = "Understand how software works and craft your own"
 stable_only = true
 
 [[app]]
@@ -25,6 +43,12 @@ stable_only = true
 repo = "storytold/effectcraft"
 name = "EffectCraft"
 description = "Motion graphics and visual effects"
+stable_only = true
+
+[[app]]
+repo = "tangency-labs/fieldcraft"
+name = "FieldCraft"
+description = "Finite-element and fluid simulation for structures, heat and fluids"
 stable_only = true
 
 [[app]]
@@ -52,6 +76,18 @@ description = "Photo organisation and RAW development"
 stable_only = true
 
 [[app]]
+repo = "storytold/materialcraft"
+name = "MaterialCraft"
+description = "Node-based material designer"
+stable_only = true
+
+[[app]]
+repo = "tangency-labs/pcbcraft"
+name = "PCBCraft"
+description = "Electronics and printed circuit board design"
+stable_only = true
+
+[[app]]
 repo = "storytold/pdfcraft"
 name = "PdfCraft"
 description = "Read, organise and work with PDFs"
@@ -73,6 +109,12 @@ stable_only = true
 repo = "storytold/soundcraft"
 name = "SoundCraft"
 description = "Audio recording, editing and mixing"
+stable_only = true
+
+[[app]]
+repo = "storytold/texturecraft"
+name = "TextureCraft"
+description = "3D texture painting workflow"
 stable_only = true
 
 [[app]]

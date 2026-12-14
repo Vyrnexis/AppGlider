@@ -228,6 +228,6 @@ defaults to `true`, and `build` is the exact AppImage filename to prefer.
   (`src/appglider/assets/catalogs/artcraft.toml`) and is the same list as
   `docs/catalogs/artcraft.toml`; keep the two identical. The release workflow attaches it to
   every release.
-- The 14 apps in the example catalog keep the identifiers they always had (for example
+- The original 14 apps in the example catalog keep the identifiers they always had (for example
   `photocraft`), which is how apps installed before the catalog existed match again when it
   is imported.
