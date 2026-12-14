@@ -2,13 +2,16 @@
 
 This page is for contributors and designers.
 
-AppGlider is the user-facing name. Its icon is a swept wing of three
-S-curved feathers in ivory cream and forest greens (`#F4F3EB`, `#8FAE75`, `#486140`) on a transparent
-background, so it reads on both light and dark desktops and panels. The brand
-palette is `#1C1F1A`, `#5B7F52`, `#8FAE75`, `#D6D1C4` and `#F4F3EB`. The name replaced
-AppHarbour, which was already in use.
+AppGlider’s wing has three swept feathers with shaded lower edges and transparent
+gaps. The original wing was drawn in VectorCraft. The ivory and green version is for
+dark surfaces. The [light-surface version](branding/appglider-icon-light.svg) uses
+deeper greens to keep the top feather visible against white. The sidebar and site
+header choose the variant that matches the active theme.
 
-The themes and accent colours (System, Light and Dark; Blue, Green, Amber or Teal) and their
+The Graphite website uses charcoal (`#14191B`) and green (`#B5DA92`) by default.
+Its light theme uses `#F5F6EF` and `#32633D`. Both share the same feather geometry.
+
+The desktop themes and accent colours (System, Light and Dark; Blue, Green, Amber or Teal) and their
 colour values are in the [design brief](design.md#visual-tokens).
 
 While updates are waiting, the tray shows `appglider-update.png` (source
@@ -19,7 +22,7 @@ feathers. The arrow keeps it from relying on colour alone.
 `appglider-taskbar.png` (source `docs/branding/appglider-taskbar-icon.svg`) is the same wing on
 a dark rounded square. It is the window, taskbar, desktop shortcut and AppImage icon; the
 transparent `appglider.png` is used inside the app and for the tray. PNG sizes from 16 to 512 px
-for both are in `docs/branding/icons/`.
+for both and the light-surface variant are in `docs/branding/icons/`.
 
 The vector source is `docs/branding/appglider-icon.svg`: the feathers have real gaps cut
 between them so they render cleanly across light and dark backgrounds.

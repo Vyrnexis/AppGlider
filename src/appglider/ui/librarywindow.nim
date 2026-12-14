@@ -822,6 +822,9 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
   if lib != nil and lib.defaultIcon.len > 0 and fileExists(lib.defaultIcon):
     try:
       win.sidebar.brandIcon = loadImageScaled(lib.defaultIcon, 52)
+      let lightIcon = parentDir(lib.defaultIcon) / "appglider-light.png"
+      if fileExists(lightIcon):
+        win.sidebar.lightBrandIcon = loadImageScaled(lightIcon, 52)
     except CatchableError:
       discard
   win.wirePageCallbacks()
