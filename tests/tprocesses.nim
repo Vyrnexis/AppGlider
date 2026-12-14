@@ -1,9 +1,9 @@
 ## Ported from tests/test_library.py (RunningTests and force_close / pidfd cases),
 ## plus extra edge-case tests for processes.nim.
 
-import std/[monotimes, os, osproc, posix, sets, streams, strtabs, strutils, times, unittest]
+import std/[monotimes, os, osproc, posix, sets, strutils, times, unittest]
 import appglider/install/processes
-import ./helpers
+import ./[helpers, processfixture]
 
 proc sleepBinary(): string =
   result = findExe("sleep")
@@ -24,13 +24,6 @@ proc pidfdMissing(): string =
       raise
     result = "pidfd system calls are unavailable here: " & err.msg.strip()
 
-proc childEnv(extra: openArray[(string, string)] = []): StringTableRef =
-  result = newStringTable(modeCaseSensitive)
-  for k, v in envPairs():
-    result[k] = v
-  for (k, v) in extra:
-    result[k] = v
-
 proc killAndReap(p: Process) =
   if p == nil:
     return
@@ -38,23 +31,6 @@ proc killAndReap(p: Process) =
     p.kill()
   discard p.waitForExit()
   p.close()
-
-proc startAppChild(appimage: string, stubborn = false): Process =
-  ## Starts a real child process with `APPIMAGE=appimage`; stubborn ignores SIGTERM.
-  let sleepBin = quoteShell(sleepBinary())
-  let script =
-    if stubborn:
-      "trap '' TERM; echo ready; exec " & sleepBin & " 60"
-    else:
-      "echo ready; exec " & sleepBin & " 60"
-  result = startProcess(
-    "/bin/sh",
-    args = ["-c", script],
-    env = childEnv({"APPIMAGE": appimage}),
-    options = {},
-  )
-  let line = result.outputStream.readLine()
-  doAssert line == "ready", "unexpected child readiness output: " & line
 
 proc waitSeen(path: string, timeoutSec = 5.0): bool =
   ## Waits until `running(path)` becomes true after exec finishes.

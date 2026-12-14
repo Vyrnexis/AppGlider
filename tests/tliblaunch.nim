@@ -1,23 +1,13 @@
 ## Library launch, process tracking, reaping and force-close tests split from tlibrary.nim.
 
-import std/[monotimes, options, os, osproc, posix, sets, streams, strtabs, strutils, times, unittest]
+import std/[monotimes, options, os, osproc, posix, sets, strutils, times, unittest]
 import appglider/core/catalog
 import appglider/install/[desktopentry, launchoptions, library, processes, records, shortcuts]
-import ./[fakegithub, helpers, libfixture]
+import ./[fakegithub, helpers, libfixture, processfixture]
 
 var fake = startFake()
 
 proc root(installed: Installed): string = parentDir(parentDir(installed.path))
-
-proc start(appimage: string, stubborn = false): Process =
-  ## A real process that looks started from `appimage`; a stubborn one ignores SIGTERM.
-  let env = newStringTable(modeCaseSensitive)
-  for k, v in envPairs(): env[k] = v
-  env["APPIMAGE"] = appimage
-  let command = (if stubborn: "trap '' TERM; " else: "") & "echo ready; exec sleep 60"
-  result = startProcess("/bin/sh", args = ["-c", command], env = env, options = {})
-  doAssert result.outputStream.readLine() == "ready"
-
 
 type Launched = ref object
   commands: seq[seq[string]]
@@ -228,11 +218,11 @@ suite "launch":
 
   test "force close stops every process of the app and nothing else":
     let installed = e.install("1.0.0")
-    let polite = start(installed.path)
-    let stubborn = start(installed.path, stubborn = true)
+    let polite = startAppChild(installed.path)
+    let stubborn = startAppChild(installed.path, stubborn = true)
     # A copy from an earlier version that was still open when the app was updated.
-    let earlier = start(root(installed) / "0.9.0" / "old.AppImage")
-    let bystander = start(e.external / "other.AppImage", stubborn = true)
+    let earlier = startAppChild(root(installed) / "0.9.0" / "old.AppImage")
+    let bystander = startAppChild(e.external / "other.AppImage", stubborn = true)
     defer:
       for process in [polite, stubborn, earlier, bystander]:
         if process.running: process.kill()
@@ -251,7 +241,7 @@ suite "launch":
 
   test "force close needs an app folder AppGlider made":
     let installed = e.install("1.0.0")
-    let process = start(installed.path)
+    let process = startAppChild(installed.path)
     defer:
       process.kill()
       discard process.waitForExit()
@@ -312,8 +302,8 @@ suite "running apps across a library":
     let first = e.install("1.0.0", target = starter[0])
     discard e.install("1.0.0", target = starter[1])
     let third = e.install("1.0.0", target = starter[2])
-    children.add start(first.path)
-    children.add start(third.path)
+    children.add startAppChild(first.path)
+    children.add startAppChild(third.path)
     procScans = 0
     check lib.runningApps([starter[0], starter[1], starter[2]]) ==
       [starter[0].id, starter[2].id].toHashSet
@@ -330,7 +320,7 @@ suite "running apps across a library":
 
   test "an app listed twice is answered once":
     let installed = e.install("1.0.0")
-    children.add start(installed.path)
+    children.add startAppChild(installed.path)
     procScans = 0
     check lib.runningApps([app, app]) == [app.id].toHashSet
     check procScans == 1
@@ -338,8 +328,8 @@ suite "running apps across a library":
   test "an app whose ownership marker is missing or wrong is not reported":
     let first = e.install("1.0.0", target = starter[0])
     let second = e.install("1.0.0", target = starter[1])
-    children.add start(first.path)
-    children.add start(second.path)
+    children.add startAppChild(first.path)
+    children.add startAppChild(second.path)
     let both = [starter[0], starter[1]]
     check lib.runningApps(both) == [starter[0].id, starter[1].id].toHashSet
     let marker = root(first) / ".appglider"
