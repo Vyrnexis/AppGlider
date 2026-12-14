@@ -266,8 +266,17 @@ form MainWindow:
   proc trayAvailable*(self: MainWindow): bool =
     self.trayIcon != nil and self.trayIcon.available
 
+  proc offerAddClipboard(self: MainWindow, text: string) =
+    if self.activeView != avAdd or self.quitting: return
+    var repos: seq[string]
+    for app in self.allApps:
+      if app.repo.len > 0:
+        repos.add app.repo
+    self.addPage.offerClipboard(text, repos)
+
   proc setActiveView(self: MainWindow, view: ActiveView) =
     if self.activeView == avAdd and view != avAdd:
+      Application.onClipboardChange = nil
       if self.addPage.leaveForm() and self.lookupCancel != nil:
         self.lookupCancel.cancel()
     self.activeView = view
@@ -277,6 +286,13 @@ form MainWindow:
     self.settingsPage.visible = view == avSettings
     if view == avAdd:
       self.addPage.setWindowBusy(self.taskBusy)
+      let win = self
+      Application.onClipboardChange = proc(text: string) =
+        win.offerAddClipboard(text)
+      try:
+        self.offerAddClipboard(Application.clipboard)
+      except CatchableError:
+        discard
     self.mainArea.relayoutAll()
     self.mainArea.invalidate()
 

@@ -191,6 +191,7 @@ proc stopBackgroundWork*(win: MainWindow) =
     win.dbusTimer.free()
     win.dbusTimer = nil
   Application.removeIdleHook("appglider.a11y")
+  Application.onClipboardChange = nil
   if win.a11yTimer != nil:
     win.a11yTimer.free()
     win.a11yTimer = nil
