@@ -419,12 +419,12 @@ def _head(page: Page) -> str:
 <title>{title}</title>
 <meta name="description" content="{esc(page.description)}">
 <link rel="canonical" href="{esc(SITE_URL + page.url)}">
-<meta name="theme-color" content="#eef0f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#15181e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#14191b">
 <link rel="icon" href="/assets/appglider-taskbar-icon.svg" type="image/svg+xml">
 <link rel="icon" href="/assets/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="stylesheet" href="/styles.css">
 <link rel="stylesheet" href="/docs-assets/docs.css">
+<script src="/theme.js" defer></script>
 <script src="/docs-assets/docs.js" defer></script>
 </head>
 <body>
@@ -433,17 +433,18 @@ def _head(page: Page) -> str:
 <header class="nav">
   <div class="wrap nav-inner">
     <a class="brand" href="/" aria-label="AppGlider home">
-      <img src="/assets/appglider-taskbar-icon.svg" width="32" height="32" alt="">
+      <img src="/assets/appglider-icon.svg" width="38" height="38" alt="">
       <span>AppGlider</span>
     </a>
     <nav class="nav-links" aria-label="Main">
-      <a href="/#features">Features</a>
+      <a href="/#tour">Take a tour</a>
       <a href="/#install">Install</a>
-      <a href="/#questions">Questions</a>
       <a href="/docs/" aria-current="page">Docs</a>
-      <a href="{REPO_URL}">GitHub</a>
+      <a href="{REPO_URL}">GitHub ↗</a>
     </nav>
-    <a class="btn btn-primary btn-small" href="{REPO_URL}/releases/latest">Download</a>
+    <div class="nav-actions">
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch colour theme" hidden>Theme</button>
+    </div>
   </div>
 </header>
 """
@@ -456,6 +457,7 @@ _FOOT = f"""
     <p class="footer-links">
       <a href="{REPO_URL}">Source</a>
       <a href="/docs/">Docs</a>
+      <a href="/docs/changelog/">Changelog</a>
       <!--email_off--><a href="mailto:contact@appglider.org">contact@appglider.org</a><!--/email_off-->
     </p>
   </div>
