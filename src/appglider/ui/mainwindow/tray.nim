@@ -65,13 +65,20 @@ proc setupAccessibility*(win: MainWindow, connect = true) =
   if win.a11y.isAvailable:
     win.a11y.sync(win.a11yForms())
     let w = win
+    var fromA11yTimer = false
     Application.addIdleHook("appglider.a11y", proc() =
-      if w.a11y != nil and w.a11y.isAvailable and not w.quitting:
+      if w.a11y == nil or not w.a11y.isAvailable or w.quitting:
+        return
+      if fromA11yTimer:
+        fromA11yTimer = false
+        w.a11y.syncIfDirty(w.a11yForms())
+      else:
         w.a11y.sync(w.a11yForms())
         w.a11y.pump())
     let t = newTimer(win, interval = 100)
     t.onTimer = proc(_: Timer) =
       if w.a11y != nil and w.a11y.isAvailable and not w.quitting:
+        fromA11yTimer = true
         w.a11y.pump()
     t.enabled = true
     win.a11yTimer = t
