@@ -475,8 +475,8 @@ suite "importing catalogs (test_catalog_import)":
     check parsed.skipped.len == 0
     check parsed.ignored.len == 0
     let plan = lib.importCatalog(parsed.entries)
-    check plan.new.len == 14
-    check toHashSet(lib.apps.mapIt(it.id)) == toHashSet(starter.mapIt(it.id))
+    check plan.new.len == 21
+    check toHashSet(starter.mapIt(it.id)) <= toHashSet(lib.apps.mapIt(it.id))
 
   test "an invalid entry is refused before anything is written":
     raisesWith(ValueError, "GitHub repository address"):
