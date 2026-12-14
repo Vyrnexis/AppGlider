@@ -178,13 +178,15 @@ proc toNimvclTheme*(at: AppTheme): Theme =
   result.accent = at.accentFill
   result.accentText = at.onAccent
   result.border = at.line
-  result.borderStrong = mix(at.line, at.text, 0.14'f32)
+  result.borderStrong = mixOklch(at.line, at.text, 0.14'f32)
   result.focusRing = at.accentText
-  result.selection = parseColor(blend(at.accentFill.toHex, at.surface.toHex, 0.28))
+  # The surface is made gray first so the mix takes the accent's hue: from the
+  # blue-tinted dark surface, the hue path to amber would pass through purple.
+  result.selection = mixOklch(scaleChroma(at.surface, 0'f32), at.accentFill, 0.28'f32)
   result.selectionText = at.text
   result.selectionInactive = at.raised
   result.hover = at.raised
-  result.pressed = mix(at.raised, at.text, 0.08'f32)
+  result.pressed = mixOklch(at.raised, at.text, 0.08'f32)
   result.danger = at.danger
   result.scrollTrack = at.surface
   result.scrollThumb = at.line
