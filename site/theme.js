@@ -10,7 +10,10 @@
     var next = light ? 'Dark' : 'Light';
     document.documentElement.setAttribute('data-theme', mode);
     document.querySelector('meta[name="theme-color"]').content = light ? '#f5f6ef' : '#14191b';
-    document.querySelector('.brand img').src = '/assets/appglider-icon' + (light ? '-light' : '') + '.svg';
+    var logo = document.querySelector('.brand img');
+    var url = new URL(logo.src);
+    url.pathname = light ? '/assets/appglider-icon-light.svg' : '/assets/appglider-icon.svg';
+    logo.src = url.href;
     document.querySelectorAll('.panels img').forEach(function (img) {
       img.src = img.dataset[mode];
     });
