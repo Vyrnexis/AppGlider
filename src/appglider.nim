@@ -425,6 +425,7 @@ proc main(): int =
     return 0
 
   var wakeTimer: Timer = nil
+  mainForm.setupAccessibility()
   if normalMode:
     mainForm.setupDesktopIntegration(lib.defaultIcon)
     if opts.afterUpdate:

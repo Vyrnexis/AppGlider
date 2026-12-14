@@ -46,6 +46,36 @@ proc dialogInTheWay(): bool =
   dialog.bringToFront()
   true
 
+proc a11yForms*(win: MainWindow): seq[Form] =
+  result = Application.forms
+  if win != nil and Form(win) notin result:
+    result.insert(Form(win), 0)
+
+proc setupAccessibility*(win: MainWindow, connect = true) =
+  ## Connects the Linux AT-SPI bridge so screen readers can inspect and operate the UI.
+  ## A no-op when `NO_AT_BRIDGE=1` is set or no accessibility bus is present.
+  if win.a11y != nil:
+    win.a11y.close()
+    win.a11y = nil
+  if win.a11yTimer != nil:
+    win.a11yTimer.free()
+    win.a11yTimer = nil
+  Application.removeIdleHook("appglider.a11y")
+  win.a11y = newA11yController("AppGlider", connect = connect)
+  if win.a11y.isAvailable:
+    win.a11y.sync(win.a11yForms())
+    let w = win
+    Application.addIdleHook("appglider.a11y", proc() =
+      if w.a11y != nil and w.a11y.isAvailable and not w.quitting:
+        w.a11y.sync(w.a11yForms())
+        w.a11y.pump())
+    let t = newTimer(win, interval = 100)
+    t.onTimer = proc(_: Timer) =
+      if w.a11y != nil and w.a11y.isAvailable and not w.quitting:
+        w.a11y.pump()
+    t.enabled = true
+    win.a11yTimer = t
+
 proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
   ## Sets up the system tray icon, D-Bus desktop notifier + poll timer, and close-to-tray.
   let tray = newTrayIcon(win, tooltip = "AppGlider", iconPath = iconPath)

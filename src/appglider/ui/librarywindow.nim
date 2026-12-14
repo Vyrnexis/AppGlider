@@ -10,7 +10,7 @@ import ../core/[cancel, catalog, catalogfile, preferences, qtini]
 import ../github/[assets, download, http, icons, releaseinfo, status]
 import ../install/[appimage, hooks, launchoptions, library, manual, place,
                    records, selfupdate, shortcuts, updateall]
-import ./[addpage, appstatus, notes, settingspage, theme]
+import ./[a11y, addpage, appstatus, notes, settingspage, theme]
 import ./[banners, drawhelpers, filterheader, librarylist, metrics, refreshbutton, sidebar]
 import ./[actionrules, addrules, checkrules, launchrules, notices, selfrules, viewlogic, welcomeview]
 import ./mainwindow/settingshelpers
@@ -134,6 +134,8 @@ form MainWindow:
   var trayAppsKey: seq[string]  ## id|name|update|path of each installed row in the tray menu
   var notifier: Notifier
   var dbusTimer: Timer
+  var a11y: A11yController
+  var a11yTimer: Timer
   var checkTimer: Timer
   var startupTimer: Timer
   var cleanupTimer: Timer  ## removes the file an update replaced, a while after the restart
