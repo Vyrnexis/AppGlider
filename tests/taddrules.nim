@@ -113,3 +113,62 @@ suite "addrules":
     check added.get.app.repo == "owner/sample"
     check not form.ready
     check lib.apps.len == 1
+
+suite "addrules clipboard suggestion":
+  proc offered(text: string, currentUrl = "", known: seq[string] = @[]): string =
+    let found = clipboardRepoSuggestion(text, currentUrl, known)
+    if found.isNone: return ""
+    check found.get.url == "https://github.com/" & found.get.repo
+    found.get.repo
+
+  test "offers explicit GitHub addresses as owner/name":
+    for text in ["https://github.com/owner/repo",
+                 "http://github.com/owner/repo",
+                 "github.com/owner/repo",
+                 "www.github.com/owner/repo",
+                 "https://www.github.com/owner/repo/",
+                 "HTTPS://GitHub.com/Owner/Repo",
+                 "  https://github.com/owner/repo\n",
+                 "https://github.com/owner/repo.git",
+                 "https://github.com/owner/repo/releases",
+                 "github.com/owner/repo/releases/tag/v1.2.0",
+                 "https://github.com/owner/repo/releases/download/v1/App.AppImage",
+                 "https://github.com/owner/repo/blob/main/README.md#install",
+                 "https://github.com/owner/repo?tab=readme-ov-file"]:
+      checkpoint text
+      check offered(text) == "owner/repo"
+
+  test "ignores text that is not a GitHub address":
+    for text in ["", "   ", "\n\n", "owner/repo", "/home/user/app",
+                 "~/Downloads/App.AppImage", "./github.com/owner/repo",
+                 "/github.com/owner/repo", "file:///home/github.com/owner/repo",
+                 "git@github.com:owner/repo.git", "ssh://git@github.com/owner/repo",
+                 "https://gitlab.com/owner/repo", "https://gist.github.com/owner/abc",
+                 "https://github.com.example.org/owner/repo",
+                 "https://example.org/github.com/owner/repo",
+                 "see https://github.com/owner/repo",
+                 "https://github.com/owner/repo\nhttps://github.com/owner/other",
+                 "github.com/owner/repo and more", "https://github.com/",
+                 "https://github.com/owner", "github.com/owner/..",
+                 "https://github.com/settings/profile",
+                 "https://github.com/orgs/owner",
+                 "https://github.com/owner/repo\x00",
+                 "https://github.com/owner/repo/" & "a".repeat(5000)]:
+      checkpoint text
+      check offered(text) == ""
+
+  test "ignores AppGlider, the entered repository and the library's":
+    check offered("https://github.com/Vyrnexis/AppGlider") == ""
+    check offered("github.com/vyrnexis/appglider/releases") == ""
+
+    let text = "https://github.com/owner/repo/releases"
+    check offered(text, currentUrl = "https://github.com/Owner/Repo") == ""
+    check offered(text, currentUrl = "OWNER/repo") == ""
+    check offered(text, currentUrl = "https://github.com/owner/other") == "owner/repo"
+    check offered(text, currentUrl = "not an address") == "owner/repo"
+
+    check offered(text, known = @["Owner/REPO"]) == ""
+    check offered(text, known = @["", "owner/other"]) == "owner/repo"
+
+  test "labels the offer with the repository":
+    check clipboardSuggestionLabel("owner/repo") == "Paste owner/repo"

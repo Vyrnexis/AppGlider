@@ -35,6 +35,11 @@ const
   AddInstallLabel* = "Add and install"
   BusyTip* = "Wait for this to finish."
   NotReadyTip* = "Look up an app or choose a file first."
+  SuggestTip* = "Put the copied address in the repository field."
+  MaxClipboardBytes = 2048
+  # github.com pages that look like owner/name but are not repositories.
+  SitePages = ["apps", "collections", "features", "marketplace", "orgs", "settings",
+               "sponsors", "topics", "users"]
   AddTip* = "Add to your library without installing it."
   AddInstallTip* = "Add to your library and install it now."
 
@@ -64,6 +69,10 @@ type
   ButtonState* = object
     label*, tip*: string
     enabled*, primary*: bool
+
+  ClipboardSuggestion* = object
+    ## A repository found on the clipboard, offered for the repository field.
+    repo*, url*: string
 
   AddForm* = object
     url*, name*: string
@@ -321,6 +330,38 @@ proc addInspected*(lib: Library, form: var AddForm): Option[tuple[app: App, warn
 
 proc addedNote*(name, warning: string): string =
   "Added " & name & ". Install it from its page." & warning
+
+# ---------------------------------------------------------------- clipboard
+
+proc repoOf(text: string): string =
+  ## The owner/name of a repository address, or empty when it is not one.
+  try: customApp(text).repo
+  except ValueError: ""
+
+proc clipboardRepoSuggestion*(text: string, currentUrl = "",
+                              knownRepos: openArray[string] = []): Option[ClipboardSuggestion] =
+  ## The repository to offer for copied text. The whole text must be one GitHub address,
+  ## so that paths, `owner/name` and prose are never offered. AppGlider itself, the
+  ## repository already entered and those in the library are not offered either.
+  if text.len > MaxClipboardBytes: return
+  let value = pyStrip(text)
+  if value.contains(Whitespace): return
+  var address = value.toLowerAscii
+  for scheme in ["https://", "http://"]:
+    if address.startsWith(scheme):
+      address.removePrefix(scheme)
+      break
+  if not (address.startsWith(GithubHostsSlash[0]) or
+          address.startsWith(GithubHostsSlash[1])):
+    return
+  let repo = repoOf(value)
+  if repo.len == 0 or isOwnRepo(repo) or repo.split('/')[0] in SitePages: return
+  if cmpIgnoreCase(repo, repoOf(currentUrl)) == 0: return
+  for known in knownRepos:
+    if cmpIgnoreCase(repo, known) == 0: return
+  some(ClipboardSuggestion(repo: repo, url: "https://github.com/" & repo))
+
+func clipboardSuggestionLabel*(repo: string): string = "Paste " & repo
 
 # ------------------------------------------------------------------ showing
 

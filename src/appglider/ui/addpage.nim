@@ -16,6 +16,7 @@ const
   FieldGap = 12'f32
   ControlH = 34'f32
   BtnH = 34'f32
+  SuggestH = 28'f32
   ScrollbarReserve = 16'f32
   MaxCardWidth = 760'f32
 
@@ -53,6 +54,8 @@ type
     githubNoteLbl: Label
     repoLabel: Label
     repoEdit: Edit
+    suggestBtn: Button
+    suggestion: Option[ClipboardSuggestion]
     nameLabel: Label
     nameEdit: Edit
     previewSwitch: ToggleSwitch
@@ -198,7 +201,17 @@ proc relayoutContent(v: AddPageView) =
   v.repoLabel.setBounds(CardPad, cy, innerW, 18'f32)
   cy += 18'f32 + 6'f32
   v.repoEdit.setBounds(CardPad, cy, innerW, ControlH)
-  cy += ControlH + FieldGap
+  cy += ControlH
+
+  let showSuggest = v.suggestion.isSome
+  v.suggestBtn.visible = showSuggest
+  if showSuggest:
+    cy += 6'f32
+    let caption = v.suggestBtn.caption
+    let textW = v.suggestBtn.textWidth(caption, v.suggestBtn.font)
+    v.suggestBtn.setBounds(CardPad, cy, min(textW + 28'f32, innerW), SuggestH)
+    cy += SuggestH
+  cy += FieldGap
 
   v.nameLabel.setBounds(CardPad, cy, innerW, 18'f32)
   cy += 18'f32 + 6'f32
@@ -360,6 +373,8 @@ method doResize*(v: AddPageView) =
 proc syncForm*(v: AddPageView) =
   ## Syncs all GitHub-form widgets from `v.form`.
   v.syncingUi = true
+  if not v.form.active or v.form.busy:
+    v.suggestion = none(ClipboardSuggestion)
   if v.repoEdit.text != v.form.url:
     v.repoEdit.text = v.form.url
   if v.nameEdit.text != v.form.name:
@@ -440,6 +455,9 @@ proc applyTheme*(v: AddPageView, at: AppTheme) =
   v.repoEdit.color = at.surface2
   v.nameEdit.font = font(DefaultFamily, 14'f32)
   v.nameEdit.color = at.surface2
+  styleNormalButton(v.suggestBtn, at)
+  v.suggestBtn.font = font(DefaultFamily, 12'f32)
+  v.suggestBtn.fontColor = at.accentText
   v.previewSwitch.font = font(DefaultFamily, 13'f32)
   v.previewSwitch.fontColor = at.text
   v.previewHintLbl.font = font(DefaultFamily, 12'f32)
@@ -493,11 +511,35 @@ proc applyTheme*(v: AddPageView, at: AppTheme) =
 
   v.syncForm()
 
+# ---------------------------------------------------------------- clipboard
+
+proc clearClipboardSuggestion*(v: AddPageView) =
+  if v.suggestion.isNone: return
+  v.suggestion = none(ClipboardSuggestion)
+  v.relayoutContent()
+  v.invalidate()
+
+proc offerClipboard*(v: AddPageView, text: string, knownRepos: openArray[string] = []) =
+  ## Offers to paste a GitHub address found in copied `text`; the field is only changed
+  ## when the offer is clicked. Any earlier offer is replaced or withdrawn.
+  if not v.form.active or v.form.busy:
+    v.clearClipboardSuggestion()
+    return
+  let found = clipboardRepoSuggestion(text, v.form.url, knownRepos)
+  if found.isNone:
+    v.clearClipboardSuggestion()
+    return
+  v.suggestion = found
+  v.suggestBtn.caption = clipboardSuggestionLabel(found.get.repo)
+  v.relayoutContent()
+  v.invalidate()
+
 # ------------------------------------------------------------- public state
 
 proc startForm*(v: AddPageView): bool =
   ## Resets the page when shown. Returns true if an in-flight lookup should be cancelled.
   result = v.form.start()
+  v.suggestion = none(ClipboardSuggestion)
   v.hasFileResult = false
   v.fileError = ""
   v.fileBusy = false
@@ -513,6 +555,7 @@ proc startForm*(v: AddPageView): bool =
 proc leaveForm*(v: AddPageView): bool =
   ## Marks the page inactive. Returns true if an in-flight lookup should be cancelled.
   result = v.form.leave()
+  v.suggestion = none(ClipboardSuggestion)
   v.syncForm()
 
 proc setWindowBusy*(v: AddPageView, busy: bool) =
@@ -605,9 +648,18 @@ proc triggerLookup(v: AddPageView) =
   if req.isSome and v.callbacks.onLookupRepo != nil:
     v.callbacks.onLookupRepo(req.get)
 
+proc acceptSuggestion(v: AddPageView) =
+  if v.suggestion.isNone or v.form.busy: return
+  let url = v.suggestion.get.url
+  v.suggestion = none(ClipboardSuggestion)
+  v.form.setUrl(url)
+  v.syncForm()
+  v.repoEdit.setFocus()
+
 proc prefillRepo*(v: AddPageView, repo: string) =
   ## Populates `repo` in the GitHub field and triggers lookup.
   v.form.active = true
+  v.suggestion = none(ClipboardSuggestion)
   v.form.setUrl(repo.strip())
   v.syncForm()
   if v.form.url.len > 0:
@@ -640,6 +692,9 @@ proc initAddPageView*(v: AddPageView, owner: Component = nil) =
   v.repoEdit.placeholder = RepositoryPlaceholder
   v.repoEdit.hint = RepositoryHint
   v.repoLabel.focusControl = v.repoEdit
+  v.suggestBtn = newButton(v.githubCard, "", 0, 0, 200, SuggestH)
+  v.suggestBtn.hint = SuggestTip
+  v.suggestBtn.visible = false
 
   v.nameLabel = newLabel(v.githubCard, "Display name (optional)", 0, 0, 200, 18)
   v.nameEdit = newEdit(v.githubCard, "", 0, 0, 300, ControlH)
@@ -710,6 +765,7 @@ proc initAddPageView*(v: AddPageView, owner: Component = nil) =
   let view = v
   v.repoEdit.onChange = proc(_: Control) =
     if view.syncingUi: return
+    view.suggestion = none(ClipboardSuggestion)
     view.form.setUrl(view.repoEdit.text)
     view.syncForm()
 
@@ -727,6 +783,9 @@ proc initAddPageView*(v: AddPageView, owner: Component = nil) =
     if view.syncingUi: return
     if view.form.chooseBuild(view.buildCombo.itemIndex):
       view.triggerLookup()
+
+  v.suggestBtn.onClick = proc(_: Control) =
+    view.acceptSuggestion()
 
   v.lookupBtn.onClick = proc(_: Control) =
     view.triggerLookup()
