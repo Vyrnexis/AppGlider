@@ -9,7 +9,7 @@ bin           = @["appglider_cli"]
 
 # Dependencies
 
-requires "nim >= 2.2.0"
+requires "nim >= 2.4.0"
 requires "nimcrypto >= 0.6.0"
 requires "https://github.com/nim-lang/sdl3 >= 1.1"
 
