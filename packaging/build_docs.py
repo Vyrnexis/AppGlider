@@ -420,12 +420,12 @@ def _head(page: Page) -> str:
 <meta name="description" content="{esc(page.description)}">
 <link rel="canonical" href="{esc(SITE_URL + page.url)}">
 <meta name="theme-color" content="#14191b">
-<link rel="icon" href="/assets/appglider-taskbar-icon.svg" type="image/svg+xml">
-<link rel="icon" href="/assets/favicon-32.png" type="image/png" sizes="32x32">
-<link rel="stylesheet" href="/styles.css">
-<link rel="stylesheet" href="/docs-assets/docs.css">
-<script src="/theme.js" defer></script>
-<script src="/docs-assets/docs.js" defer></script>
+<link rel="icon" href="/assets/appglider-taskbar-icon.svg?v=graphite-1" type="image/svg+xml">
+<link rel="icon" href="/assets/favicon-32.png?v=graphite-1" type="image/png" sizes="32x32">
+<link rel="stylesheet" href="/styles.css?v=graphite-1">
+<link rel="stylesheet" href="/docs-assets/docs.css?v=graphite-1">
+<script src="/theme.js?v=graphite-1" defer></script>
+<script src="/docs-assets/docs.js?v=graphite-1" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -433,7 +433,7 @@ def _head(page: Page) -> str:
 <header class="nav">
   <div class="wrap nav-inner">
     <a class="brand" href="/" aria-label="AppGlider home">
-      <img src="/assets/appglider-icon.svg" width="38" height="38" alt="">
+      <img src="/assets/appglider-icon.svg?v=graphite-1" width="38" height="38" alt="">
       <span>AppGlider</span>
     </a>
     <nav class="nav-links" aria-label="Main">

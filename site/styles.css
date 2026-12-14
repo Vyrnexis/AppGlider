@@ -100,7 +100,8 @@ p { margin: 0 0 1em; }
 [aria-selected="true"] .topic::after { content: "−"; }
 .hint { display: block; padding: 10px 8px 4px 31px; font-size: 0.96rem; font-weight: 400; color: var(--muted); }
 [aria-selected="false"] .hint { display: none; }
-.panels img { width: 100%; border-radius: var(--radius); border: 1px solid var(--line); margin-bottom: 10px; }
+.panels { width: 100%; max-width: 640px; justify-self: center; }
+.panels img { width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--line); margin-bottom: 10px; }
 .panels a { font-size: 0.9rem; }
 .install { background: var(--surface); border-block: 1px solid var(--line); }
 .install h2 { margin-bottom: 14px; }

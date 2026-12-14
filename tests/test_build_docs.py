@@ -245,13 +245,18 @@ class BuildDocsTest(unittest.TestCase):
         header = block(page, "<header", "</header>").replace(' aria-current="page"', "")
         footer = block(page, '<footer class="footer">', "</body>")
         self.assertIn('id="theme-toggle"', header)
-        self.assertIn('<script src="/theme.js" defer></script>', page)
+        shared = []
+        for asset in ("/styles.css", "/theme.js"):
+            url = page[page.index(asset) :].split('"', 1)[0]
+            self.assertTrue(url.startswith(asset + "?v="))
+            shared.append(url)
         for name in ("index.html", "404.html"):
             with self.subTest(name=name):
                 text = (ROOT / "site" / name).read_text(encoding="utf-8")
                 self.assertEqual(header, block(text, "<header", "</header>"))
                 self.assertEqual(footer, block(text, '<footer class="footer">', "</body>"))
-                self.assertIn('<script src="/theme.js" defer></script>', text)
+                for url in shared:
+                    self.assertIn(url, text)
 
     def test_rebuild_is_clean_and_deterministic(self) -> None:
         self.pages("# Home\n", "# One\n")
