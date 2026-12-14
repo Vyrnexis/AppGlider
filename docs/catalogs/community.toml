@@ -16,7 +16,7 @@ repo = "bambulab/BambuStudio"
 name = "Bambu Studio"
 description = "Slicer for 3D printers, made by Bambu Lab"
 stable_only = true
-build = "BambuStudio_ubu24-v{version}-{timestamp}.AppImage"
+build = "BambuStudio_ubuntu24.04-v{version}-{timestamp}.AppImage"
 
 [[app]]
 repo = "jgraph/drawio-desktop"
