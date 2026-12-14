@@ -224,7 +224,7 @@ secondary 13 px, hints and chips 12 px. Section headings in panels are 13 px bol
   page and always confirm.
 - Every interactive control should be reachable by keyboard with a visible focus ring (2 px
   accent outline). The sidebar, the All and Installed buttons and the banners do not meet
-  this yet, and there is no screen reader support; both are on the [roadmap](roadmap.md). New
+  this yet, though screen reader names, roles and actions are published via AT-SPI. New
   controls must not add to the gap.
 
 ## Words

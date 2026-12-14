@@ -67,7 +67,7 @@ AppGlider only manages the apps it installed itself. AppImages you already have,
 
 You need a 64-bit (x86_64) Linux desktop about as new as Ubuntu 22.04 or newer (glibc 2.35 or newer). AppGlider includes its own copies of the SDL3 libraries and uses OpenSSL 3, D-Bus, FreeType and HarfBuzz from your system, which desktop distributions normally include. See [Install AppGlider](https://appglider.org/docs/install/) for the details, including Nix and NixOS, and [Your first app](https://appglider.org/docs/first-app/) for what to do next. With Nix, `nix run github:Vyrnexis/AppGlider` builds and starts it.
 
-AppGlider 2.0 is a rewrite of 1.x that uses the same folders and files, so your library and settings carry over. A few things from 1.x are not in it yet, including support for screen readers; the [changelog](https://appglider.org/docs/changelog/) lists them.
+AppGlider 2.0 is a rewrite of 1.x that uses the same folders and files, so your library and settings carry over. See the [changelog](https://appglider.org/docs/changelog/) for what changed in each release.
 
 ## Documentation
 

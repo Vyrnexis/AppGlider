@@ -9,9 +9,6 @@ None of these are approved or scheduled.
 
 - **Install queue:** line up several installs or updates, with clear progress and a way to
   cancel.
-- **Screen reader support:** the 2.0 interface draws its own controls, which screen readers
-  cannot see. Providing names, roles and states through the Linux accessibility interface
-  (AT-SPI) would bring back what 1.x had through its toolkit.
 - **Smaller AppGlider updates:** download only the parts of a new AppGlider that changed,
   using the `.zsync` file published with every release. The 2.0 AppImage is about 6 MB, so
   this matters much less than it did at 47 MB. The rebuilt file would be checked against
@@ -43,6 +40,7 @@ None of these are approved or scheduled.
 
 ## Done
 
+- **2.1:** Linux screen reader support via AT-SPI (`nimvcl 0.8.0`).
 - **2.0:** AppGlider rewritten in Nim, with a much smaller download, a command line and
   drag and drop.
 
