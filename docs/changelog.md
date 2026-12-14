@@ -5,7 +5,9 @@ What changed in each release of AppGlider, newest first. Releases up to 0.3.0 we
 ## 2.1.0 — 14 December 2026
 
 - **Screen reader support (AT-SPI).** AppGlider now publishes its interface to Linux screen readers (such as Orca) over the AT-SPI accessibility bus via `nimvcl 0.8.0`, covering the sidebar, filter tabs, application list, banners, settings sections, storage summary and dialogs. Set `NO_AT_BRIDGE=1` to opt out.
-- **Built on nimvcl 0.8.0.** Updated the GUI toolkit to `nimvcl 0.8.0` and Nim 2.4.
+- **Built on nimvcl 0.8.0.** Updated the GUI toolkit to `nimvcl 0.8.0` and Nim 2.4, using perceptual OKLCH colour mixing for theme selection, pressed and border tints, and guarding against stale text/IME events on focus changes.
+- **Clipboard suggestion on Add app.** While the **Add app** page is open, copying a public GitHub repository address offers a one-click **Paste** button to fill the field without overwriting what you typed.
+- **Expanded example catalog and community catalog fix.** Added **AniCraft**, **ArtCraft**, **Craft Anything**, **FieldCraft**, **MaterialCraft**, **PCBCraft** and **TextureCraft** to the bundled example catalog (21 apps total), and updated the **Bambu Studio** Ubuntu 24.04 build pattern in the community catalog.
 - **Release asset fallback.** When a repository's newest release does not include a Linux AppImage, AppGlider falls back to the latest release that does.
 
 ## 2.0.3 — 6 December 2026
