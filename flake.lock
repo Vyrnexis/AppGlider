@@ -3,17 +3,17 @@
     "nim-sdl3": {
       "flake": false,
       "locked": {
-        "lastModified": 1792210000,
-        "narHash": "sha256-2pEWhTDsQ4qeRpjJ++dLJTxNc314s+X/QMOOfdd50eU=",
+        "lastModified": 1797405723,
+        "narHash": "sha256-BbMwLm/lVE/8Z5aEBNUE4k5mjCzIDjLJPZyMG5Bqd0k=",
         "owner": "nim-lang",
         "repo": "sdl3",
-        "rev": "533d22196dab2ea637ea0131171ed3f8db61fe90",
+        "rev": "6f7f0328b07966db9287ae40ac6189237e7d917b",
         "type": "github"
       },
       "original": {
         "owner": "nim-lang",
         "repo": "sdl3",
-        "rev": "533d22196dab2ea637ea0131171ed3f8db61fe90",
+        "rev": "6f7f0328b07966db9287ae40ac6189237e7d917b",
         "type": "github"
       }
     },
@@ -37,17 +37,17 @@
     "nimvcl": {
       "flake": false,
       "locked": {
-        "lastModified": 1797235524,
-        "narHash": "sha256-4ezsCjy8AB3ssps4aEwFCCXaRC89i0apBFnCX33GucU=",
+        "lastModified": 1797473460,
+        "narHash": "sha256-ZD9nBJO7rnmsRZLQEEZ/PbT1IdCA0ye4wtXZXm1FKWY=",
         "owner": "Vyrnexis",
         "repo": "nimvcl",
-        "rev": "394e798c2021fac3ec1a7e8a822a388daeefd7a6",
+        "rev": "24bf2a960ef7b33ee972ff3768456033b640bbb2",
         "type": "github"
       },
       "original": {
         "owner": "Vyrnexis",
         "repo": "nimvcl",
-        "rev": "394e798c2021fac3ec1a7e8a822a388daeefd7a6",
+        "rev": "24bf2a960ef7b33ee972ff3768456033b640bbb2",
         "type": "github"
       }
     },

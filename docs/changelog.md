@@ -2,6 +2,11 @@
 
 What changed in each release of AppGlider, newest first. Releases up to 0.3.0 were published as AppHarbour. Full notes for each release are on the [Releases page](https://github.com/Vyrnexis/AppGlider/releases). Ideas that may come next are on the [roadmap](roadmap.md).
 
+## 2.1.1 — 17 December 2026
+
+- **Symbols show correctly on Fedora and Debian.** Symbols such as ✓ ▶ ◇ ↑ ⚠ no longer appear as empty boxes on Fedora, Debian and Ubuntu. AppGlider now finds a symbol font in more places, and asks fontconfig for one that covers each symbol when it has to (#24). Thanks to Zuko for the fix in nimvcl.
+- **Built on nimvcl 0.8.5.** Updated the GUI toolkit from `nimvcl 0.8.0`, which also fixes Enter, Backspace and the arrow keys stopping after a focus change on Wayland with an input method, and includes smaller fixes to menus, lists and editors. It now loads images through the official SDL3 binding (`sdl3 1.2`).
+
 ## 2.1.0 — 14 December 2026
 
 - **Screen reader support (AT-SPI).** AppGlider now publishes its interface to Linux screen readers (such as Orca) over the AT-SPI accessibility bus via `nimvcl 0.8.0`, covering the sidebar, filter tabs, application list, banners, settings sections, storage summary and dialogs. Set `NO_AT_BRIDGE=1` to opt out.

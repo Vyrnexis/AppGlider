@@ -1,6 +1,6 @@
 # Package
 
-version       = "2.1.0"
+version       = "2.1.1"
 author        = "Vyrnexis"
 description   = "A Linux AppImage installer, updater and launcher"
 license       = "GPL-3.0-or-later"
@@ -11,7 +11,7 @@ bin           = @["appglider_cli"]
 
 requires "nim >= 2.4.0"
 requires "nimcrypto >= 0.6.0"
-requires "https://github.com/nim-lang/sdl3 >= 1.1"
+requires "https://github.com/nim-lang/sdl3 >= 1.2"
 
 task test, "Run the test suite":
   exec "bash scripts/test.sh"
