@@ -11,7 +11,7 @@ bin           = @["appglider_cli"]
 
 requires "nim >= 2.4.0"
 requires "nimcrypto >= 0.6.0"
-requires "https://github.com/nim-lang/sdl3 >= 1.1"
+requires "https://github.com/nim-lang/sdl3 >= 1.2"
 
 task test, "Run the test suite":
   exec "bash scripts/test.sh"
