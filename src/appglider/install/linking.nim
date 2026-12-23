@@ -121,8 +121,9 @@ proc inspectLink*(lib: Library, app: App, address: string,
   lib.matchFile(result, info, hashed.digest, cancel)
   if result.match != fmFound and result.version.len > 0 and
       versionKey(result.version) > versionKey(latest.get.version):
-    if target.includePrereleases and isFinished(result.version, latest.get.version):
-      # Only previews are published, so the file is most likely one that does not say so.
+    if isFinished(result.version, latest.get.version):
+      # No such finished version is published, or it would be the latest: the file most likely
+      # leaves out the ending of the release's tag (`-dev.3`, `-insider`).
       result.version = ""
     else:
       raise newException(ValueError,

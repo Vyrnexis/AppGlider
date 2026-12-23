@@ -194,8 +194,8 @@ release channel, hold, build, What's new or Versions.
   cut short leaves a working manual app. The installed file's
   SHA-256 is compared with the checksums of the published releases, and on a match the release's
   version is recorded. A version that stays unknown is recorded as `0.0`, so that any release
-  counts as newer. That includes a finished version, such as 0.2.0, of a project that has only
-  published previews of it. (AppGlider 2.1.1 and older refuse a list with such an entry and preserve it.)
+  counts as newer. That includes a finished version, such as 0.2.0, when the project's latest
+  release is 0.2.0 with an ending, such as 0.2.0-dev.3. (AppGlider 2.1.1 and older refuse a list with such an entry and preserve it.)
 - **Catalogs.** Export skips these apps (the file is not portable and a catalog has no field
   for it); import is unaffected.
 

@@ -210,6 +210,14 @@ func splitNameParts(stem: string): seq[string] =
       inc i
   result.add stem[start .. ^1]
 
+func nameParts(stem: string): seq[string] =
+  ## The parts of a file name, without the C library some projects join to the version
+  ## (`App-1.2.0.glibc2.34-x86_64`).
+  result = splitNameParts(stem)
+  for part in result.mitems:
+    let libc = part.toLowerAscii.find(".glibc")
+    if libc > 0: part.setLen(libc)
+
 const PreviewWords = ["alpha", "beta", "canary", "dev", "nightly", "pre", "preview", "rc",
                       "snapshot"]
 
@@ -225,7 +233,7 @@ proc versionFromName*(fileName: string): string =
   ## Of what follows it, only a preview's suffix belongs to the version. Projects with several
   ## builds in one release name the build there (`App-1.2.0-ubuntu24`), and that would read as
   ## a preview older than 1.2.0.
-  let parts = splitNameParts(stripAppImageSuffix(fileName))
+  let parts = nameParts(stripAppImageSuffix(fileName))
   for i, part in parts:
     if '.' notin part: continue
     let version = releaseVersion(part)
@@ -246,7 +254,7 @@ proc nameFromFile*(fileName: string): string =
   ## The words of a file name before its version or CPU, as a plain display name.
   let stem = stripAppImageSuffix(fileName)
   var words: seq[string]
-  for part in splitNameParts(stem):
+  for part in nameParts(stem):
     if part.len == 0 or part.toLowerAscii in NameEnds or
         ('.' in part and releaseVersion(part).isSome):
       break

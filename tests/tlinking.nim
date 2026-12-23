@@ -130,6 +130,11 @@ suite "linking an app added from a file":
     let linked = lib.linkApp(found)
     check appStatus(linked, some(record(app)), some(newest)).mode == "update"
 
+  test "a file that leaves out the ending of the latest release's tag can be linked":
+    let app = add("1.2.0", "from the website")
+    discard publish("1.2.0-insider", "new")
+    check lib.inspectLink(app, repo).version == ""
+
   test "a finished version newer than the previews is still refused":
     let app = add("0.3.0", "from the website")
     discard publish("0.2.0-dev.28", "new", prerelease = true)

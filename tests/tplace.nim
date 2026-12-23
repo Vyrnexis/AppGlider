@@ -349,6 +349,7 @@ suite "name and version helpers":
       ("App-1.2.0-RC1-x86_64.AppImage", "App", "1.2.0-RC1"),
       ("App-1.2.0-nightly.AppImage", "App", "1.2.0-nightly"),
       ("Vendor-1.3.0-beta.1+build.4-x64.AppImage", "Vendor", "1.3.0-beta.1+build.4"),
+      ("App-1.2.0.glibc2.34-x86_64.AppImage", "App", "1.2.0"),
       # The build's name, not part of the version.
       ("One-1.2.0-ubuntu24.AppImage", "One", "1.2.0"),
       ("One-1.2.0-ubuntu24.04.AppImage", "One", "1.2.0"),
