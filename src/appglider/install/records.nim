@@ -62,10 +62,9 @@ proc currentStamp*(path: string): Option[Stamp] =
 proc keptVersion*(record: Installed, manual: bool): Option[string] =
   ## The version to record for a copy that is kept, or none when its folder names it. The
   ## folder of a file added by hand can say something else, also once the app is linked to
-  ## its repository.
+  ## its repository, and a folder made by an old bug is not a version at all.
   if manual: return some(record.version.get(""))
-  let folder = extractFilename(parentDir(record.path))
-  if record.version.isSome and isVersion(folder) and folder != record.version.get:
+  if record.version.isSome and extractFilename(parentDir(record.path)) != record.version.get:
     return record.version
 
 proc sameRecord*(a, b: Installed): bool =

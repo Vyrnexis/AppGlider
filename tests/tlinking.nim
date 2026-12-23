@@ -2,8 +2,8 @@
 
 import std/[json, options, os, sequtils, strutils, tables, unittest]
 import appglider/core/catalog
-import appglider/github/[assets, http, releaseinfo, versions]
-import appglider/install/[launchoptions, library, linking, manual, records]
+import appglider/github/[assets, download, http, releaseinfo, versions]
+import appglider/install/[hooks, launchoptions, library, linking, manual, records]
 import appglider/ui/appstatus
 import ./[fakegithub, libfixture]
 
@@ -175,7 +175,7 @@ suite "linking an app added from a file":
     discard publish("1.3.0", "new")
     let found = lib.inspectLink(app, repo)
     let before = files()
-    lib.failWith("linking", "disk full")  # after the marker and the record were written
+    lib.failWith("linking", "disk full")  # after the record was written
     raisesWith(OSError, "disk full"):
       discard lib.linkApp(found)
     lib.testHook = nil
@@ -184,10 +184,64 @@ suite "linking an app added from a file":
     discard lib.linkApp(found)  # and it can be tried again
     check not lib.apps[0].manual
 
-  test "a link cut short after the marker was written can be finished":
-    let app = add("1.0.0")
+  test "a link cut short leaves a manual app that still works, and can be finished":
+    let app = add("1.0.0", "one")
+    let newer = e.external / "Newer.AppImage"
+    writeFile(newer, appimageBytes("two"))
+    lib.replaceFile(app, newer, "1.1.0")
+    discard publish("1.1.5", "two")
+    let found = lib.inspectLink(app, repo)
+    let catalog = lib.dataDir / "repositories.json"
+    let apps = readFile(catalog)
+    discard lib.linkApp(found)
+    writeFile(catalog, apps)  # as if AppGlider stopped before the last save
+    let again = e.reopened()
+    let manual = again.apps[0]
+    check manual.manual
+    again.rollback(manual)
+    again.rollback(manual)
+    check again.records[app.id].version == some("1.1.5")
+    let linked = again.linkApp(again.inspectLink(manual, repo))
+    check not linked.manual
+    discard again.remove(linked)
+
+  test "rolling back to a kept file of unknown version still offers updates":
+    let app = add("", "one")
+    let newer = e.external / "Newer.AppImage"
+    writeFile(newer, appimageBytes("two"))
+    lib.replaceFile(app, newer, "1.1.0")
+    check record(app).previousVersion == some("")
+    let newest = publish("1.3.0", "new")
+    let linked = lib.linkApp(lib.inspectLink(app, repo))
+    lib.rollback(linked)
+    check versionText(record(app).version) == "unknown"
+    check appStatus(linked, some(record(app)), some(newest)).mode == "update"
+
+  test "a file in a folder named by an old bug survives an update and a roll back":
+    let app = add("1.0.0", "one")
+    let old = record(app).path
+    let folder = parentDir(parentDir(old)) / "1.0.0+a+b12345678"
+    moveDir(parentDir(old), folder)
+    var saved = lib.records
+    saved[app.id].path = folder / extractFilename(old)
+    lib.saveRecords(saved)
+    let newest = publish("1.3.0", "new")
+    let linked = lib.linkApp(lib.inspectLink(app, repo))
+    discard lib.install(linked, newest, nil, noProgress)
+    lib.rollback(linked)
+    check e.reopened().records[app.id].version == some("1.0.0")
+
+  test "a file chosen before the link cannot replace the linked app":
+    let app = add("1.0.0", "one")
     discard publish("1.3.0", "new")
     let found = lib.inspectLink(app, repo)
-    writeFile(parentDir(parentDir(record(app).path)) / ".appglider", marker(found.target))
-    discard lib.linkApp(found)
-    check not lib.apps[0].manual
+    let before = record(app)
+    let newer = e.external / "Newer.AppImage"
+    writeFile(newer, appimageBytes("two"))
+    lib.setInstallCommands(InstallCommands(before: "true"))  # reported once the file is copied
+    let linkNow: Progress = proc (message: string, done, total: int64) =
+      {.cast(gcsafe).}:
+        if lib.apps[0].manual: discard lib.linkApp(found)
+    raisesWith(ValueError, "The library changed"):
+      lib.replaceFile(app, newer, "1.1.0", progress = linkNow)
+    check record(app).path == before.path

@@ -3,7 +3,7 @@
 ## These procs extend `Library` (from `install/library`), sharing its lock, ownership marker,
 ## registry and portable-data rules with repository-backed installs.
 
-import std/[options, os, posix, strtabs, tables]
+import std/[options, os, posix, sequtils, strtabs, tables]
 import nimcrypto/[hash, sha2, utils]
 import ../core/[cancel, catalog]
 import ../github/[download, icons, versions]
@@ -406,7 +406,9 @@ proc replaceFile*(
     )
     libLocked(lib):
       var records = lib.records
-      if app.id notin records or not sameRecord(records[app.id], old):
+      # Linked to its repository meanwhile, the app only takes verified releases.
+      if not lib.apps.anyIt(it.id == app.id and it.manual) or
+          app.id notin records or not sameRecord(records[app.id], old):
         raise newException(ValueError,
           "The library changed while " & current.name & " was copied. Try again.")
       let prev = keptPrevious(some(old), placed, manual = true)

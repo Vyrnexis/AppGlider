@@ -6,7 +6,7 @@
 ## the kept copy, the icon, the launch options and its place in the list.
 
 import std/[json, options, os, strutils, tables]
-import ../core/[cancel, catalog, storage]
+import ../core/[cancel, catalog]
 import ../github/[assets, http, releaseinfo, versions]
 import ./[library, librarycore, records]
 
@@ -102,6 +102,7 @@ proc inspectLink*(lib: Library, app: App, address: string,
   let installed = saved[app.id]
   result = LinkFinding(app: app, target: target, installed: installed, latest: latest.get,
                        version: installed.version.get(""))
+  result.installed.raw = nil  # crosses threads, and a JsonNode must not be shared
   checkCancel(cancel)
   let hashed = hashFile(installed.path)
   result.stamp = hashed.stamp
@@ -116,7 +117,7 @@ proc inspectLink*(lib: Library, app: App, address: string,
 
 proc linkApp*(lib: Library, finding: LinkFinding, refreshDatabase = true): App =
   ## Makes the app follow the repository that was found. No file of the app is touched.
-  ## The ownership marker names the repository, so it is rewritten; a failure restores it.
+  ## The list of apps is saved last: until then the app is a working manual one.
   var target = finding.target
   libLocked(lib):
     let apps = lib.apps
@@ -132,27 +133,26 @@ proc linkApp*(lib: Library, finding: LinkFinding, refreshDatabase = true): App =
     target = customApp(target.repo, some(current.get.name), target.includePrereleases,
                        appId = some(target.id))
     let before = saved[target.id]
-    let root = parentDir(parentDir(before.path))
-    # A marker already naming the repository is from a link that was cut short.
-    if not hasMarker(root, target): discard lib.owned(current.get, before.path)
-    else: discard lib.owned(target, before.path)
+    discard lib.owned(target, before.path)
     saved[target.id].version =
       some(if finding.version.len > 0: finding.version else: UnknownVersion)
     saved[target.id].prerelease = finding.prerelease
+    if before.previous.len > 0:
+      # Rolling back makes this the installed version, which has to be one for updates.
+      let kept = before.previousVersion.get(extractFilename(parentDir(before.previous)))
+      if not isVersion(kept): saved[target.id].previousVersion = some(UnknownVersion)
     var renewed: seq[App]
     for app in apps: renewed.add(if app.id == target.id: target else: app)
     lib.saveReleasePreference(target.id, target.includePrereleases)
     lib.saveBuildVariant(target.id, "")
     lib.saveUpdateHold(target.id, false)
     try:
-      atomicBytes(root / MarkerFile, marker(target))
       lib.saveRecords(saved)
       lib.inject("linking")
       lib.saveRepositories(renewed)
     except CatchableError:
       let failure = getCurrentException()
       try:
-        atomicBytes(root / MarkerFile, marker(current.get))
         saved[target.id] = before
         lib.saveRecords(saved)
       except CatchableError: discard

@@ -163,7 +163,10 @@ proc previousCopy*(installed: Option[Installed]): Option[PreviousCopy] =
 
 proc marker*(app: App): string =
   ## The text of the `.appglider` ownership marker. Extension point.
-  "AppGlider\n" & app.id & "\n" & app.repo & "\n"
+  ## An app added from a file has an id of its own, so its marker never names a repository.
+  ## Linking the app then leaves the marker alone, and a link cut short cannot cost AppGlider
+  ## the ownership of the files.
+  "AppGlider\n" & app.id & "\n" & (if isManualId(app.id): "" else: app.repo) & "\n"
 
 proc hasMarker*(root: string, app: App): bool =
   ## Whether `root` carries this app's ownership marker. Extension point.
