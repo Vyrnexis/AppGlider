@@ -69,14 +69,14 @@ proc pollCancel(cancel: CancelToken) =
       return
   checkCancel(cancel)
 
-proc pathName(path: string): string =
+proc pathName*(path: string): string =
   ## Final path component, matching Python's `Path.name`.
   let cleaned = normalizedPath(path)
   if cleaned == "/" or cleaned == ".":
     return ""
   extractFilename(cleaned)
 
-proc isPlainFile(path: string): bool =
+proc isPlainFile*(path: string): bool =
   ## True when `path` exists as a regular file and is not a symbolic link.
   var st: Stat
   posix.lstat(path.cstring, st) == 0 and S_ISREG(st.st_mode)

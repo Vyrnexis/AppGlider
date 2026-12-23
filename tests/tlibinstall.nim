@@ -1,7 +1,7 @@
 ## Library install, rollback, remove and portable-folder tests split from tlibrary.nim.
 
 import std/[json, monotimes, options, os, posix, sequtils, strutils, tables, times, unittest]
-import appglider/core/[cancel, catalog]
+import appglider/core/[cancel, catalog, paths]
 import appglider/github/[assets, versions]
 import appglider/install/[appimage, library, records]
 import ./[fakegithub, libfixture]
@@ -39,6 +39,42 @@ suite "install, rollback and remove":
       raisesWith(ValueError, reason):
         checkAppImage(location)
     check not fileExists(e.root / "data" / "library.json")
+
+  test "rolling back to a folder named by an old bug keeps the library readable":
+    let first = e.install("1.0.0")
+    let folder = root(first) / "1.0.0+a+b12345678"
+    moveDir(parentDir(first.path), folder)
+    var saved = lib.records
+    saved[app.id].path = folder / extractFilename(first.path)
+    saved[app.id].version = none(string)
+    lib.saveRecords(saved)
+    let second = e.install("1.1.0")
+    saved = lib.records
+    saved[app.id].previousVersion = none(string)  # as older versions of AppGlider saved it
+    lib.saveRecords(saved)
+    check second.previous == folder / extractFilename(first.path)
+    lib.rollback(app)
+    check e.reopened().records[app.id].version == some(UnknownVersion)
+
+  test "a repository move that cannot be saved leaves the install owned":
+    let installed = e.install("1.0.0")
+    setFilePermissions(lib.dataDir, {fpUserRead, fpUserExec})
+    try:
+      expect CatchableError:
+        discard lib.moveRepository(app.id, "someone/moved")
+    finally:
+      setFilePermissions(lib.dataDir, {fpUserRead, fpUserWrite, fpUserExec})
+    check lib.apps.anyIt(it.id == app.id and it.repo == app.repo)
+    check lib.owned(app, installed.path) == root(installed)
+
+  test "an empty or relative XDG_DATA_HOME falls back to the home folder":
+    let old = getEnv("XDG_DATA_HOME")
+    defer: putEnv("XDG_DATA_HOME", old)
+    for value in ["", "share"]:
+      putEnv("XDG_DATA_HOME", value)
+      let other = newLibrary(e.root / "other", e.root / "apps")
+      check other.desktopDir == homeDirectory() / ".local/share/applications"
+      free(other)
 
   test "an unlabelled AppImage with the wrong CPU cannot replace the installed version":
     let current = e.install("1.0.0")

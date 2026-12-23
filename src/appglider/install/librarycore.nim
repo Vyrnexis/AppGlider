@@ -129,11 +129,13 @@ proc newLibrary*(dataDir, appsDir: string, desktopDir = "", autostartDir = ""): 
   result.dataDir = dataDir
   result.appsDir = appsDir
   let home = homeDirectory()
-  let xdgData = getEnv("XDG_DATA_HOME", home / ".local/share")
+  let xdgData = block:
+    let configured = getEnv("XDG_DATA_HOME")
+    if configured.isAbsolute: configured else: home / ".local/share"
   result.desktopDir = if desktopDir.len > 0: desktopDir else: xdgData / "applications"
   let xdgConfig = block:
     let configured = getEnv("XDG_CONFIG_HOME")
-    if configured.len > 0: configured else: home / ".config"
+    if configured.isAbsolute: configured else: home / ".config"
   result.autostartDir = if autostartDir.len > 0: autostartDir else: xdgConfig / "autostart"
   result.systemDataDirs = systemDataDirsFromEnv()
   when defined(appgliderTesting):

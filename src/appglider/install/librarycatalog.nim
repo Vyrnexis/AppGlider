@@ -184,10 +184,19 @@ proc moveRepository*(lib: Library, appId, repo: string): App =
     if appId in records and records[appId].managed:
       let root = parentDir(parentDir(records[appId].path))
       if root notin roots: roots.add root
-    for root in roots:
-      if not isLink(root) and hasMarker(root, old):
-        atomicBytes(root / MarkerFile, marker(moved))
-    lib.saveRepositories(known.mapIt(if it.id == appId: moved else: it))
+    var renewed: seq[string]
+    try:
+      for root in roots:
+        if not isLink(root) and hasMarker(root, old):
+          atomicBytes(root / MarkerFile, marker(moved))
+          renewed.add root
+      lib.saveRepositories(known.mapIt(if it.id == appId: moved else: it))
+    except CatchableError:
+      let failure = getCurrentException()
+      for root in renewed:
+        try: atomicBytes(root / MarkerFile, marker(old))
+        except CatchableError: discard
+      raise failure
     withLock lib.memLock:
       lib.moves.add (old.name, old.repo, moved.repo)
     return moved

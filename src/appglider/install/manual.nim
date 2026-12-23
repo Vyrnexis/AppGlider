@@ -4,7 +4,6 @@
 ## registry and portable-data rules with repository-backed installs.
 
 import std/[options, os, posix, sequtils, strtabs, tables]
-import nimcrypto/[hash, sha2, utils]
 import ../core/[cancel, catalog]
 import ../github/[download, icons, versions]
 import ./[appimage, desktopentry, hooks, library, place, records, shortcuts]
@@ -41,18 +40,6 @@ proc lexists(path: string): bool =
   var st: Stat
   lstat(path.cstring, st) == 0
 
-proc pathName(path: string): string =
-  ## Final path component, matching Python's `Path.name`.
-  let cleaned = normalizedPath(path)
-  if cleaned == "/" or cleaned == ".":
-    return ""
-  extractFilename(cleaned)
-
-proc isPlainFile(path: string): bool =
-  ## True when `path` is a regular file and not a symbolic link.
-  var st: Stat
-  lstat(path.cstring, st) == 0 and S_ISREG(st.st_mode)
-
 proc hookProgress(progress: Progress): hooks.ProgressCallback =
   if progress == nil:
     return nil
@@ -79,24 +66,7 @@ proc sourceDigest*(source: string): string =
   ## Lowercase SHA-256 hex digest of a plain file; refuses symlinks and non-files.
   if not isPlainFile(source):
     raise newException(ValueError, pathName(source) & " is not a plain file.")
-  let fd = posix.open(source.cstring, O_RDONLY or O_CLOEXEC)
-  if fd < 0:
-    raiseOSError(osLastError(), source)
-  defer:
-    discard posix.close(fd)
-  var ctx: sha256
-  ctx.init()
-  var buffer = newSeq[byte](1024 * 1024)
-  while true:
-    let n = posix.read(fd, addr buffer[0], buffer.len)
-    if n < 0:
-      if errno == EINTR:
-        continue
-      raiseOSError(osLastError(), source)
-    if n == 0:
-      break
-    ctx.update(addr buffer[0], uint(n))
-  toHex(ctx.finish().data, true)
+  hashFile(source).digest
 
 proc manualVersion*(version: string): string =
   ## Validates a version string for a manual app ("" means unknown).

@@ -143,10 +143,12 @@ proc linkApp*(lib: Library, finding: LinkFinding, refreshDatabase = true): App =
       if not isVersion(kept): saved[target.id].previousVersion = some(UnknownVersion)
     var renewed: seq[App]
     for app in apps: renewed.add(if app.id == target.id: target else: app)
-    lib.saveReleasePreference(target.id, target.includePrereleases)
-    lib.saveBuildVariant(target.id, "")
-    lib.saveUpdateHold(target.id, false)
+    proc savePreferences(app: App) =
+      lib.saveReleasePreference(app.id, app.includePrereleases)
+      lib.saveBuildVariant(app.id, app.buildVariant)
+      lib.saveUpdateHold(app.id, app.holdUpdates)
     try:
+      savePreferences(target)
       lib.saveRecords(saved)
       lib.inject("linking")
       lib.saveRepositories(renewed)
@@ -155,6 +157,7 @@ proc linkApp*(lib: Library, finding: LinkFinding, refreshDatabase = true): App =
       try:
         saved[target.id] = before
         lib.saveRecords(saved)
+        savePreferences(current.get)
       except CatchableError: discard
       raise failure
     try:

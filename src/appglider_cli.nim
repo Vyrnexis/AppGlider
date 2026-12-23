@@ -3,7 +3,7 @@
 import std/[options, strutils, tables]
 import appglider/[bootstrap, version]
 import appglider/core/[catalog, qtini]
-import appglider/github/[assets, catalogcheck, http]
+import appglider/github/[assets, catalogcheck, http, versions]
 import appglider/install/[library, updateall]
 
 const UsageText = """Usage: appglider <command> [options]
@@ -54,6 +54,9 @@ proc requireApp(lib: Library, query: string): App =
     raise newException(ValueError, "Application not found in library: " & query)
   found.get
 
+proc shown(version: string): string =
+  if isUnknownVersion(version): "unknown" else: version
+
 proc formatCheckLine(app: App, scanned: OrderedTable[string, Installed],
                      release: Release): string =
   if app.id in scanned:
@@ -61,8 +64,8 @@ proc formatCheckLine(app: App, scanned: OrderedTable[string, Installed],
     if item.version.isSome:
       let current = item.version.get
       if release.newerThan(current):
-        return app.id & ": " & current & " -> " & release.version
-      return app.id & ": up to date (" & current & ")"
+        return app.id & ": " & shown(current) & " -> " & release.version
+      return app.id & ": up to date (" & shown(current) & ")"
     return app.id & ": installed -> " & release.version
   app.id & ": not installed -> " & release.version
 
@@ -77,7 +80,7 @@ proc cmdList(lib: Library, emitOut: LineWriter): int =
   for app in catalogApps:
     let status =
       if app.id in installed:
-        installed[app.id].version.get("installed")
+        shown(installed[app.id].version.get("installed"))
       elif app.id in missingApps:
         "missing"
       else:
@@ -197,12 +200,12 @@ proc cmdUpdateOne(query: string, lib: Library,
   if release.newerThan(installed.version):
     var warnings: seq[string]
     discard lib.install(active, release, nil, silentProgress, warnings)
-    let oldVer = installed.version.get("unknown")
+    let oldVer = shown(installed.version.get(""))
     emitOut("Updated " & active.name & " " & oldVer & " -> " & release.version)
     for w in warnings:
       emitErr("Warning: " & w)
   else:
-    let curVer = installed.version.get(release.version)
+    let curVer = shown(installed.version.get(release.version))
     emitOut(active.name & " is up to date (" & curVer & ")")
   0
 
@@ -224,7 +227,7 @@ proc cmdUpdateAll(lib: Library, emitOut, emitErr: LineWriter): int =
                          ignoreStep, describeError)
   for id in run.updated:
     let name = byId[id].name
-    let oldVer = versions.getOrDefault(id).get("unknown")
+    let oldVer = shown(versions.getOrDefault(id).get(""))
     let newVer = if id in run.releases: run.releases[id].version else: "latest"
     emitOut("Updated " & name & " " & oldVer & " -> " & newVer)
   for id in run.skippedRunning:

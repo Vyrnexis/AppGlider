@@ -336,16 +336,6 @@ proc hasFreeSpace*(path: string, neededBytes: int64, margin = FreeSpaceMargin): 
   let pad = max(0'i64, margin)
   free >= pad and (free - pad) >= need
 
-proc checkFreeSpace*(
-    path: string,
-    neededBytes: int64,
-    margin = FreeSpaceMargin,
-    message = "There is not enough free disk space for this download.",
-) =
-  ## Raises `ValueError` when `path` lacks `neededBytes + margin` free bytes.
-  if not hasFreeSpace(path, neededBytes, margin):
-    raise newException(ValueError, message)
-
 proc driveFreeSpace*(folder: string): Option[int64] =
   ## Free bytes on `folder`'s drive, walking up to the nearest existing parent.
   var current = normalizedPath(absolutePath(folder))

@@ -173,6 +173,7 @@ suite "linking an app added from a file":
   test "a failed save leaves a working manual app":
     let app = add("1.0.0")
     discard publish("1.3.0", "new")
+    lib.setUpdateHold(app.id, true)
     let found = lib.inspectLink(app, repo)
     let before = files()
     lib.failWith("linking", "disk full")  # after the record was written
@@ -181,6 +182,7 @@ suite "linking an app added from a file":
     lib.testHook = nil
     check files() == before
     check lib.owned(app, record(app).path).len > 0
+    check lib.apps[0].holdUpdates
     discard lib.linkApp(found)  # and it can be tried again
     check not lib.apps[0].manual
 
