@@ -2,6 +2,16 @@
 
 What changed in each release of AppGlider, newest first. Releases up to 0.3.0 were published as AppHarbour. Full notes for each release are on the [Releases page](https://github.com/Vyrnexis/AppGlider/releases). Ideas that may come next are on the [roadmap](roadmap.md).
 
+## 2.2.0 — 23 December 2026
+
+- **Link an app you added from a file to GitHub.** **Link to GitHub…** on the app's page connects it to its GitHub project, so it gets updates like any other app. It keeps its file, name, icon, menu entry, pin and launch options, and AppGlider says whether your file is one of the published versions (#26). AppGlider 2.1.1 and older cannot open a library that holds a linked app; they refuse it and leave the file unchanged.
+- **Change build lists the builds.** **Change build** now shows every build that fits your computer and installs nothing until you pick one. Before, it could reinstall the same build without asking.
+- **Everything works from the keyboard.** The sidebar, its GitHub status, the filters, the banners, the Settings sections and links in release notes can all be reached and pressed with the keyboard, and more controls have proper names in screen readers.
+- **Safer clicks.** A press that ends somewhere else no longer counts as a click, so dragging off a row or button does nothing.
+- **Safer library changes.** If a repository's new address cannot be saved, the change is undone and the app keeps its install. A version that cannot be read is shown as unknown.
+- **Smaller fixes.** Long hints on an app's page wrap instead of being cut off, and an icon you choose is no longer replaced by one that was still being fetched.
+- **Built on nimvcl 0.10.0.** Updated the GUI toolkit from `nimvcl 0.8.5`. The guides were also checked against the app and corrected.
+
 ## 2.1.1 — 17 December 2026
 
 - **Symbols show correctly on Fedora and Debian.** Symbols such as ✓ ▶ ◇ ↑ ⚠ no longer appear as empty boxes on Fedora, Debian and Ubuntu. AppGlider now finds a symbol font in more places, and asks fontconfig for one that covers each symbol when it has to (#24). Thanks to Zuko for the fix in nimvcl.

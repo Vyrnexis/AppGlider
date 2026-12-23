@@ -28,18 +28,14 @@ None of these are approved or scheduled.
   point each build at the repository that made it (local builds keep this one), and
   AppGlider's own update check would need to follow. A nice to have for people who fork
   AppGlider; idea from the zonaro/AppGlider fork.
-- **Linking a manual app to a repository:** an app added from a file could later be given
-  the GitHub repository it has started publishing on, and from then on be updated like any
-  other app (2.0 offers to follow the repository a dropped file names, but only before the
-  file is added), keeping its launch options, pin and place in the list. The installed file would
-  have to be matched to a release build (or simply replaced at the next update). Idea from
-  issue #13.
 - **Hiding apps:** hiding an app without removing it would need more work and only makes
   sense if people ask for it. Removing an app from the list and adding it again with a
   catalog already covers most of it.
 
 ## Done
 
+- **2.2:** Linking an app added from a file to its GitHub repository (ideas from issues #13
+  and #26).
 - **2.1:** Linux screen reader support via AT-SPI (`nimvcl 0.8.0`).
 - **2.0:** AppGlider rewritten in Nim, with a much smaller download, a command line and
   drag and drop.
