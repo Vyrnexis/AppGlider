@@ -11,6 +11,8 @@ proc offerForceClose(win: MainWindow, appId, message: string)
 proc offerForceCloseSkipped(win: MainWindow, skipped: seq[App])
 proc chooseBuild(win: MainWindow, appId: string)
 proc windowGone(win: MainWindow): bool
+proc offerBuildChange(win: MainWindow, row: RowItem,
+                      choices: seq[tuple[pattern, name: string]])
 
 proc unpin(win: MainWindow, appId: string) =
   ## Drops a pin left behind by an app that is no longer in the library.
@@ -256,10 +258,12 @@ proc onWorkResult(msg: WorkResultMsg) {.nimcall.} =
       inp.working = ""
       win.statusMap[msg.appId] = inp
     if msg.buildChoices.len > 0:
-      win.buildChoicesCache[msg.appId] = msg.buildChoices
+      if not msg.changing: win.buildChoicesCache[msg.appId] = msg.buildChoices
       win.loadFromLibrary()  # the repository may have moved while its builds were read
       let rowOpt = win.findRowById(msg.appId)
-      if rowOpt.isSome:
+      if rowOpt.isSome and msg.changing:
+        win.offerBuildChange(rowOpt.get, msg.buildChoices)
+      elif rowOpt.isSome:
         win.openBuildChoicePicker(rowOpt.get.app, msg.buildChoices,
                                   autoInstall = true, isUpdate = msg.isUpdate)
       else:

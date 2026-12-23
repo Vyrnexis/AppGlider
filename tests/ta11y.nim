@@ -1,7 +1,7 @@
 ## The accessibility tree of the owner-drawn controls and the main window's AT-SPI wiring.
 ## Headless: the controller never connects to an accessibility bus.
 
-import std/[options, os, sequtils, strutils, unittest]
+import std/[importutils, json, options, os, sequtils, strutils, unittest]
 import nimvcl
 import appglider/core/[catalog, qtini]
 import appglider/install/[launchoptions, library, records]
@@ -731,3 +731,64 @@ suite "main window accessibility":
     finally:
       Application.shutdown()
       env.close()
+
+suite "changing the build":
+  template withAppPage(win, env, body: untyped) =
+    ## The window on the first app's page, over a library that asks the fake GitHub.
+    let env = newLibEnv(fake)
+    Application.init()
+    try:
+      Application.theme = toNimvclTheme(testTheme)
+      let win = newMainWindow()
+      let settingsPath = env.root / "settings.conf"
+      win.configureMainWindow(env.lib, loadQtIni(settingsPath), settingsPath, testTheme)
+      win.show()
+      win.showPage("app")
+      Application.processMessages()
+      body
+      win.stopBackgroundWork()
+    finally:
+      Application.shutdown()
+      env.close()
+
+  proc press(root: Control, caption: string) =
+    if root of AppButton and root.caption == caption and root.isVisible:
+      root.onClick(root)
+    elif root of Container:
+      for child in Container(root).children: press(child, caption)
+
+  proc routeBuilds(target: App, names: openArray[string]) =
+    var assets = newJArray()
+    for name in names:
+      let release = releaseNamed(target, "1.3.0", name, name)
+      assets.add releaseJson(release)["assets"][0]
+    fake.route("api.github.com/repos/" & target.repo & "/releases/latest",
+               reply(200, $ %*{"tag_name": "v1.3.0", "prerelease": false, "assets": assets}))
+
+  proc waitForWork(win: MainWindow) =
+    privateAccess(MainWindow)
+    for _ in 0 ..< 200:
+      Application.processMessages()
+      if win.workingAppId.len == 0: return
+      sleep(10)
+
+  test "it lists the builds and installs nothing by itself":
+    withAppPage(win, env):
+      privateAccess(MainWindow)
+      let target = win.allApps[0]
+      routeBuilds(target, ["Photo-ubuntu22.04-1.3.0.AppImage", "Photo-ubuntu24.04-1.3.0.AppImage"])
+      press(win, "Change build")
+      win.waitForWork()
+      check win.buildChoiceMenu != nil and win.buildChoiceMenu.items.count == 2
+      check env.lib.records().len == 0
+      win.buildChoiceMenu.close()
+
+  test "a single build is said, not installed":
+    withAppPage(win, env):
+      privateAccess(MainWindow)
+      routeBuilds(win.allApps[0], ["Photo-1.3.0.AppImage"])
+      press(win, "Change build")
+      win.waitForWork()
+      check win.buildChoiceMenu == nil
+      check "only one build" in win.noticeBanner.message
+      check env.lib.records().len == 0

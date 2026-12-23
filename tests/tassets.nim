@@ -493,6 +493,18 @@ suite "build variants":
     let single = bambuMetadata(variants = ["22.04"])
     check selectRelease(appBambu, single, "x86_64").name == single["assets"][0]["name"].getStr
 
+  test "listing builds names every build, whatever is saved or would be picked":
+    # The first app's saved choice still fits; the second's only build would be picked.
+    for (target, variants) in {chosenBambu(): @["22.04", "24.04"], appBambu: @["22.04"]}:
+      let data = bambuMetadata(variants = variants)
+      discard selectRelease(target, data, "x86_64")
+      var listed: seq[tuple[pattern, name: string]]
+      try:
+        discard selectRelease(target.listingBuilds, data, "x86_64")
+      except BuildChoiceRequired as e:
+        listed = e.choices
+      check listed.len == variants.len
+
   test "saved variant survives version and timestamp changes but never switches":
     let app = chosenBambu()
     let newer = bambuMetadata("02.09.00.12", timestamp = "20261025123456")

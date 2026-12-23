@@ -110,13 +110,14 @@ proc workWorker(job: WorkJob) {.thread.} =
         var activeApp = job.app
         let rel = job.lib.followingMoves(job.app, proc (cur: App): Release =
           activeApp = cur
-          job.lib.latestRelease(cur, job.cancel))
+          job.lib.latestRelease(if job.changing: cur.listingBuilds else: cur, job.cancel))
         runOnUi(WorkResultMsg(
           kind: wkProbeBuild,
           done: true,
           appId: job.app.id,
           appName: activeApp.name,
           isUpdate: job.isUpdate,
+          changing: job.changing,
           release: some(rel),
         ), onWorkResult)
       except Cancelled:
@@ -126,6 +127,7 @@ proc workWorker(job: WorkJob) {.thread.} =
           appId: job.app.id,
           appName: job.app.name,
           isUpdate: job.isUpdate,
+          changing: job.changing,
           cancelled: true,
         ), onWorkResult)
       except BuildChoiceRequired as e:
@@ -135,6 +137,7 @@ proc workWorker(job: WorkJob) {.thread.} =
           appId: job.app.id,
           appName: job.app.name,
           isUpdate: job.isUpdate,
+          changing: job.changing,
           buildChoices: e.choices,
           error: e.msg,
         ), onWorkResult)
@@ -145,6 +148,7 @@ proc workWorker(job: WorkJob) {.thread.} =
           appId: job.app.id,
           appName: job.app.name,
           isUpdate: job.isUpdate,
+          changing: job.changing,
           error: describeError(e),
         ), onWorkResult)
 
@@ -252,6 +256,8 @@ proc workWorker(job: WorkJob) {.thread.} =
       try:
         msg.note = manual.addFile(job.lib, job.app, job.source, job.version, job.icon,
                                   job.cancel, identify = job.identify)
+      except Cancelled:
+        msg.cancelled = true
       except CatchableError as e:
         msg.error = describeError(e)
       runOnUi(msg, onWorkResult)

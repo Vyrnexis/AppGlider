@@ -316,6 +316,12 @@ proc newBuildChoiceRequired*(app: App, assets: openArray[JsonNode],
   result.missing = missing
   result.choices = choices
 
+proc listingBuilds*(app: App): App =
+  ## `app` with a build choice no file can match, so looking up its release always raises
+  ## `BuildChoiceRequired` with every build for this computer, even when one would be picked.
+  result = app
+  result.buildVariant = "*"
+
 # --------------------------------------------------------- asset selection
 
 proc oneFile*(candidates: seq[JsonNode]): seq[JsonNode] =

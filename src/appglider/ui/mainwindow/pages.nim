@@ -107,10 +107,7 @@ proc wirePageCallbacks(win: MainWindow) =
       except CatchableError as e:
         win.showNotice(describeError(e)),
     onChangeBuild: proc(app: App) =
-      if win.lib == nil or app.manual: return
-      let rowOpt = win.findRowById(app.id)
-      if rowOpt.isSome:
-        win.pickBuild(rowOpt.get),
+      win.changeBuild(app),
     onRenameApp: proc(app: App) =
       if win.lib == nil or not app.manual: return
       var name = app.name

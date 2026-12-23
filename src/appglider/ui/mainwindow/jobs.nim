@@ -119,6 +119,7 @@ type
     lib: Library
     app: App
     isUpdate: bool
+    changing: bool  ## wkProbeBuild: list every build for Change build, install nothing
     cachedRelease: Option[Release]
     apps: seq[App]
     versions: Table[string, Option[string]]
@@ -140,6 +141,7 @@ type
     appId: string
     appName: string
     isUpdate: bool
+    changing: bool  ## wkProbeBuild: the user asked to change the build
     working: string
     progress: Option[int]
     transferDetail: string
