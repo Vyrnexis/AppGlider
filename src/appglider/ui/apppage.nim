@@ -1,24 +1,23 @@
-## App details page (Phase 3).
+## App details page.
 ## Displays an app's header, release notes (What's new), Versions, Preferences
 ## and danger-styled Manage panel, matching `docs/design.md`.
 
-import std/[math, options, os, strutils]
+import std/[importutils, math, options, os, strutils]
 import nimvcl
 import ../core/catalog
 import ../github/assets
 import ../install/[launchoptions, library]
-import ./[actionrules, appstatus, drawhelpers, pagedetails, theme, tokens, viewlogic]
+import ./[actionrules, appstatus, drawhelpers, metrics, pagedetails, theme, tokens, viewlogic]
 
 const
   PagePad* = 22'f32
   PanelGap* = 16'f32
   CardPad* = 16'f32
-  CardRadius* = 10'f32
-  ButtonRadius* = 8'f32
   HeaderIconSize* = 64'f32
   HeaderIconRadius* = 14'f32
   CollapsedNotesHeight* = 112'f32
   FadeOverlayHeight = 28'f32
+  LinkMargin = 12'f32  ## kept around a link the page scrolls to
   SectionHeadingH = 20'f32
   RowDividerGap = 12'f32
   VersionCaptionW = 96'f32
@@ -77,6 +76,7 @@ type
 
   NotesView = ref object of RichView
     ## Release notes. Its height is set by the page, so the wheel always scrolls the page.
+    collapsed: bool  ## only the start is shown
 
   FadeOverlay* = ref object of Control
     appTheme: AppTheme
@@ -102,7 +102,6 @@ type
     summary: ReleaseSummary
     details: VersionDetails
     rollback: RollbackLink
-    notesTruncated: bool
     notesExpanded: bool
     hasNotes: bool
     syncing: bool
@@ -169,6 +168,37 @@ type
 method doMouseWheel*(r: NotesView, shift: ShiftState, dx, dy: float32,
                      handled: var bool) =
   procCall doMouseWheel(Control(r), shift, dx, dy, handled)
+
+method canFocus*(r: NotesView): bool =
+  ## Selecting a link scrolls to it, which would move the collapsed notes under their fade,
+  ## so the keyboard gets the links once all notes are shown.
+  not r.collapsed and procCall canFocus(RichView(r))
+
+proc revealSelectedLink(r: NotesView) =
+  ## Scrolls the page to the link chosen with the keyboard: the notes are shown at their full
+  ## height, so nimvcl, which scrolls the notes themselves, leaves the page where it was.
+  privateAccess(RichView)
+  privateAccess(typeof(r.fSpans[0]))
+  if not r.focusVisible or r.fLinkIndex >= r.fLinks.len: return
+  var page = r.parent
+  while page != nil and not (page of ScrollBox): page = page.parent
+  if page == nil: return
+  let link = r.fLinks[r.fLinkIndex]
+  let top = r.fSpans[link.a].rect.y
+  let box = ScrollBox(page)
+  let notes = box.rectInAncestor(r)
+  box.scrollIntoView(float64(box.scrollPos.x), box.scrollPosY + float64(notes.y + top - LinkMargin), 1.0,
+                     float64(r.fSpans[link.b].rect.bottom - top + 2 * LinkMargin))
+
+method doKeyDown*(r: NotesView, key: var Key, shift: ShiftState) =
+  let pressed = key
+  procCall doKeyDown(RichView(r), key, shift)
+  if key != pressed: r.revealSelectedLink()
+
+method revealControl*(v: AppPageView, d: Control) =
+  # Notes can be taller than the page, so their link is what has to come into view.
+  if d of NotesView: NotesView(d).revealSelectedLink()
+  else: procCall revealControl(ScrollBox(v), d)
 
 # --------------------------------------------------------- small draw helpers
 
@@ -388,7 +418,7 @@ method paint*(b: AppButton, c: Canvas) =
   if drawBorder:
     c.strokeRoundRect(r, ButtonRadius, border, 1'f32)
   c.textRect(b.caption, b.font, r.inflate(-8'f32, 0'f32), fg, taCenter, vaCenter)
-  if b.focused:
+  if b.focusVisible:
     drawFocusRing(c, r, b.theme, ButtonRadius,
                   onFilled = (b.variant == bvAccent and st != vsDisabled))
   procCall paint(Control(b), c)
@@ -777,6 +807,11 @@ proc initAppPageView*(v: AppPageView, owner: Component = nil) =
     if v.hasApp and v.callbacks.onSetLaunchOptions != nil:
       v.callbacks.onSetLaunchOptions(v.currentItem.app, v.argsEdit.text, v.envEdit.text)
 
+  # A control without a caption is read by its row's title.
+  for (title, control) in {v.channelLbl: Control(v.channelSeg), v.holdLbl: v.holdSwitch,
+                           v.pinLbl: v.pinSwitch, v.argsLbl: v.argsEdit, v.envLbl: v.envEdit}:
+    title.focusControl = control
+
   # Right column: MANAGE (danger panel)
   v.manageCard = newCardPanel(v, danger = true)
   v.manageTitle = makeSectionLabel(v.manageCard, "MANAGE")
@@ -933,6 +968,26 @@ proc placeText(v: AppPageView, lbl: Label, text: string, y: var float32, width: 
   lbl.setBounds(CardPad, y, width, h)
   y += h + gap
 
+proc placeRowText(title, hint: Label, y, width: float32): float32 =
+  ## Places a row's title with its hint below, wrapped when it does not fit. Returns their height.
+  hint.wordWrap = true
+  let hintH = max(wrappedHeight(hint, hint.caption, hint.font, width), 18'f32)
+  title.setBounds(CardPad, y, width, 20'f32)
+  hint.setBounds(CardPad, y + 20'f32, width, hintH)
+  20'f32 + hintH
+
+proc placeButtonRow(title, hint: Label, btn: Control, y, innerW, btnW,
+                    minTextW: float32): float32 =
+  ## A row with its button on the right, or below the text when there is no room. Returns its
+  ## height.
+  if innerW >= btnW + minTextW:
+    result = placeRowText(title, hint, y, innerW - btnW - 12'f32)
+    btn.setBounds(CardPad + innerW - btnW, y + 3'f32, btnW, 32'f32)
+  else:
+    let textH = placeRowText(title, hint, y, innerW)
+    btn.setBounds(CardPad, y + textH + 6'f32, btnW, 32'f32)
+    result = textH + 38'f32
+
 proc layoutNotesCard(v: AppPageView, colW: float32): float32 =
   let innerW = max(colW - 2 * CardPad, 120'f32)
   var y = CardPad
@@ -965,6 +1020,7 @@ proc layoutNotesCard(v: AppPageView, colW: float32): float32 =
       if canCollapse and not v.notesExpanded: min(fullH, CollapsedNotesHeight)
       else: fullH
     v.notesView.setBounds(CardPad, y, innerW, viewH)
+    v.notesView.collapsed = canCollapse and not v.notesExpanded
     if canCollapse and not v.notesExpanded:
       v.notesFade.visible = true
       let fadeH = min(FadeOverlayHeight, viewH)
@@ -1077,10 +1133,9 @@ proc layoutPrefsCard(v: AppPageView, colW: float32): float32 =
     v.channelSeg.visible = true
     let segW = clamp(v.channelSeg.preferredSize.w, 128'f32, min(168'f32, innerW * 0.52'f32))
     let lblW = max(80'f32, innerW - segW - 10'f32)
-    v.channelLbl.setBounds(CardPad, y, lblW, 20'f32)
-    v.channelHint.setBounds(CardPad, y + 20'f32, lblW, 18'f32)
+    let textH = placeRowText(v.channelLbl, v.channelHint, y, lblW)
     v.channelSeg.setBounds(CardPad + innerW - segW, y + 3'f32, segW, 32'f32)
-    y += 38'f32
+    y += textH
   else:
     v.channelLbl.visible = false
     v.channelHint.visible = false
@@ -1094,10 +1149,9 @@ proc layoutPrefsCard(v: AppPageView, colW: float32): float32 =
     v.holdSwitch.visible = true
     let swW = SwitchTrackW
     let lblW = max(80'f32, innerW - swW - 12'f32)
-    v.holdLbl.setBounds(CardPad, y, lblW, 20'f32)
-    v.holdHint.setBounds(CardPad, y + 20'f32, lblW, 18'f32)
+    let textH = placeRowText(v.holdLbl, v.holdHint, y, lblW)
     v.holdSwitch.setBounds(CardPad + innerW - swW, y + 6'f32, swW, SwitchTrackH + 4'f32)
-    y += 38'f32
+    y += textH
   else:
     v.holdLbl.visible = false
     v.holdHint.visible = false
@@ -1110,12 +1164,9 @@ proc layoutPrefsCard(v: AppPageView, colW: float32): float32 =
   v.pinSwitch.visible = true
   let pinSwW = SwitchTrackW
   let pinLblW = max(80'f32, innerW - pinSwW - 12'f32)
-  v.pinLbl.setBounds(CardPad, y, pinLblW, 20'f32)
-  # The refusal is longer than the usual hint and may need a second line.
-  let pinHintH = if v.pinHint.caption == PinRefusedHint: 34'f32 else: 18'f32
-  v.pinHint.setBounds(CardPad, y + 20'f32, pinLblW, pinHintH)
+  let pinTextH = placeRowText(v.pinLbl, v.pinHint, y, pinLblW)
   v.pinSwitch.setBounds(CardPad + innerW - pinSwW, y + 6'f32, pinSwW, SwitchTrackH + 4'f32)
-  y += 20'f32 + pinHintH
+  y += pinTextH
 
   # 4. Replace with a newer file… (manual apps only)
   if manual:
@@ -1123,18 +1174,8 @@ proc layoutPrefsCard(v: AppPageView, colW: float32): float32 =
     v.replaceLbl.visible = true
     v.replaceHint.visible = true
     v.replaceBtn.visible = true
-    let btnW = min(innerW, max(180'f32, v.replaceBtn.preferredSize.w))
-    if innerW >= btnW + 150'f32:
-      let lblW = innerW - btnW - 12'f32
-      v.replaceLbl.setBounds(CardPad, y, lblW, 20'f32)
-      v.replaceHint.setBounds(CardPad, y + 20'f32, lblW, 18'f32)
-      v.replaceBtn.setBounds(CardPad + innerW - btnW, y + 3'f32, btnW, 32'f32)
-      y += 38'f32
-    else:
-      v.replaceLbl.setBounds(CardPad, y, innerW, 20'f32)
-      v.replaceHint.setBounds(CardPad, y + 20'f32, innerW, 18'f32)
-      v.replaceBtn.setBounds(CardPad, y + 44'f32, btnW, 32'f32)
-      y += 78'f32
+    y += placeButtonRow(v.replaceLbl, v.replaceHint, v.replaceBtn, y, innerW,
+                        min(innerW, max(180'f32, v.replaceBtn.preferredSize.w)), 150'f32)
   else:
     v.replaceLbl.visible = false
     v.replaceHint.visible = false
@@ -1142,9 +1183,7 @@ proc layoutPrefsCard(v: AppPageView, colW: float32): float32 =
 
   # 5. Icon (Find on GitHub / Choose file… / Reset)
   addDivider()
-  v.iconLbl.setBounds(CardPad, y, innerW, 20'f32)
-  v.iconHint.setBounds(CardPad, y + 20'f32, innerW, 18'f32)
-  y += 44'f32
+  y += placeRowText(v.iconLbl, v.iconHint, y, innerW) + 6'f32
   var bx = CardPad
   let gap = 8'f32
   let isManual = v.hasApp and v.currentItem.app.manual
@@ -1165,9 +1204,7 @@ proc layoutPrefsCard(v: AppPageView, colW: float32): float32 =
 
   # 6. Launch options (Arguments + Environment + Save)
   addDivider()
-  v.launchOptsLbl.setBounds(CardPad, y, innerW, 20'f32)
-  v.launchOptsHint.setBounds(CardPad, y + 20'f32, innerW, 18'f32)
-  y += 44'f32
+  y += placeRowText(v.launchOptsLbl, v.launchOptsHint, y, innerW) + 6'f32
 
   v.argsLbl.setBounds(CardPad, y, innerW, 16'f32)
   y += 18'f32
@@ -1199,18 +1236,8 @@ proc layoutManageCard(v: AppPageView, colW: float32): float32 =
       v.manageCard.dividers.add y
       y += RowDividerGap
     hasPrevRow = true
-    let btnW = min(innerW, max(92'f32, btn.preferredSize.w))
-    if innerW >= btnW + 130'f32:
-      let lblW = innerW - btnW - 12'f32
-      lbl.setBounds(CardPad, y, lblW, 20'f32)
-      hint.setBounds(CardPad, y + 20'f32, lblW, 18'f32)
-      btn.setBounds(CardPad + innerW - btnW, y + 3'f32, btnW, 32'f32)
-      y += 38'f32
-    else:
-      lbl.setBounds(CardPad, y, innerW, 20'f32)
-      hint.setBounds(CardPad, y + 20'f32, innerW, 18'f32)
-      btn.setBounds(CardPad, y + 44'f32, btnW, 32'f32)
-      y += 78'f32
+    y += placeButtonRow(lbl, hint, btn, y, innerW,
+                        min(innerW, max(92'f32, btn.preferredSize.w)), 130'f32)
 
   if v.repairShortcutBtn.visible:
     addRow(v.repairShortcutLbl, v.repairShortcutHint, v.repairShortcutBtn)
@@ -1337,8 +1364,7 @@ proc showPinRefused*(v: AppPageView) =
   v.invalidate()
 
 proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
-              notesTruncated: bool, launchOpts: LaunchOptions,
-              iconPath: string, backLabel = "Library",
+              launchOpts: LaunchOptions, iconPath: string, backLabel = "Library",
               inputs = StatusInputs(), previous = none(PreviousCopy),
               notesChanged = true) =
   ## Populates the App details page for `item` and updates visibility and state
@@ -1352,7 +1378,6 @@ proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
   v.details = versionDetails(item.app, inputs, previous)
   v.rollback = rollbackLink(item, previous)
   let prevVersion = if previous.isSome: previous.get.version else: ""
-  v.notesTruncated = notesTruncated
   if not sameApp:
     v.notesExpanded = false
     v.scrollTo(0, 0)
@@ -1361,7 +1386,6 @@ proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
 
   let app = item.app
   let isInstalled = item.installed.isSome
-  let isMissing = (not isInstalled) and item.status.state == "missing"
   let busy = isBusy(item.status)
 
   # Header card

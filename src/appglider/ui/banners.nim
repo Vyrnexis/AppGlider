@@ -2,7 +2,7 @@
 
 import std/[math, strutils]
 import nimvcl
-import ./[drawhelpers, metrics, selfrules, theme, tokens]
+import ./[drawhelpers, hotspots, metrics, selfrules, theme, tokens]
 
 # ---------------------------------------------------------- SelfUpdateBanner
 
@@ -11,19 +11,25 @@ const
   NotesLinkW = 104'f32
   CloseSelfTip* = "Hide until a newer AppGlider is out"
 
+  # Spots of the self-update and updates banners.
+  ActionSpot = 0
+  DismissSpot = 1
+  NotesSpot = 2
+
 type
-  SelfUpdateBanner* = ref object of Control
+  SelfUpdateBanner* = ref object of HotspotControl
     appTheme*: AppTheme
     version*: string
     canSelfUpdate*: bool
     activity*: proc(): SelfActivity  ## what runs now; nil reads as nothing
-    hotPart: int  # 0 none, 1 button, 2 dismiss, 3 notes link
+    keySpot: int  ## what Enter presses
     onOpenReleases*: NotifyEvent  ## the main button
     onOpenNotes*: NotifyEvent
     onDismiss*: NotifyEvent
 
 proc initSelfUpdateBanner*(b: SelfUpdateBanner, owner: Component = nil) =
-  b.initControl(owner)
+  b.initHotspotControl(owner)
+  b.tabStop = true
   b.setBounds(0, 0, 400, 48)
 
 proc newSelfUpdateBanner*(parent: Container = nil, left = 0'f32, top = 0'f32,
@@ -53,47 +59,58 @@ proc selfBannerRects*(b: SelfUpdateBanner,
                else: rectF(0, 0, 0, 0)
   (notesR, btnR, dismissR)
 
-proc partAt(b: SelfUpdateBanner, v: SelfBannerView, x, y: float32): int =
-  let r = b.selfBannerRects(v.notes)
+method spotAt*(b: SelfUpdateBanner, x, y: float32): int =
+  let notes = b.view.notes
+  let r = b.selfBannerRects(notes)
   let pt = pointF(x, y)
-  if r.btn.contains(pt): 1
-  elif r.dismiss.contains(pt): 2
-  elif v.notes and r.notes.contains(pt): 3
-  else: 0
+  if r.btn.contains(pt): ActionSpot
+  elif r.dismiss.contains(pt): DismissSpot
+  elif notes and r.notes.contains(pt): NotesSpot
+  else: NoSpot
+
+method spotUsable*(b: SelfUpdateBanner, spot: int): bool =
+  spot != ActionSpot or b.view.enabled
+
+method pressSpot*(b: SelfUpdateBanner, spot: int) =
+  # A button that cannot act still reports the press, so the window can say why.
+  case spot
+  of ActionSpot:
+    if b.onOpenReleases != nil: b.onOpenReleases(b)
+  of DismissSpot:
+    if b.onDismiss != nil: b.onDismiss(b)
+  of NotesSpot:
+    if b.onOpenNotes != nil: b.onOpenNotes(b)
+  else: discard
 
 method doMouseMove*(b: SelfUpdateBanner, shift: ShiftState, x, y: float32) =
-  let v = b.view
-  let hit = b.partAt(v, x, y)
   b.hint =
-    case hit
-    of 1: v.tip
-    of 2: CloseSelfTip
+    case b.spotAt(x, y)
+    of ActionSpot: b.view.tip
+    of DismissSpot: CloseSelfTip
     else: ""
-  if hit != b.hotPart:
-    b.hotPart = hit
-    b.cursor = if hit > 0 and (hit != 1 or v.enabled): crHand else: crDefault
-    b.invalidate()
-  procCall doMouseMove(Control(b), shift, x, y)
+  procCall doMouseMove(HotspotControl(b), shift, x, y)
 
-method doMouseLeave*(b: SelfUpdateBanner) =
-  if b.hotPart != 0:
-    b.hotPart = 0
-    b.cursor = crDefault
-    b.invalidate()
-  procCall doMouseLeave(Control(b))
+method canFocus*(b: SelfUpdateBanner): bool = b.isVisible and b.isEnabled
 
-method doMouseUp*(b: SelfUpdateBanner, button: MouseButton, shift: ShiftState, x, y: float32) =
-  if button == mbLeft:
-    # A button that cannot act still reports the press, so the window can say why.
-    case b.partAt(b.view, x, y)
-    of 1:
-      if b.onOpenReleases != nil: b.onOpenReleases(b)
-    of 2:
-      if b.onDismiss != nil: b.onDismiss(b)
-    of 3:
-      if b.onOpenNotes != nil: b.onOpenNotes(b)
-    else: discard
-  procCall doMouseUp(Control(b), button, shift, x, y)
+proc keyTarget(b: SelfUpdateBanner, v: SelfBannerView): int =
+  ## The notes link can go while the keyboard is on it.
+  if b.keySpot == NotesSpot and not v.notes: ActionSpot else: b.keySpot
+
+method doKeyDown*(b: SelfUpdateBanner, key: var Key, shift: ShiftState) =
+  procCall doKeyDown(Control(b), key, shift)
+  if key == Key(0) or shift * {ssCtrl, ssAlt, ssSuper} != {}: return
+  let v = b.view
+  let spots = if v.notes: @[NotesSpot, ActionSpot, DismissSpot]
+              else: @[ActionSpot, DismissSpot]
+  let at = spots.find(b.keyTarget(v))
+  case key
+  of keyLeft: b.keySpot = spots[max(at - 1, 0)]
+  of keyRight: b.keySpot = spots[min(at + 1, spots.high)]
+  of keyEnter, keySpace: b.pressSpot(spots[at])
+  of keyEscape: b.pressSpot(DismissSpot)
+  else: return
+  key = Key(0)
+  b.invalidate()
 
 method paint*(b: SelfUpdateBanner, c: Canvas) =
   let at = b.appTheme
@@ -127,35 +144,42 @@ method paint*(b: SelfUpdateBanner, c: Canvas) =
     c.textRect(line, textFont, rectF(16, y, textW, lineH), at.accentText, taLeft, vaCenter)
 
   if v.notes:
-    let style = if b.hotPart == 3: {fsUnderline} else: {}
+    let style = if b.hotSpot == NotesSpot: {fsUnderline} else: {}
     c.textRect("What's new ↗", font(DefaultFamily, 13'f32, style), rects.notes,
                at.accentText, taCenter, vaCenter)
 
-  let btnFill = if b.hotPart == 1 and v.enabled: at.raised else: at.surface2
+  let btnFill = if b.hotSpot == ActionSpot and v.enabled: at.raised else: at.surface2
   c.fillRoundRect(rects.btn, ButtonRadius, btnFill)
   c.strokeRoundRect(rects.btn, ButtonRadius, at.line, 1)
   c.textRect(v.button, font(DefaultFamily, 13'f32, {fsBold}), rects.btn,
              if v.enabled: at.text else: at.faint, taCenter, vaCenter)
 
-  if b.hotPart == 2:
+  if b.hotSpot == DismissSpot:
     c.fillRoundRect(rects.dismiss, ButtonRadius, tint(at.accentText, 0.16))
   c.textRect("×", font(DefaultFamily, 16'f32), rects.dismiss, at.muted, taCenter, vaCenter)
+
+  if b.focusVisible:
+    let ring = case b.keyTarget(v)
+      of NotesSpot: rects.notes
+      of DismissSpot: rects.dismiss
+      else: rects.btn
+    drawFocusRing(c, ring, b.theme, ButtonRadius)
 
 # ------------------------------------------------------------ UpdatesBanner
 
 type
-  UpdatesBanner* = ref object of Control
+  UpdatesBanner* = ref object of HotspotControl
     appTheme*: AppTheme
     text*: string  ## the summary; its first sentence is drawn bold
     actionLabel*: string  ## "Update all" or "Choose build"; "" hides the button
     busy*: bool  ## a task runs: the button waits
     showDismiss*: bool
-    hotPart: int  # 0 none, 1 action, 2 dismiss
     onUpdateAll*: NotifyEvent  ## the main button, whatever it reads
     onDismiss*: NotifyEvent
 
 proc initUpdatesBanner*(b: UpdatesBanner, owner: Component = nil) =
-  b.initControl(owner)
+  b.initHotspotControl(owner)
+  b.tabStop = true
   b.showDismiss = true
   b.actionLabel = "Update all"
   b.setBounds(0, 0, 400, 48)
@@ -186,37 +210,25 @@ proc summaryParts*(text: string): tuple[lead, rest: string] =
   let at = text.find(". ")
   if at < 0: (text, "") else: (text[0 .. at], text[at + 2 .. ^1])
 
-method doMouseMove*(b: UpdatesBanner, shift: ShiftState, x, y: float32) =
+method spotAt*(b: UpdatesBanner, x, y: float32): int =
   let (btnR, dismissR) = b.bannerRects()
   let pt = pointF(x, y)
-  let hit =
-    if b.actionLabel.len > 0 and btnR.contains(pt): 1
-    elif b.showDismiss and dismissR.contains(pt): 2
-    else: 0
-  b.hint = if hit == 1 and b.busy: WaitTip else: ""
-  if hit != b.hotPart:
-    b.hotPart = hit
-    b.cursor = if hit > 0 and (hit != 1 or not b.busy): crHand else: crDefault
-    b.invalidate()
-  procCall doMouseMove(Control(b), shift, x, y)
+  if b.actionLabel.len > 0 and btnR.contains(pt): ActionSpot
+  elif b.showDismiss and dismissR.contains(pt): DismissSpot
+  else: NoSpot
 
-method doMouseLeave*(b: UpdatesBanner) =
-  if b.hotPart != 0:
-    b.hotPart = 0
-    b.cursor = crDefault
-    b.invalidate()
-  procCall doMouseLeave(Control(b))
+method spotUsable*(b: UpdatesBanner, spot: int): bool =
+  spot != ActionSpot or not b.busy
 
-method doMouseUp*(b: UpdatesBanner, button: MouseButton, shift: ShiftState, x, y: float32) =
-  if button == mbLeft:
-    let (btnR, dismissR) = b.bannerRects()
-    let pt = pointF(x, y)
-    if b.actionLabel.len > 0 and btnR.contains(pt):
-      if not b.busy and b.onUpdateAll != nil:
-        b.onUpdateAll(b)
-    elif b.showDismiss and dismissR.contains(pt) and b.onDismiss != nil:
-      b.onDismiss(b)
-  procCall doMouseUp(Control(b), button, shift, x, y)
+method pressSpot*(b: UpdatesBanner, spot: int) =
+  if spot == DismissSpot:
+    if b.onDismiss != nil: b.onDismiss(b)
+  elif not b.busy and b.onUpdateAll != nil:
+    b.onUpdateAll(b)
+
+method doMouseMove*(b: UpdatesBanner, shift: ShiftState, x, y: float32) =
+  b.hint = if b.busy and b.spotAt(x, y) == ActionSpot: WaitTip else: ""
+  procCall doMouseMove(HotspotControl(b), shift, x, y)
 
 method paint*(b: UpdatesBanner, c: Canvas) =
   let at = b.appTheme
@@ -250,7 +262,7 @@ method paint*(b: UpdatesBanner, c: Canvas) =
     c.textRect(line, textFont, rectF(16, y, textW, lineH), at.text, taLeft, vaCenter)
 
   if b.actionLabel.len > 0:
-    let btnFill = if b.hotPart == 1 and not b.busy: at.raised else: at.surface2
+    let btnFill = if b.hotSpot == ActionSpot and not b.busy: at.raised else: at.surface2
     c.fillRoundRect(btnR, ButtonRadius, btnFill)
     c.strokeRoundRect(btnR, ButtonRadius, at.line, 1)
     c.textRect(b.actionLabel, actionFont(), btnR,
@@ -258,20 +270,23 @@ method paint*(b: UpdatesBanner, c: Canvas) =
 
   # Dismiss × button (hidden on Updates page)
   if b.showDismiss:
-    if b.hotPart == 2:
+    if b.hotSpot == DismissSpot:
       c.fillRoundRect(dismissR, ButtonRadius, tint(at.warn, 0.16))
     c.textRect("×", font(DefaultFamily, 16'f32), dismissR, at.muted, taCenter, vaCenter)
 
-method canFocus*(b: UpdatesBanner): bool = b.isVisible and b.isEnabled
+  if b.focusVisible:
+    drawFocusRing(c, if b.actionLabel.len > 0: btnR else: dismissR, b.theme, ButtonRadius)
+
+method canFocus*(b: UpdatesBanner): bool =
+  b.isVisible and b.isEnabled and (b.actionLabel.len > 0 or b.showDismiss)
 
 method doKeyDown*(b: UpdatesBanner, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(b), key, shift)
-  if key == Key(0): return
-  if key in [keyEnter, keySpace] and b.actionLabel.len > 0 and not b.busy:
-    if b.onUpdateAll != nil: b.onUpdateAll(b)
+  if key in [keyEnter, keySpace]:
+    b.pressSpot(if b.actionLabel.len > 0: ActionSpot else: DismissSpot)
     key = Key(0)
   elif key == keyEscape and b.showDismiss:
-    if b.onDismiss != nil: b.onDismiss(b)
+    b.pressSpot(DismissSpot)
     key = Key(0)
 
 # -------------------------------------------------------------- NoticeBanner
@@ -283,14 +298,14 @@ const
   NoticePadY = 9'f32
 
 type
-  NoticeBanner* = ref object of Control
+  NoticeBanner* = ref object of HotspotControl
     appTheme*: AppTheme
     fMessage: string
-    hotClose: bool
     onDismiss*: NotifyEvent
 
 proc initNoticeBanner*(n: NoticeBanner, owner: Component = nil) =
-  n.initControl(owner)
+  n.initHotspotControl(owner)
+  n.tabStop = true
   n.setBounds(0, 0, 400, NoticeMinH)
 
 proc newNoticeBanner*(parent: Container = nil, left = 0'f32, top = 0'f32,
@@ -327,25 +342,19 @@ method doResize*(n: NoticeBanner) =
   n.fitHeight()
   procCall doResize(Control(n))
 
-method doMouseMove*(n: NoticeBanner, shift: ShiftState, x, y: float32) =
-  let hot = n.closeRect.contains(pointF(x, y))
-  if hot != n.hotClose:
-    n.hotClose = hot
-    n.cursor = if hot: crHand else: crDefault
-    n.invalidate()
-  procCall doMouseMove(Control(n), shift, x, y)
+method spotAt*(n: NoticeBanner, x, y: float32): int =
+  if n.closeRect.contains(pointF(x, y)): DismissSpot else: NoSpot
 
-method doMouseLeave*(n: NoticeBanner) =
-  if n.hotClose:
-    n.hotClose = false
-    n.cursor = crDefault
-    n.invalidate()
-  procCall doMouseLeave(Control(n))
+method pressSpot*(n: NoticeBanner, spot: int) =
+  if n.onDismiss != nil: n.onDismiss(n)
 
-method doMouseUp*(n: NoticeBanner, button: MouseButton, shift: ShiftState, x, y: float32) =
-  if button == mbLeft and n.closeRect.contains(pointF(x, y)):
-    if n.onDismiss != nil: n.onDismiss(n)
-  procCall doMouseUp(Control(n), button, shift, x, y)
+method canFocus*(n: NoticeBanner): bool = n.isVisible and n.isEnabled
+
+method doKeyDown*(n: NoticeBanner, key: var Key, shift: ShiftState) =
+  procCall doKeyDown(Control(n), key, shift)
+  if key in [keyEnter, keySpace, keyEscape]:
+    key = Key(0)
+    n.pressSpot(DismissSpot)
 
 method paint*(n: NoticeBanner, c: Canvas) =
   let at = n.appTheme
@@ -361,6 +370,7 @@ method paint*(n: NoticeBanner, c: Canvas) =
     c.textRect(line, noticeFont(), rectF(NoticePadX, y, max(cr.x - NoticePadX - 4, 40'f32),
                                          lineH), at.text, taLeft, vaCenter)
     y += lineH
-  if n.hotClose:
+  if n.hotSpot == DismissSpot:
     c.fillRoundRect(cr, 6'f32, at.surface2)
   c.textRect("×", font(DefaultFamily, 15'f32), cr, at.muted, taCenter, vaCenter)
+  if n.focusVisible: drawFocusRing(c, cr, n.theme, 6'f32)

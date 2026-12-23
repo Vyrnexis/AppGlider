@@ -16,7 +16,6 @@ type
     appTheme: AppTheme
     titleLbl, textLbl: Label
     addBtn, importBtn, exampleBtn: AppButton
-    exampleCount: int
     onAddApp*, onImportFile*, onExampleList*: proc ()
 
 proc layoutWelcome(v: WelcomeView) =
@@ -67,7 +66,6 @@ proc setBusy*(v: WelcomeView, busy: bool) =
   v.exampleBtn.hint = if busy: WaitTip else: WelcomeExampleTip
 
 proc setExampleCount*(v: WelcomeView, count: int) =
-  v.exampleCount = count
   v.exampleBtn.caption = welcomeExampleLabel(count)
   v.layoutWelcome()
 

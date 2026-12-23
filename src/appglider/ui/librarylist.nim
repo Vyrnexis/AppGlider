@@ -42,6 +42,8 @@ type
     dragActive: bool
     dragFromIdx: int
     dragOverIdx: int
+    pressedId: string  ## the row and part the button went down on
+    pressedPart: RowHitKind
     iconCache: Table[string, Image]
     iconTried: HashSet[string]
     onPrimaryAction*: RowActionEvent
@@ -92,11 +94,24 @@ proc newLibraryList*(parent: Container = nil, left = 0'f32, top = 0'f32,
   result.initLibraryList(parent)
   result.placeControl(parent, left, top, width, height)
 
+proc cancelPress(l: LibraryList) =
+  if l.dragActive: l.invalidate()
+  l.dragActive = false
+  l.dragFromIdx = -1
+  l.dragOverIdx = -1
+  l.pressedId = ""
+  l.pressedPart = rhNone
+
+func sameApp(l: LibraryList, rows: seq[RowItem], idx: int): bool =
+  idx in 0 ..< l.rows.len and idx in 0 ..< rows.len and l.rows[idx].app.id == rows[idx].app.id
+
 proc setRows*(l: LibraryList, rows: seq[RowItem], reorderable: bool, emptyMsg: string) =
+  # A drag holds row numbers: a refresh that moves its rows would reorder the wrong app.
+  if l.dragActive and not (l.sameApp(rows, l.dragFromIdx) and l.sameApp(rows, l.dragOverIdx)):
+    l.cancelPress()
   l.rows = rows
   l.reorderable = reorderable
   l.emptyMessage = emptyMsg
-  l.hint = ""
   if l.selectedRow >= l.rows.len:
     l.selectedRow = if l.rows.len > 0: l.rows.high else: -1
   if l.hoverRow >= l.rows.len:
@@ -180,6 +195,13 @@ proc rowHint(l: LibraryList, idx: int, x, y: float32): string =
     return rowVersionTooltip(l.rows[idx])
   ""
 
+proc keyboardHint(l: LibraryList, idx: int): string =
+  ## Both of the row's tips, for a row chosen with the arrow keys.
+  if idx notin 0 ..< l.rows.len: return ""
+  result = l.rows[idx].status.tooltip
+  if result.len > 0: result.add "\n"
+  result.add rowVersionTooltip(l.rows[idx])
+
 proc hitTestRow(l: LibraryList, x, y: float32): tuple[idx: int, part: RowHitKind] =
   if x < 1 or x >= l.contentWidth - 1 or y < 1 or y >= l.height - 1:
     return (-1, rhNone)
@@ -230,6 +252,14 @@ proc loadAppIcon(l: LibraryList, app: App): Image =
 
 method canFocus*(l: LibraryList): bool = l.isVisible and l.isEnabled
 
+method hasKeyboardHint*(l: LibraryList): bool = l.selectedRow in 0 ..< l.rows.len
+
+method clippedHint*(l: LibraryList, local: PointF, keyboard: bool
+                   ): tuple[text: string, anchor: RectF] =
+  if l.dragActive: return ("", RectF())
+  if keyboard: return (l.keyboardHint(l.selectedRow), l.rowBounds(l.selectedRow))
+  (l.rowHint(l.hitTestRow(local.x, local.y).idx, local.x, local.y), RectF())
+
 method doResize*(l: LibraryList) =
   procCall doResize(Container(l))
   l.syncScrollbar()
@@ -251,7 +281,6 @@ method doMouseMove*(l: LibraryList, shift: ShiftState, x, y: float32) =
     procCall doMouseMove(Container(l), shift, x, y)
     return
   let (idx, part) = l.hitTestRow(x, y)
-  l.hint = l.rowHint(idx, x, y)
   if idx != l.hoverRow or part != l.hoverPart:
     l.hoverRow = idx
     l.hoverPart = part
@@ -284,6 +313,8 @@ method doMouseDown*(l: LibraryList, button: MouseButton, shift: ShiftState, x, y
     if idx != l.selectedRow:
       l.selectedRow = idx
       l.invalidate()
+    l.pressedId = if idx in 0 ..< l.rows.len: l.rows[idx].app.id else: ""
+    l.pressedPart = part
     if l.reorderable and part == rhHandle and idx in 0 ..< l.rows.len:
       l.dragActive = true
       l.dragFromIdx = idx
@@ -296,10 +327,7 @@ method doMouseUp*(l: LibraryList, button: MouseButton, shift: ShiftState, x, y: 
   if button == mbLeft and l.dragActive:
     let fromIdx = l.dragFromIdx
     let toIdx = l.dragOverIdx
-    l.dragActive = false
-    l.dragFromIdx = -1
-    l.dragOverIdx = -1
-    l.invalidate()
+    l.cancelPress()
     if fromIdx != toIdx and fromIdx in 0 ..< l.rows.len and toIdx in 0 ..< l.rows.len and
         l.onReorder != nil:
       l.onReorder(l.rows[fromIdx].app.id, l.rows[toIdx].app.id)
@@ -307,7 +335,10 @@ method doMouseUp*(l: LibraryList, button: MouseButton, shift: ShiftState, x, y: 
     return
   if button == mbLeft:
     let (idx, part) = l.hitTestRow(x, y)
-    if idx in 0 ..< l.rows.len:
+    let pressed = idx in 0 ..< l.rows.len and part == l.pressedPart and
+      l.rows[idx].app.id == l.pressedId
+    l.cancelPress()
+    if pressed and l.isEnabled:
       let row = l.rows[idx]
       case part
       of rhPrimary:
@@ -324,6 +355,10 @@ method doMouseUp*(l: LibraryList, button: MouseButton, shift: ShiftState, x, y: 
       else:
         discard
   procCall doMouseUp(Container(l), button, shift, x, y)
+
+method captureLost*(l: LibraryList) =
+  l.cancelPress()
+  procCall captureLost(Container(l))
 
 method doKeyDown*(l: LibraryList, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Container(l), key, shift)
