@@ -16,6 +16,7 @@ proc readersBusy(win: MainWindow): bool =
   ## An icon lookup, repository lookup or the startup sweep is still running.
   (win.iconThreadStarted and running(win.iconThread)) or
     (win.lookupThreadStarted and running(win.lookupThread)) or
+    (win.linkStarted and running(win.linkThread)) or
     (win.startupStarted and running(win.startupThread))
 
 proc pauseRunningScan(win: MainWindow) =

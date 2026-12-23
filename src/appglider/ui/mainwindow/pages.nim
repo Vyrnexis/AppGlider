@@ -57,6 +57,8 @@ proc wirePageCallbacks(win: MainWindow) =
         win.showNotice(describeError(e)),
     onReplaceFile: proc(app: App) =
       win.promptReplaceFile(app),
+    onLinkRepo: proc(app: App) =
+      win.promptLinkRepo(app),
     onRollback: proc(app: App) =
       win.startAction(wkRollback, app),
     onForceClose: proc(app: App) =

@@ -8,11 +8,11 @@ from sdl3 import openURL
 import nimvcl
 import ../core/[cancel, catalog, catalogfile, preferences, qtini]
 import ../github/[assets, download, http, icons, releaseinfo, status]
-import ../install/[appimage, hooks, launchoptions, library, manual, place,
+import ../install/[appimage, hooks, launchoptions, library, linking, manual, place,
                    records, selfupdate, shortcuts, updateall]
 import ./[a11y, addpage, appstatus, notes, settingspage, theme]
 import ./[banners, drawhelpers, filterheader, librarylist, metrics, refreshbutton, sidebar]
-import ./[actionrules, addrules, checkrules, launchrules, notices, selfrules, viewlogic, welcomeview]
+import ./[actionrules, addrules, checkrules, launchrules, linkrules, notices, selfrules, viewlogic, welcomeview]
 import ./mainwindow/settingshelpers
 import ./apppage
 
@@ -91,6 +91,10 @@ form MainWindow:
   var inspectStarted: bool = false
   var inspectGen: int = 0
   var inspectPending: string  ## a file picked while another was still being read
+  var linkCancel: CancelToken = nil
+  var linkThread: Thread[LinkJob]
+  var linkStarted: bool = false
+  var linkGen: int = 0
   var startupCancel: CancelToken = nil
   var startupThread: Thread[StartupJob]
   var startupStarted: bool = false
@@ -175,11 +179,11 @@ form MainWindow:
 
         Edit searchEdit:
           placeholder = "Search apps…"
+          hint = "Search apps"
           width = 200
           height = 34
 
         Button sortBtn:
-          hint = "Search apps"
           caption = "Sort A–Z"
           width = 86
           height = 34
@@ -782,6 +786,7 @@ include mainwindow/lifecycle
 include mainwindow/iconjobs
 include mainwindow/catalogimport
 include mainwindow/localfiles
+include mainwindow/linkapp
 include mainwindow/pages
 include mainwindow/tray
 

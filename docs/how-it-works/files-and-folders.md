@@ -185,7 +185,15 @@ release channel, hold, build, What's new or Versions.
   are read and written exactly as before, so existing data loads unchanged. (An AppGlider older
   than 0.9.8 refuses a file containing such an entry and preserves it.) `library.json` records
   may carry an optional `previous_version` (a string, `""` for unknown) giving the version of
-  the kept copy when its folder name cannot, which only manual apps use.
+  the kept copy when its folder name cannot, as for apps added from a file, also after they
+  are linked to a repository.
+- **Link to GitHub…** (`install/linking.nim`) turns the entry into a repository entry that keeps
+  the id: `{"repo": "owner/app", "name": "…", "id": "file-…"}`. No file of the app is touched,
+  and neither is the ownership marker: with a `file-` id it never names a repository, so a link
+  cut short leaves a working manual app. The installed file's
+  SHA-256 is compared with the checksums of the published releases, and on a match the release's
+  version is recorded. A version that stays unknown is recorded as `0.0`, so that any release
+  counts as newer. (AppGlider 2.1.1 and older refuse a list with such an entry and preserve it.)
 - **Catalogs.** Export skips these apps (the file is not portable and a catalog has no field
   for it); import is unaffected.
 

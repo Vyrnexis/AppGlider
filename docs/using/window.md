@@ -92,6 +92,7 @@ Click an app's row to open its page. **‹ Library** (or **‹ Updates**) at the
    - **Release channel**: see [Stable versions and previews](updates-and-versions.md#stable-versions-and-previews).
    - **Hold updates** (once the app is installed): see [Holding a version](updates-and-versions.md#holding-a-version).
    - **Pin to top**: keep the app at the top of the list.
+   - **Link to GitHub…** (apps added from a file): see [Get updates from GitHub later](adding-apps.md#get-updates-from-github-later).
    - **Icon**: see [Icons](desktop.md#icons).
    - **Launch options**: **Arguments** and **Environment**, kept with **Save**. See [Launch options](launch-options.md).
 6. **Manage** (in red): **Repair shortcut** for installed apps, **Change build** for GitHub apps, **Rename…** for apps added from a file, **Force close** while the app is running, and **Uninstall**, **Forget missing copy** or **Remove from library** depending on the app's state. An app added from a file also has **Roll back** here, as it has no Versions list. Destructive actions ask first. See [Uninstalling, forgetting and removing](updates-and-versions.md#uninstalling-forgetting-and-removing).

@@ -34,6 +34,18 @@ The app gets a **◇ Manual** chip and works like any other installed app: **Lau
 
 To update it, download a newer file yourself, open the app's page and choose **Replace with a newer file…** under **Preferences**. The old file is kept, so **Roll back** still works. **Uninstall** removes the app from your list as well, since there is nothing to download again. The file you first added is never touched. Replacing it with the very same file is refused.
 
+### Get updates from GitHub later
+
+If the app is also published on GitHub, you can link it to its project there, without removing it or downloading it again:
+
+1. Open the app's page and choose **Link to GitHub…** under **Preferences**.
+2. Paste the project's address, such as `github.com/owner/app`, and choose **Look up**. The address is already filled in when the AppImage names its project.
+3. Check that it is the right project, then choose **Link app**.
+
+AppGlider tells you whether your file is one of the versions published there. If it is not, for example because it came from the app's own website, you can still link it: your file stays until you update, and is then kept for **Roll back**.
+
+From then on the app gets updates like any other. It keeps its name, icon, menu entry, pin and launch options. The link row shows only while the app's file is in place. Linking is refused when the project is already in your library, has no AppImage AppGlider can use, or has only versions older than yours.
+
 ## Installing and launching
 
 Press **Install** on an app's row or its page. If several downloads fit your computer, AppGlider asks you to [choose a build](updates-and-versions.md#choosing-a-build). It then:

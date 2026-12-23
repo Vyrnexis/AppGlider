@@ -22,6 +22,18 @@ type
     request: LookupRequest
     cancel: CancelToken
 
+  LinkJob = object
+    lib: Library
+    app: App
+    address: string
+    gen: int
+    cancel: CancelToken
+
+  LinkResultMsg = object
+    gen: int
+    finding: Option[LinkFinding]
+    error: string  ## why the app cannot be linked; empty when cancelled
+
   RunningScanJob = object
     lib: Library
     apps: seq[App]

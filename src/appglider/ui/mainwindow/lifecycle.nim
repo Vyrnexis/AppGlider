@@ -102,11 +102,22 @@ proc offlineRetry(win: MainWindow) =
   else:
     win.notifyWhenIdle()
 
+proc stopLinkLookup(win: MainWindow) =
+  ## Cancels the Link to GitHub lookup and waits for its worker; its result is dropped.
+  inc win.linkGen
+  if win.linkCancel != nil: win.linkCancel.cancel()
+  if win.linkStarted:
+    joinThread(win.linkThread)
+    win.linkStarted = false
+  if win.linkCancel != nil:
+    free(win.linkCancel)
+    win.linkCancel = nil
+
 proc stopBackgroundWork*(win: MainWindow) =
   # Cancel every job first, so no join below waits on another job's network or copy.
   for token in [win.workCancel, win.checkCancel, win.lookupCancel, win.catalogCancel,
                 win.iconCancel, win.selfCheckCancel, win.selfDownloadCancel,
-                win.startupCancel, win.inspectCancel, win.desktopDbCancel]:
+                win.startupCancel, win.inspectCancel, win.linkCancel, win.desktopDbCancel]:
     if token != nil:
       token.cancel()
   if win.runScanTimer != nil:
@@ -174,6 +185,7 @@ proc stopBackgroundWork*(win: MainWindow) =
   if win.inspectCancel != nil:
     free(win.inspectCancel)
     win.inspectCancel = nil
+  win.stopLinkLookup()
   if win.startupStarted:
     joinThread(win.startupThread)
     win.startupStarted = false

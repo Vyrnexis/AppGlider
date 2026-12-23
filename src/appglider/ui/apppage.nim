@@ -7,7 +7,7 @@ import nimvcl
 import ../core/catalog
 import ../github/assets
 import ../install/[launchoptions, library]
-import ./[actionrules, appstatus, drawhelpers, metrics, pagedetails, theme, tokens, viewlogic]
+import ./[actionrules, appstatus, drawhelpers, linkrules, metrics, pagedetails, theme, tokens, viewlogic]
 
 const
   PagePad* = 22'f32
@@ -35,6 +35,7 @@ type
     onSetPin*: proc (app: App, pinned: bool)
     onSetLaunchOptions*: proc (app: App, argsText, envText: string)
     onReplaceFile*: proc (app: App)
+    onLinkRepo*: proc (app: App)
     onRollback*: proc (app: App)
     onForceClose*: proc (app: App)
     onUninstall*: proc (app: App)
@@ -142,6 +143,8 @@ type
     pinSwitch: ToggleSwitch
     replaceLbl, replaceHint: Label
     replaceBtn: AppButton
+    linkLbl, linkHint: Label
+    linkBtn: AppButton
     iconLbl, iconHint: Label
     findIconBtn, chooseIconBtn, resetIconBtn: AppButton
     launchOptsLbl, launchOptsHint: Label
@@ -772,6 +775,13 @@ proc initAppPageView*(v: AppPageView, owner: Component = nil) =
     if v.callbacks.onSetPin != nil:
       v.callbacks.onSetPin(v.currentItem.app, v.pinSwitch.checked)
 
+  v.linkLbl = makeRowLabel(v.prefsCard, LinkLabel, bold = true, size = 14'f32)
+  v.linkHint = makeRowLabel(v.prefsCard, LinkHint, size = 12'f32)
+  v.linkBtn = newAppButton(v.prefsCard, LinkButton, bvNormal)
+  v.linkBtn.onClick = proc (_: Control) =
+    if v.hasApp and v.callbacks.onLinkRepo != nil:
+      v.callbacks.onLinkRepo(v.currentItem.app)
+
   v.replaceLbl = makeRowLabel(v.prefsCard, "AppImage file", bold = true, size = 14'f32)
   v.replaceHint = makeRowLabel(v.prefsCard, "Keeps the current file for roll back", size = 12'f32)
   v.replaceBtn = newAppButton(v.prefsCard, "Replace with a newer file…", bvNormal)
@@ -906,6 +916,9 @@ proc applyTheme*(v: AppPageView, at: AppTheme) =
   v.holdHint.fontColor = at.faint
   v.pinLbl.fontColor = at.text
   v.pinHint.fontColor = at.faint
+  v.linkLbl.fontColor = at.text
+  v.linkHint.fontColor = at.faint
+  v.linkBtn.appTheme = at
   v.replaceLbl.fontColor = at.text
   v.replaceHint.fontColor = at.faint
   v.replaceBtn.appTheme = at
@@ -1168,7 +1181,17 @@ proc layoutPrefsCard(v: AppPageView, colW: float32): float32 =
   v.pinSwitch.setBounds(CardPad + innerW - pinSwW, y + 6'f32, pinSwW, SwitchTrackH + 4'f32)
   y += pinTextH
 
-  # 4. Replace with a newer file… (manual apps only)
+  # 4. Link to GitHub… (manual apps whose file is present)
+  let linkable = manual and isInstalled
+  v.linkLbl.visible = linkable
+  v.linkHint.visible = linkable
+  v.linkBtn.visible = linkable
+  if linkable:
+    addDivider()
+    y += placeButtonRow(v.linkLbl, v.linkHint, v.linkBtn, y, innerW,
+                        min(innerW, v.linkBtn.preferredSize.w), 150'f32)
+
+  # 5. Replace with a newer file… (manual apps only)
   if manual:
     addDivider()
     v.replaceLbl.visible = true
@@ -1181,7 +1204,7 @@ proc layoutPrefsCard(v: AppPageView, colW: float32): float32 =
     v.replaceHint.visible = false
     v.replaceBtn.visible = false
 
-  # 5. Icon (Find on GitHub / Choose file… / Reset)
+  # 6. Icon (Find on GitHub / Choose file… / Reset)
   addDivider()
   y += placeRowText(v.iconLbl, v.iconHint, y, innerW) + 6'f32
   var bx = CardPad
@@ -1202,7 +1225,7 @@ proc layoutPrefsCard(v: AppPageView, colW: float32): float32 =
   v.resetIconBtn.setBounds(bx, y, rw, 32'f32)
   y += 32'f32
 
-  # 6. Launch options (Arguments + Environment + Save)
+  # 7. Launch options (Arguments + Environment + Save)
   addDivider()
   y += placeRowText(v.launchOptsLbl, v.launchOptsHint, y, innerW) + 6'f32
 
@@ -1441,6 +1464,7 @@ proc showApp*(v: AppPageView, item: RowItem, notesDoc: RichDocument,
     v.pinHint.caption = PinHint
     v.pinSwitch.enabled = not busy
     v.replaceBtn.enabled = not busy
+    v.linkBtn.enabled = not busy
     # Text typed but not saved is kept while the app and its saved value stay the same.
     let savedArgs = formatArguments(launchOpts)
     if not sameApp or savedArgs != v.loadedArgs:
