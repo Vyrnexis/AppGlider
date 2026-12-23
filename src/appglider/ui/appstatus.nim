@@ -47,7 +47,7 @@ type
 
 proc versionText*(version: string): string =
   ## Show a version with a leading v when it starts with a digit.
-  if version.len == 0:
+  if version.len == 0 or version == UnknownVersion or version.startsWith(UnknownVersion & "+"):
     return "unknown"
   if version[0] in {'0' .. '9'}: "v" & version else: version
 

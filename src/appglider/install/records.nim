@@ -59,13 +59,29 @@ proc currentStamp*(path: string): Option[Stamp] =
   var info: Stat
   if stat(path.cstring, info) == 0: some(stampOf(info)) else: none(Stamp)
 
+proc keptVersion*(record: Installed, manual: bool): Option[string] =
+  ## The version to record for a copy that is kept, or none when its folder names it. The
+  ## folder of a file added by hand can say something else, also once the app is linked to
+  ## its repository.
+  if manual: return some(record.version.get(""))
+  let folder = extractFilename(parentDir(record.path))
+  if record.version.isSome and isVersion(folder) and folder != record.version.get:
+    return record.version
+
+proc sameRecord*(a, b: Installed): bool =
+  ## Equal in every field the library keeps (not the raw JSON).
+  a.path == b.path and a.version == b.version and a.managed == b.managed and
+    a.previous == b.previous and a.prerelease == b.prerelease and
+    a.previousPrerelease == b.previousPrerelease and a.previousVersion == b.previousVersion and
+    a.retired == b.retired
+
 proc keptPrevious*(old: Option[Installed], destination: string, manual = false
                   ): tuple[path: string, prerelease: bool, version: Option[string]] =
   ## The previous copy to record after activating `destination` over `old`.
   if old.isNone: return ("", false, none(string))
   let o = old.get
   if o.path.fileExists and o.path != destination:
-    return (o.path, o.prerelease, (if manual: some(o.version.get("")) else: none(string)))
+    return (o.path, o.prerelease, keptVersion(o, manual))
   if o.previous.len > 0 and o.previous != destination:
     return (o.previous, o.previousPrerelease, o.previousVersion)
   ("", false, none(string))

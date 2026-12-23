@@ -1,0 +1,164 @@
+## Linking an app added from a file to the GitHub repository it is published on, so it gets
+## updates like any other app.
+##
+## `inspectLink` asks GitHub and reads the installed file, on a worker; `linkApp` then
+## changes the library, once the user agreed. The app keeps its id, and with it the install,
+## the kept copy, the icon, the launch options and its place in the list.
+
+import std/[json, options, os, strutils, tables]
+import ../core/[cancel, catalog, storage]
+import ../github/[assets, http, releaseinfo, versions]
+import ./[library, librarycore, records]
+
+type
+  FileMatch* = enum
+    fmUnchecked  ## GitHub's list of releases could not be read
+    fmNone  ## none of the releases has this file
+    fmFound
+
+  LinkFinding* = object
+    ## What a repository offers an app added from a file.
+    app*: App  ## the app as it is
+    target*: App  ## the same app, linked
+    installed*: Installed
+    latest*: ReleaseOption
+    match*: FileMatch
+    version*: string  ## the installed version; the matching release's when there is one
+    prerelease*: bool  ## the installed file is a published preview
+    stamp: Stamp
+
+proc known(lib: Library, target: App): Option[App] =
+  ## Another app that already follows this repository.
+  for app in lib.apps:
+    if app.id != target.id and not app.manual and cmpIgnoreCase(app.repo, target.repo) == 0:
+      return some(app)
+
+proc checkTarget(lib: Library, target: App) =
+  if isOwnRepo(target.repo): raise newException(ValueError, OwnRepoNote)
+  let other = lib.known(target)
+  if other.isSome:
+    raise newException(ValueError,
+      target.repo & " is already in your library as " & other.get.name & ".")
+
+proc publishedAs(entries: openArray[JsonNode], digest: string
+                ): Option[tuple[version: string, prerelease: bool]] =
+  ## The release that published an AppImage with this SHA-256.
+  for entry in entries:
+    if entry == nil or entry.kind != JObject or isTruthy(entry.getOrDefault("draft")): continue
+    let version = releaseVersion(entry.getOrDefault("tag_name"))
+    let files = entry.getOrDefault("assets")
+    if version.isNone or files == nil or files.kind != JArray: continue
+    for file in files:
+      if file.kind == JObject and
+          cmpIgnoreCase(file.getOrDefault("digest").getStr, "sha256:" & digest) == 0:
+        return some((version.get, isTruthy(entry.getOrDefault("prerelease"))))
+
+proc matchFile(lib: Library, finding: var LinkFinding, info: ReleaseInfo, digest: string,
+               cancel: CancelToken) =
+  ## Finds the release the installed file came from.
+  for option in [info.stable, info.preview, info.newerStable]:
+    if option.isSome and option.get.release.isSome and option.get.release.get.sha256 == digest:
+      finding.match = fmFound
+      finding.version = option.get.version
+      finding.prerelease = option.get.release.get.prerelease
+      return
+  var wide = finding.target
+  wide.includePrereleases = true
+  try:
+    let release = publishedAs(lib.client().apiEntries(wide, cancel), digest)
+    finding.match = if release.isSome: fmFound else: fmNone
+    if release.isSome: (finding.version, finding.prerelease) = release.get
+  except Cancelled:
+    raise
+  except CatchableError:
+    finding.match = fmUnchecked  # only a help to the user; the link does not need it
+
+proc inspectLink*(lib: Library, app: App, address: string,
+                  cancel: CancelToken = nil): LinkFinding =
+  ## Looks up the repository at `address` for an app added from a file. Raises with a
+  ## sentence for the user when the app cannot be linked to it. Changes nothing in the
+  ## library. Blocking: runs on a worker.
+  var target = customApp(address, some(app.name), appId = some(app.id))
+  lib.checkTarget(target)
+  let saved = lib.records
+  if not app.manual or app.id notin saved or not saved[app.id].managed or
+      not fileExists(saved[app.id].path):
+    raise newException(ValueError, "Only an installed app added from a file can be linked.")
+  var info: ReleaseInfo
+  try:
+    info = lib.discoverReleases(target, cancel, force = true)
+  except RepositoryMoved as moved:
+    target = customApp(moved.newRepo, some(app.name), appId = some(app.id))
+    lib.checkTarget(target)
+    info = lib.discoverReleases(target, cancel, force = true)
+  var latest = info.choice(false)
+  if latest.isNone:  # only previews are published, so that is the channel to follow
+    target.includePrereleases = true
+    latest = info.choice(true)
+  if latest.isNone:
+    raise newException(ValueError, "No published release with a supported version was found.")
+  if latest.get.release.isNone and not latest.get.buildRequired:
+    raise newException(ValueError, latest.get.error)
+  let installed = saved[app.id]
+  result = LinkFinding(app: app, target: target, installed: installed, latest: latest.get,
+                       version: installed.version.get(""))
+  checkCancel(cancel)
+  let hashed = hashFile(installed.path)
+  result.stamp = hashed.stamp
+  lib.matchFile(result, info, hashed.digest, cancel)
+  if result.match != fmFound and result.version.len > 0 and
+      versionKey(result.version) > versionKey(latest.get.version):
+    raise newException(ValueError,
+      "Your version (" & result.version & ") looks newer than the latest release there (" &
+      latest.get.version & "). AppGlider never replaces an app with an older version, so it " &
+      "would get no updates.")
+  checkCancel(cancel)
+
+proc linkApp*(lib: Library, finding: LinkFinding, refreshDatabase = true): App =
+  ## Makes the app follow the repository that was found. No file of the app is touched.
+  ## The ownership marker names the repository, so it is rewritten; a failure restores it.
+  var target = finding.target
+  libLocked(lib):
+    let apps = lib.apps
+    var current = none(App)
+    for app in apps:
+      if app.id == target.id: current = some(app)
+    var saved = lib.records
+    if current.isNone or not current.get.manual or target.id notin saved or
+        not sameRecord(saved[target.id], finding.installed) or
+        currentStamp(finding.installed.path) != some(finding.stamp):
+      raise newException(ValueError, "The library changed in the meantime. Look it up again.")
+    lib.checkTarget(target)
+    target = customApp(target.repo, some(current.get.name), target.includePrereleases,
+                       appId = some(target.id))
+    let before = saved[target.id]
+    let root = parentDir(parentDir(before.path))
+    # A marker already naming the repository is from a link that was cut short.
+    if not hasMarker(root, target): discard lib.owned(current.get, before.path)
+    else: discard lib.owned(target, before.path)
+    saved[target.id].version =
+      some(if finding.version.len > 0: finding.version else: UnknownVersion)
+    saved[target.id].prerelease = finding.prerelease
+    var renewed: seq[App]
+    for app in apps: renewed.add(if app.id == target.id: target else: app)
+    lib.saveReleasePreference(target.id, target.includePrereleases)
+    lib.saveBuildVariant(target.id, "")
+    lib.saveUpdateHold(target.id, false)
+    try:
+      atomicBytes(root / MarkerFile, marker(target))
+      lib.saveRecords(saved)
+      lib.inject("linking")
+      lib.saveRepositories(renewed)
+    except CatchableError:
+      let failure = getCurrentException()
+      try:
+        atomicBytes(root / MarkerFile, marker(current.get))
+        saved[target.id] = before
+        lib.saveRecords(saved)
+      except CatchableError: discard
+      raise failure
+    try:
+      discard lib.writeMenuEntry(target, before.path)
+    except OSError, IOError, ValueError: discard  # the old entry still works
+  if refreshDatabase: lib.updateDesktopDatabase()
+  target

@@ -22,6 +22,10 @@ proc skipDigits(s: string, i: int): int =
   result = i
   while result < s.len and s[result].isDigit: inc result
 
+const UnknownVersion* = "0.0"
+  ## Stands for a version AppGlider could not read: older than any release, so an update is
+  ## offered. Shown as "unknown". Folders of such files are named `0.0+<digest>`.
+
 proc isVersion*(s: string): bool =
   ## Whole-string match of `VersionPattern`.
   var i = skipDigits(s, 0)

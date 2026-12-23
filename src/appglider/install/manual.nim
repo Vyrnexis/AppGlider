@@ -53,13 +53,6 @@ proc isPlainFile(path: string): bool =
   var st: Stat
   lstat(path.cstring, st) == 0 and S_ISREG(st.st_mode)
 
-proc sameRecord(a, b: Installed): bool =
-  ## Equal in every field the library keeps (not the raw JSON).
-  a.path == b.path and a.version == b.version and a.managed == b.managed and
-    a.previous == b.previous and a.prerelease == b.prerelease and
-    a.previousPrerelease == b.previousPrerelease and a.previousVersion == b.previousVersion and
-    a.retired == b.retired
-
 proc hookProgress(progress: Progress): hooks.ProgressCallback =
   if progress == nil:
     return nil
