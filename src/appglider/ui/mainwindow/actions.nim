@@ -94,6 +94,7 @@ proc ask(prompt: Prompt): tuple[button: int, ticked: bool] =
   ## Shows `prompt` modally; the button pressed (the escape one when the dialog is
   ## closed) and whether the checkbox was ticked.
   let dlg = newAskForm()
+  if gActiveWindow != nil: dlg.icon = gActiveWindow.icon
   dlg.setup(prompt)
   try:
     discard dlg.showModal()
@@ -157,6 +158,7 @@ form OrphansForm:
 proc reviewOrphans(win: MainWindow) =
   if win.lib == nil or win.orphans.len == 0: return
   let dlg = newOrphansForm()
+  dlg.icon = win.icon
   dlg.setup(win.orphans)
   var selected = initHashSet[string]()
   try:

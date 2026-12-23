@@ -168,6 +168,7 @@ proc promptLinkRepo(win: MainWindow, app: App) =
     let repo = githubRepoFromUpdateInfo(readUpdateInfo(status.installed.get.path))
     if repo.isSome and not isOwnRepo(repo.get): address = "https://github.com/" & repo.get
   let dlg = newLinkAppForm()
+  dlg.icon = win.icon
   gLinkButtons = dlg.setup(app, address, win.appTheme)
   gLinkForm = dlg
   dlg.onLookUp = proc(address: string) =

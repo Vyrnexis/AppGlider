@@ -822,6 +822,10 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
     if win.lib != nil: win.lib.iconPath(app) else: ""
   if lib != nil and lib.defaultIcon.len > 0 and fileExists(lib.defaultIcon):
     try:
+      # Set here, as desktops do not reliably find it through the menu entry for dialogs.
+      win.icon = loadImageScaled(parentDir(lib.defaultIcon) / "appglider-taskbar.png", 128)
+    except CatchableError: discard
+    try:
       win.sidebar.brandIcon = loadImageScaled(lib.defaultIcon, 52)
       let lightIcon = parentDir(lib.defaultIcon) / "appglider-light.png"
       if fileExists(lightIcon):
