@@ -100,6 +100,23 @@ proc forget(lib: Library, appId: string, records: var OrderedTable[string, Insta
   if not exists(stale.path):
     discard lib.shortcuts.removeDanglingShortcuts([stale.path])
 
+proc discardSettings*(lib: Library, appId: string) =
+  ## Forgets the choices and icon kept for an app that has left the library. Called with
+  ## the lock held.
+  # An orphan preference is harmless: adding this repository resets it.
+  try: lib.saveReleasePreference(appId, false)
+  except OSError, IOError: discard
+  try: lib.saveBuildVariant(appId, "")
+  except OSError, IOError: discard
+  try: lib.saveUpdateHold(appId, false)
+  except OSError, IOError: discard
+  try: lib.saveLaunchOptions(appId, LaunchOptions())
+  except OSError, IOError, ValueError: discard
+  try:
+    if not isLink(lib.dataDir / "icons"):
+      removeFile(lib.dataDir / "icons" / (appId & ".png"))
+  except OSError: discard
+
 proc removeRepository*(lib: Library, appId: string) =
   libLocked(lib):
     let known = lib.apps
@@ -115,19 +132,7 @@ proc removeRepository*(lib: Library, appId: string) =
       # installed and there is nothing to uninstall: forget the record.
       lib.forget(appId, records)
     lib.saveRepositories(known.filterIt(it.id != appId))
-    # An orphan preference is harmless: adding this repository resets it.
-    try: lib.saveReleasePreference(appId, false)
-    except OSError, IOError: discard
-    try: lib.saveBuildVariant(appId, "")
-    except OSError, IOError: discard
-    try: lib.saveUpdateHold(appId, false)
-    except OSError, IOError: discard
-    try: lib.saveLaunchOptions(appId, LaunchOptions())
-    except OSError, IOError, ValueError: discard
-    try:
-      if not isLink(lib.dataDir / "icons"):
-        removeFile(lib.dataDir / "icons" / (appId & ".png"))
-    except OSError: discard
+    lib.discardSettings(appId)
 
 proc discardManualFiles*(lib: Library, app: App, stale: Installed) =
   ## Removes what is left of an app added from a file, once nothing points at it.

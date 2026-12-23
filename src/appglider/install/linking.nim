@@ -8,7 +8,7 @@
 import std/[json, options, os, strutils, tables]
 import ../core/[cancel, catalog]
 import ../github/[assets, http, releaseinfo, versions]
-import ./[library, librarycore, records]
+import ./[library, librarycatalog, librarycore, records]
 
 type
   FileMatch* = enum
@@ -25,6 +25,7 @@ type
     match*: FileMatch
     version*: string  ## the installed version; the matching release's when there is one
     prerelease*: bool  ## the installed file is a published preview
+    replaces*: Option[App]  ## an entry for the same repository that linking takes away
     stamp: Stamp
 
 proc known(lib: Library, target: App): Option[App] =
@@ -33,12 +34,15 @@ proc known(lib: Library, target: App): Option[App] =
     if app.id != target.id and not app.manual and cmpIgnoreCase(app.repo, target.repo) == 0:
       return some(app)
 
-proc checkTarget(lib: Library, target: App) =
+proc checkTarget(lib: Library, target: App): Option[App] =
+  ## Refuses a repository that cannot be linked to. An app that already follows it but has
+  ## nothing installed, such as one from a catalog, is returned: linking replaces it.
   if isOwnRepo(target.repo): raise newException(ValueError, OwnRepoNote)
-  let other = lib.known(target)
-  if other.isSome:
+  result = lib.known(target)
+  if result.isSome and result.get.id in lib.records:
     raise newException(ValueError,
-      target.repo & " is already in your library as " & other.get.name & ".")
+      "You already have " & result.get.name & " installed from this project. To link this " &
+      "app instead, uninstall that copy and remove it from your library first.")
 
 proc publishedAs(entries: openArray[JsonNode], digest: string
                 ): Option[tuple[version: string, prerelease: bool]] =
@@ -79,7 +83,7 @@ proc inspectLink*(lib: Library, app: App, address: string,
   ## sentence for the user when the app cannot be linked to it. Changes nothing in the
   ## library. Blocking: runs on a worker.
   var target = customApp(address, some(app.name), appId = some(app.id))
-  lib.checkTarget(target)
+  var replaces = lib.checkTarget(target)
   let saved = lib.records
   if not app.manual or app.id notin saved or not saved[app.id].managed or
       not fileExists(saved[app.id].path):
@@ -89,7 +93,7 @@ proc inspectLink*(lib: Library, app: App, address: string,
     info = lib.discoverReleases(target, cancel, force = true)
   except RepositoryMoved as moved:
     target = customApp(moved.newRepo, some(app.name), appId = some(app.id))
-    lib.checkTarget(target)
+    replaces = lib.checkTarget(target)
     info = lib.discoverReleases(target, cancel, force = true)
   var latest = info.choice(false)
   if latest.isNone:  # only previews are published, so that is the channel to follow
@@ -101,7 +105,7 @@ proc inspectLink*(lib: Library, app: App, address: string,
     raise newException(ValueError, latest.get.error)
   let installed = saved[app.id]
   result = LinkFinding(app: app, target: target, installed: installed, latest: latest.get,
-                       version: installed.version.get(""))
+                       version: installed.version.get(""), replaces: replaces)
   result.installed.raw = nil  # crosses threads, and a JsonNode must not be shared
   checkCancel(cancel)
   let hashed = hashFile(installed.path)
@@ -129,7 +133,10 @@ proc linkApp*(lib: Library, finding: LinkFinding, refreshDatabase = true): App =
         not sameRecord(saved[target.id], finding.installed) or
         currentStamp(finding.installed.path) != some(finding.stamp):
       raise newException(ValueError, "The library changed in the meantime. Look it up again.")
-    lib.checkTarget(target)
+    let other = lib.checkTarget(target)
+    if other.isSome and (finding.replaces.isNone or finding.replaces.get.id != other.get.id):
+      # Added since the lookup, so the user has not agreed to lose it.
+      raise newException(ValueError, "The library changed in the meantime. Look it up again.")
     target = customApp(target.repo, some(current.get.name), target.includePrereleases,
                        appId = some(target.id))
     let before = saved[target.id]
@@ -142,7 +149,9 @@ proc linkApp*(lib: Library, finding: LinkFinding, refreshDatabase = true): App =
       let kept = before.previousVersion.get(extractFilename(parentDir(before.previous)))
       if not isVersion(kept): saved[target.id].previousVersion = some(UnknownVersion)
     var renewed: seq[App]
-    for app in apps: renewed.add(if app.id == target.id: target else: app)
+    for app in apps:
+      if other.isNone or app.id != other.get.id:
+        renewed.add(if app.id == target.id: target else: app)
     proc savePreferences(app: App) =
       lib.saveReleasePreference(app.id, app.includePrereleases)
       lib.saveBuildVariant(app.id, app.buildVariant)
@@ -160,6 +169,7 @@ proc linkApp*(lib: Library, finding: LinkFinding, refreshDatabase = true): App =
         savePreferences(current.get)
       except CatchableError: discard
       raise failure
+    if other.isSome: lib.discardSettings(other.get.id)
     try:
       discard lib.writeMenuEntry(target, before.path)
     except OSError, IOError, ValueError: discard  # the old entry still works

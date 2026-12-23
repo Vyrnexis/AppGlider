@@ -44,7 +44,7 @@ If the app is also published on GitHub, you can link it to its project there, wi
 
 AppGlider tells you whether your file is one of the versions published there. If it is not, for example because it came from the app's own website, you can still link it: your file stays until you update, and is then kept for **Roll back**.
 
-From then on the app gets updates like any other. It keeps its name, icon, menu entry, pin and launch options. The link row shows only while the app's file is in place. Linking is refused when the project is already in your library, has no AppImage AppGlider can use, or has only versions older than yours.
+From then on the app gets updates like any other. It keeps its name, icon, menu entry, pin and launch options. The link row shows only while the app's file is in place. If the project is also in your library but not installed, for example from a catalog, AppGlider tells you, and linking removes that second entry. Linking is refused when you already installed a copy from that project, or when the project has no AppImage AppGlider can use or only versions older than yours.
 
 ## Installing and launching
 

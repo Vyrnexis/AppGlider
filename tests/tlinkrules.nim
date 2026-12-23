@@ -45,6 +45,13 @@ suite "link dialog":
       check state.tone == ltWarn and state.canLink
       check "kept for Roll back" in state.text
 
+  test "an entry that linking takes away is named":
+    check replaceText(finding) == ""
+    var other = finding
+    other.replaces = some(customApp("maker/sketchpad", "Sketchpad"))
+    check "Sketchpad is also in your library" in replaceText(other)
+    check "removes that entry" in replaceText(other)
+
   test "the details name the project, both versions and the download":
     check finding.details == @[("Project", "maker/sketchpad"), ("Your file", "v1.1.0"),
       ("Latest release", "v1.3.0 · 19 Dec 2026"), ("Download", "sketchpad-1.3.0.AppImage")]

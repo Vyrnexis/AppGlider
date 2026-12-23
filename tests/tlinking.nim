@@ -144,14 +144,12 @@ suite "linking an app added from a file":
       discard lib.inspectLink(app, "https://example.com/app")
     raisesWith(ValueError, ""):
       discard lib.inspectLink(app, "Vyrnexis/AppGlider")
-    lib.addRepository(customApp(repo, "Sketchpad"))
-    raisesWith(ValueError, "already in your library as Sketchpad"):
-      discard lib.inspectLink(app, repo)
     fake.route("api.github.com/repos/maker/empty/releases/latest",
                reply(200, $(%*{"tag_name": "v1.0.0", "prerelease": false, "assets": []})))
     fake.route("api.github.com/repos/maker/empty/releases", reply(200, "[]"))
     raisesWith(ValueError, ""):
       discard lib.inspectLink(app, "maker/empty")
+    lib.addRepository(customApp(repo, "Sketchpad"))
     raisesWith(ValueError, "added from a file"):
       discard lib.inspectLink(lib.apps[1], "maker/other")
 
@@ -167,8 +165,55 @@ suite "linking an app added from a file":
     # The repository was added in the meantime.
     let fresh = lib.inspectLink(app, repo)
     lib.addRepository(customApp(repo, "Sketchpad"))
-    raisesWith(ValueError, "already in your library"):
+    let added = files()
+    raisesWith(ValueError, "Look it up again"):  # nobody agreed to lose the new entry
       discard lib.linkApp(fresh)
+    check files() == added
+
+  test "an entry for the project with nothing installed is replaced":
+    let app = add("1.0.0")
+    discard publish("1.3.0", "new")
+    let entry = customApp(repo, "Sketchpad")
+    lib.addRepository(entry)
+    lib.addRepository(customApp("maker/other", "Other"))
+    lib.setLaunchOptions(entry.id, LaunchOptions(arguments: @["--dark"]))
+    let before = files()
+    let found = lib.inspectLink(app, repo)
+    check found.replaces.get.id == entry.id
+    check files() == before  # looking changes nothing
+    lib.failWith("linking", "disk full")
+    raisesWith(OSError, "disk full"):
+      discard lib.linkApp(found)
+    lib.testHook = nil
+    check files() == before
+    let linked = lib.linkApp(found)
+    check lib.apps.mapIt(it.name) == @["My Sketchpad", "Other"]
+    check linked.repo == repo
+    check lib.launchOptions(entry.id).arguments.len == 0
+    check fileExists(record(app).path)
+
+  test "an entry that was removed since the lookup does not stop the link":
+    let app = add("1.0.0")
+    discard publish("1.3.0", "new")
+    let entry = customApp(repo, "Sketchpad")
+    lib.addRepository(entry)
+    let found = lib.inspectLink(app, repo)
+    lib.removeRepository(entry.id)
+    check not lib.linkApp(found).manual
+
+  test "an installed copy from the project is never replaced":
+    let app = add("1.0.0")
+    let release = publish("1.3.0", "new")
+    let entry = customApp(repo, "Sketchpad")
+    lib.addRepository(entry)
+    let found = lib.inspectLink(app, repo)
+    discard lib.install(entry, release, nil, noProgress)  # after the lookup
+    let before = files()
+    raisesWith(ValueError, "already have Sketchpad installed"):
+      discard lib.linkApp(found)
+    raisesWith(ValueError, "already have Sketchpad installed"):
+      discard lib.inspectLink(app, repo)
+    check files() == before
 
   test "a failed save leaves a working manual app":
     let app = add("1.0.0")

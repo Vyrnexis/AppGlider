@@ -59,6 +59,12 @@ proc matchText*(finding: LinkFinding): string =
     "⚠ AppGlider couldn't compare your file with the releases. Check that this is the right " &
       "project. If you update, your current file is kept for Roll back."
 
+proc replaceText*(finding: LinkFinding): string =
+  ## What linking takes away; empty when nothing.
+  if finding.replaces.isNone: return ""
+  finding.replaces.get.name & " is also in your library from GitHub, but not installed. " &
+    "Linking this app removes that entry."
+
 proc found*(state: var LinkState, finding: LinkFinding) =
   state.busy = false
   state.finding = some(finding)

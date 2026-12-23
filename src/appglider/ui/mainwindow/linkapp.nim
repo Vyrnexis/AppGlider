@@ -26,6 +26,10 @@ form LinkAppForm:
     autoSize = false
     wordWrap = true
     layout = vaTop
+  Label replaceLbl:
+    autoSize = false
+    wordWrap = true
+    layout = vaTop
 
 var gLinkForm: LinkAppForm  ## the open dialog, for the worker's result; nil when closed
 
@@ -63,11 +67,20 @@ proc arrange(dlg: LinkAppForm, buttons: LinkButtons) =
     of ltOk: at.ok
     of ltWarn: at.warn
     of ltError: at.danger
-  var textH = 20'f32
-  if dlg.canMeasure:
-    textH = max(textH, ceil(dlg.statusLbl.measure(state.text, dlg.statusLbl.font, innerW).h))
-  dlg.statusLbl.setBounds(LinkPad, y, innerW, textH)
-  y += textH + 18
+  proc place(label: Label) =
+    var textH = 20'f32
+    if dlg.canMeasure:
+      textH = max(textH, ceil(label.measure(label.caption, label.font, innerW).h))
+    label.setBounds(LinkPad, y, innerW, textH)
+    y += textH
+  place(dlg.statusLbl)
+  dlg.replaceLbl.caption =
+    if state.finding.isSome: replaceText(state.finding.get) else: ""
+  dlg.replaceLbl.visible = dlg.replaceLbl.caption.len > 0
+  if dlg.replaceLbl.visible:
+    y += 8
+    place(dlg.replaceLbl)
+  y += 18
   let found = state.canLink
   buttons.lookUp.enabled = state.canLookUp
   buttons.lookUp.variant = if found: bvNormal else: bvAccent
@@ -87,6 +100,7 @@ proc arrange(dlg: LinkAppForm, buttons: LinkButtons) =
 proc setup(dlg: LinkAppForm, app: App, address: string, at: AppTheme): LinkButtons =
   dlg.caption = "Link " & app.name & " to GitHub"
   dlg.at = at
+  dlg.replaceLbl.fontColor = at.text
   dlg.state = initLinkState(address)
   dlg.addressLbl.font = font(DefaultFamily, 13'f32, {fsBold})
   dlg.addressEdit.text = address
@@ -178,6 +192,7 @@ proc promptLinkRepo(win: MainWindow, app: App) =
     let linked = win.lib.linkApp(finding.get, refreshDatabase = false)
     win.startDesktopDbRefresh()
     win.trayAppsKey.setLen(0)
+    if finding.get.replaces.isSome: win.unpin(finding.get.replaces.get.id)
     win.statusMap.del(app.id)  # the lookup saved the releases under this id
     win.loadFromLibrary()
     win.syncOpenAppPage()
