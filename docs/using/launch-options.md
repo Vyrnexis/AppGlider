@@ -17,7 +17,7 @@ They are used by **Launch** and by the app's menu entry. The app's extra menu ac
 
 Some AppImages are terminal programs, such as a text editor that runs in a terminal. When an app says so in its own menu details, **Launch** opens it the way your app menu would, in the terminal your desktop is set to use, with your arguments and variables. Its output then shows in that terminal rather than in AppGlider's log.
 
-If AppGlider cannot read what you typed, it does not save it; the line above the list on the Library page says why. The options are kept when you uninstall the app, and go when you remove it from your library.
+If AppGlider cannot read what you typed, it does not save it; the message bar at the bottom of the window says why. The options are kept when you uninstall the app, and go when you remove it from your library.
 
 > [!NOTE]
 > Launch options are never included when you [export a catalog](../catalogs.md#export-your-list), because a variable can hold a password.

@@ -104,10 +104,17 @@ Click an app's row to open its page. **‹ Library** (or **‹ Updates**) at the
 | Key | What it does |
 | --- | --- |
 | **Tab** / **Shift+Tab** | Move to the next or previous control |
-| **↑** / **↓** | In the list of apps, pick a row; in the sidebar or Settings, move between pages or sections |
+| **↑** / **↓** | In the list of apps, pick a row; in the sidebar or Settings, move between pages or sections. **↓** after **Settings** reaches the GitHub status; press **Enter** to open it |
 | **←** / **→** | On **All / Installed**, switch the filter |
+| **←** / **→** | On the AppGlider update banner, move between its buttons |
 | **Enter** or **Space** | Press the focused button, banner or link; in the list, press the picked row's main button |
 | **Shift+F10** | Open the picked row's **⋯** menu |
 | **Ctrl+F** | Focus the search box in Library |
 | **F5** or **Ctrl+R** | Check for updates (or check the open app on an app's page) |
 | **Esc** | Return from an app's page, clear search, dismiss a focused banner, or answer **Cancel** in a dialog |
+
+## Size and screen readers
+
+If the interface is too small or too large, start AppGlider with `APPGLIDER_SCALE` set to a number from `0.5` to `3`, for example `APPGLIDER_SCALE=1.25`.
+
+AppGlider works with screen readers such as Orca. To turn that off, start it with `NO_AT_BRIDGE=1`.

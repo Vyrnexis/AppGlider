@@ -31,8 +31,8 @@ Rules that keep the layers apart:
 - Nothing under `core/`, `github/` or `install/` imports nimvcl, so the command line and most
   tests build without it. (`github/icons` uses SDL3_image to decode images, without a display.)
 - What the window decides, as opposed to what it draws, lives in modules with no SDL or nimvcl
-  import (`ui/appstatus`, `ui/viewlogic`, `ui/actionrules`, `ui/checkrules`, `ui/selfrules`,
-  `ui/pagedetails`, `ui/notices`, `ui/tokens`, `ui/mainwindow/settingshelpers`), so it can be
+  import (`ui/appstatus`, `ui/viewlogic`, `ui/actionrules`, `ui/addrules`, `ui/checkrules`,
+  `ui/launchrules`, `ui/linkrules`, `ui/selfrules`, `ui/pagedetails`, `ui/notices`, `ui/tokens`, `ui/mainwindow/settingshelpers`), so it can be
   tested headless.
 - Every child process is started through `install/subprocess`.
 - Release notes from GitHub reach the screen only through `ui/notes`.

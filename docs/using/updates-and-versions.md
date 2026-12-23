@@ -40,7 +40,7 @@ Projects often publish test versions ("beta", "preview") before the finished one
 
 ## Choosing a build
 
-Some projects publish several files for the same version, for example one for Ubuntu 22.04 and one for 24.04. When AppGlider cannot tell which one you need, it asks you to choose when you install the app. Pick the one that suits your system, following the project's own advice. AppGlider remembers your choice for later updates. To start the choice over, uninstall the app, remove it from your library and add it again.
+Some projects publish several files for the same version, for example one for Ubuntu 22.04 and one for 24.04. When AppGlider cannot tell which one you need, it asks you to choose when you install the app. Pick the one that suits your system, following the project's own advice. AppGlider remembers your choice for later updates. To choose a different one, use **Change build** under **Manage** on the app's page.
 
 If the project later renames its files so AppGlider can no longer tell which one you meant, the row shows **Choose build**. Your installed copy keeps working, and nothing changes until you choose.
 

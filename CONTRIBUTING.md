@@ -45,7 +45,7 @@ mean an idea is approved, so an issue is still the place to start.
 ## Add an app to the community catalog
 
 [`docs/catalogs/community.toml`](docs/catalogs/community.toml) is a shared list of apps that
-anyone can import from **Settings → Catalogs → Import from an address**. You can add an app
+anyone can import from **Settings → Catalogs → Import from link…**. You can add an app
 with a pull request. It qualifies when:
 
 - it is open source or freely available,

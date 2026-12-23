@@ -55,8 +55,8 @@ How AppGlider looks for new versions, decides which release and which file to of
 
 - GitHub's own flags decide whether a release is stable or a preview. Draft releases are
   excluded, and tags AppGlider cannot read as versions are ignored.
-- **Stable and prerelease versions** picks the highest supported version among up to 100
-  recent releases, plus GitHub's designated latest stable release. For example
+- **Stable and prerelease versions** picks the highest supported version among the 20
+  newest releases (fewer for a repository [with very long listings](github-requests.md)), plus GitHub's designated latest stable release. For example
   `1.3.0-beta.10` follows `1.3.0-beta.2`, and `1.3.0` follows both, so a final release
   replaces a beta once it is newer.
 - Turning previews off keeps an installed preview launchable and waits for a newer stable
@@ -67,8 +67,10 @@ How AppGlider looks for new versions, decides which release and which file to of
   `release-1.2.3` and `app/v1.2.3` also work. The original tag is kept in download URLs;
   only its numeric version is used for comparing. A missing patch number counts as zero
   (`0.6` equals `0.6.0`), and numbers are compared as numbers.
-- If the newest eligible version has no compatible AppImage or checksum, AppGlider says so
-  instead of quietly choosing an older download. A project that publishes only previews
+- If the newest eligible version has no AppImage that fits your computer, AppGlider offers the
+  newest earlier release that has one and says which version it skipped. When it reads
+  GitHub's public pages instead of the API, it looks through at most five releases for this.
+  A missing checksum is reported and never passed over. A project that publishes only previews
   must have previews enabled before it can be added.
 
 ## Which file is downloaded
@@ -86,8 +88,7 @@ How AppGlider looks for new versions, decides which release and which file to of
   not settle it, a **Build variant** choice appears (for example Bambu Studio's Ubuntu
   22.04 or 24.04 builds). The choice is remembered separately from the stable/preview
   choice and follows that build across releases, ignoring version numbers and build dates.
-  2.0 asks only when a choice is needed; it has no control for changing a choice that still
-  matches.
+  To choose again, use **Change build** under **Manage** on the app's page.
 - AppGlider does not detect which distribution a build suits. Follow the project's own
   guidance.
 - If a saved variant disappears or becomes ambiguous, the installed row shows **Choose

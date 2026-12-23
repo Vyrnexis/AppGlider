@@ -28,7 +28,7 @@ Loose AppImages, logs, local `.env` files and editor temporary files are also ig
 
 You need, on a Linux desktop:
 
-- [Nim](https://nim-lang.org/) 2.2 or newer with nimble (CI uses 2.4.0) and a C compiler;
+- [Nim](https://nim-lang.org/) 2.4 or newer with nimble (CI uses 2.4.0) and a C compiler;
 - the SDL3, SDL3_ttf and SDL3_image libraries and OpenSSL 3. D-Bus (`libdbus-1`) is used for
   the tray and notifications when present, and `squashfs-tools` for reading AppImages added
   from a file;
@@ -142,9 +142,8 @@ Ubuntu 22.04, which sets the oldest supported glibc. User settings and installed
 never included. Keep [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) current when
 dependencies change.
 
-`packaging/io.github.vyrnexis.AppGlider.appdata.xml` is the AppStream metadata (description,
-release list and screenshot URLs) that software catalogs and AppStream tools read. Its
-screenshots point at files in `docs/previews/`. Add each new version at the top of its
+`packaging/io.github.vyrnexis.AppGlider.appdata.xml` is the AppStream metadata (description
+and release list) that software catalogs and AppStream tools read. Add each new version at the top of its
 `<releases>` list; the build stops if the newest entry does not match the project version.
 Check it with `appstreamcli validate packaging/io.github.vyrnexis.AppGlider.appdata.xml`.
 
@@ -219,8 +218,8 @@ or tracking. `_headers` sets a strict Content Security Policy, so keep scripts a
 their files: no inline `style` attributes or event handlers. The only outside request is
 `site.js` asking GitHub's API for the latest release.
 
-- **Version:** `data-version` on `<body>` is the only hard-coded version, a fallback until
-  `site.js` reads the latest release; update it when you release. Download buttons always
+- **Version:** `softwareVersion` in the structured data of `index.html` is the only hard-coded
+  version; update it when you release. `site.js` reads the latest release for the rest. Download buttons always
   fall back to the latest-release page, never a guessed file name.
 - **Screenshots:** `site/assets/appglider-*.png` are copies of `docs/previews/`. The share
   image `appglider-social.png` (1200×630) shows the Library screenshot, so redraw it when

@@ -202,7 +202,8 @@ release channel, hold, build, What's new or Versions.
 If the library contains an entry for an app that is not in your repository list (a removed
 repository, or apps installed before you imported the example catalog), the entry is kept
 untouched, and adding the repository again or importing the catalog usually matches it up.
-2.0 has no screen for reviewing or forgetting such entries; 1.x did. Files on disk are never
+**Review 1 unrecognised entry…** (or **entries…**) then appears on the Library page; it lists
+them and lets you choose which to forget. Files on disk are never
 deleted. Unreadable or malformed library files are preserved and reported.
 
 A managed entry whose AppImage is no longer a file (moved or deleted outside AppGlider) is

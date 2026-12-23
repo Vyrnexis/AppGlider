@@ -4,22 +4,23 @@ A catalog is a plain text file that lists apps. Use it to add many apps at once,
 
 ## Where to find it
 
-Open **Settings**, then **Catalogs**. There are four things you can do there.
+Open **Settings**, then **Catalogs**. There are five things you can do there.
 
 ![The Settings page. A list on the left has General, Updates, Catalogs, Storage and About.](previews/appglider-settings.png)
 
-- **Example catalog** adds the built-in list of the ArtCraft apps and SolidCraft. The same file is [`artcraft.toml`](catalogs/artcraft.toml), also attached to each release.
-- **Import catalog…** adds the apps from a catalog file on your computer.
-- **Import from an address** adds the apps from a catalog file on GitHub.
+- **Add example** adds the built-in list of the ArtCraft apps and SolidCraft. The same file is [`artcraft.toml`](catalogs/artcraft.toml), also attached to each release.
+- **Import file…** adds the apps from a catalog file on your computer.
+- **Import from link…** adds the apps from a catalog file on GitHub.
 - **Export catalog…** saves your own list to a file.
+- **Fetch icons** looks on GitHub for icons for apps that still have the default one.
 
 ## Import from a file
 
-Choose **Import catalog…** and pick a catalog file. AppGlider first shows what it would add, and adds nothing until you confirm. If everything in the file is already in your list, the preview just has a **Close** button. The result is shown under the buttons as well as in the footer.
+Choose **Import file…** and pick a catalog file. AppGlider first shows what it would add, and adds nothing until you answer **Yes**. If everything in the file is already in your list, it says so and asks nothing. The result is shown under the buttons as well as in the message bar at the bottom of the window.
 
-## Import from an address
+## Import from a link
 
-Paste a link to the file's page on github.com, such as the one below, or its raw link, and press **Import**. You see the preview first, just as with a file.
+Choose **Import from link…**, paste a link to the file's page on github.com, such as the one below, or its raw link, and press **Import**. You see the preview first, just as with a file.
 
 ```text
 github.com/owner/repo/blob/main/apps.toml
@@ -30,7 +31,7 @@ github.com/owner/repo/blob/main/apps.toml
 
 ## The community catalog
 
-The community catalog is a shared list that anyone can add an app to by pull request. To use it, paste this address into **Import from an address**:
+The community catalog is a shared list that anyone can add an app to by pull request. To use it, choose **Import from link…** and paste this address:
 
 ```text
 https://github.com/Vyrnexis/AppGlider/blob/main/docs/catalogs/community.toml

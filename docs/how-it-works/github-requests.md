@@ -14,7 +14,7 @@ AppGlider makes these requests with its own small HTTP client, over https only a
 release files from. See [Security](security.md#network-access).
 
 - A full API check takes two metadata requests per repository (the latest stable release
-  and a listing of recent releases). Checksums can need more. Cheap checks (above) avoid
+  and a listing of recent releases). Checksums can need more. [Cheap checks](release-checks.md) avoid
   these for apps that have not changed.
 - The listing asks for the newest 20 releases. A repository that attaches many files to
   every release (VSCodium has 180) makes that answer larger than AppGlider reads (4 MB), so
