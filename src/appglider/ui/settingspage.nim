@@ -1,4 +1,4 @@
-## AppGlider Settings page (Phase 3).
+## AppGlider Settings page.
 ## Left secondary navigation (General, Updates, Catalogs, Storage, About) paired
 ## with immediate-apply setting panels and a custom-painted Space Used chart.
 
@@ -6,7 +6,7 @@ import std/[algorithm, math, options, strutils]
 import nimvcl
 import ../version
 import ../core/preferences
-import ./[drawhelpers, theme, tokens]
+import ./[drawhelpers, hotspots, metrics, theme, tokens]
 import ./mainwindow/settingshelpers
 
 export settingshelpers.SpaceEntry, settingshelpers.CommandKind, settingshelpers.CommandResult
@@ -17,7 +17,6 @@ const
   ColumnGap = 16'f32
   PanelGap = 16'f32
   CardPad = 18'f32
-  CardRadius = 10'f32
   NavItemRadius = 8'f32
   NavItemH = 36'f32
   NavItemGap = 4'f32
@@ -84,10 +83,10 @@ type
     borderCol: Color
     dividerYs: seq[float32]
 
-  SettingsNavList* = ref object of Control
+  SettingsNavList* = ref object of HotspotControl
+    ## Its spots are the sections.
     appTheme: AppTheme
     activeIdx: int
-    hotIdx: int
     onSelect: proc (idx: int)
 
   SpaceUsedPanel* = ref object of Control
@@ -237,37 +236,15 @@ proc selectSection*(n: SettingsNavList, idx: int) =
   if idx in 0 ..< SectionNames.len and n.onSelect != nil:
     n.onSelect(idx)
 
-proc hitNav(n: SettingsNavList, x, y: float32): int =
+method spotAt*(n: SettingsNavList, x, y: float32): int =
   let pt = pointF(x, y)
   for i in 0 ..< SectionNames.len:
-    if n.navRect(i).contains(pt):
-      return i
-  -1
+    if n.navRect(i).contains(pt): return i
+  NoSpot
+
+method pressSpot*(n: SettingsNavList, spot: int) = n.selectSection(spot)
 
 method canFocus*(n: SettingsNavList): bool = n.isVisible and n.isEnabled
-
-method doMouseMove*(n: SettingsNavList, shift: ShiftState, x, y: float32) =
-  let hit = n.hitNav(x, y)
-  if hit != n.hotIdx:
-    n.hotIdx = hit
-    n.cursor = if hit >= 0: crHand else: crDefault
-    n.invalidate()
-  procCall doMouseMove(Control(n), shift, x, y)
-
-method doMouseLeave*(n: SettingsNavList) =
-  if n.hotIdx != -1:
-    n.hotIdx = -1
-    n.cursor = crDefault
-    n.invalidate()
-  procCall doMouseLeave(Control(n))
-
-method doMouseUp*(n: SettingsNavList, button: MouseButton, shift: ShiftState,
-                  x, y: float32) =
-  if button == mbLeft:
-    let hit = n.hitNav(x, y)
-    if hit >= 0 and n.onSelect != nil:
-      n.onSelect(hit)
-  procCall doMouseUp(Control(n), button, shift, x, y)
 
 method doKeyDown*(n: SettingsNavList, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(n), key, shift)
@@ -298,7 +275,7 @@ method paint*(n: SettingsNavList, c: Canvas) =
   for i, label in SectionNames:
     let ir = n.navRect(i)
     let active = i == n.activeIdx
-    let hovered = i == n.hotIdx
+    let hovered = i == n.hotSpot
     if active:
       let fill = blendedBg(at.accentFill.toHex, at.tokens.bg, 0.14)
       c.fillRoundRect(ir, NavItemRadius, fill)
@@ -308,15 +285,14 @@ method paint*(n: SettingsNavList, c: Canvas) =
     c.textRect(label, if active: boldFont else: normalFont,
                rectF(ir.x + 12'f32, ir.y, max(ir.w - 24'f32, 0'f32), ir.h),
                fg, taLeft, vaCenter)
-    if active and n.focused:
-      c.strokeRoundRect(ir, NavItemRadius, at.accentText, 2'f32)
+    if active and n.focusVisible:
+      drawFocusRing(c, ir, n.theme, NavItemRadius)
   procCall paint(Control(n), c)
 
 proc newSettingsNavList(parent: Container): SettingsNavList =
   new result
-  result.initControl(parent)
+  result.initHotspotControl(parent)
   result.tabStop = true
-  result.hotIdx = -1
   result.setBounds(0, 0, NavWidth,
                    float32(SectionNames.len) * (NavItemH + NavItemGap))
   result.placeControl(parent, 0, 0, NavWidth,
@@ -917,6 +893,7 @@ proc newCommandField(v: SettingsPageView, kind: CommandKind,
   v.commands[kind].hintLbl.wordWrap = true
   v.commands[kind].statusLbl.wordWrap = true
   v.commands[kind].edit.placeholder = placeholder
+  v.commands[kind].titleLbl.focusControl = v.commands[kind].edit
   let view = v
   v.commands[kind].edit.onExit = proc (_: Control) =
     view.applyCommand(kind)
@@ -1050,6 +1027,13 @@ proc initSettingsPageView*(v: SettingsPageView, owner: Component = nil) =
             v.folderHintLbl, v.folderErrorLbl, v.folderNoteLbl, v.folderWarningLbl,
             v.moveHintLbl, v.aboutHintLbl, v.aboutTextLbl, v.licenceLbl]:
     l.wordWrap = true
+
+  # A control without a caption is read by its row's title.
+  for (title, control) in {v.themeTitleLbl: Control(v.themeSeg), v.accentTitleLbl: v.accentSeg,
+                           v.trayTitleLbl: v.traySwitch, v.autostartTitleLbl: v.autostartSwitch,
+                           v.notifyTitleLbl: v.notifySwitch, v.intervalTitleLbl: v.intervalBox,
+                           v.folderTitleLbl: v.folderEdit}:
+    title.focusControl = control
 
   # Wire immediate-apply callbacks
   let view = v

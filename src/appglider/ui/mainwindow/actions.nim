@@ -354,7 +354,7 @@ proc startAppInstall*(win: MainWindow, app: App, isUpdate: bool) =
   )
   win.startWork(job)
 
-proc startBuildProbe(win: MainWindow, app: App, isUpdate: bool) =
+proc startBuildProbe(win: MainWindow, app: App, isUpdate: bool, changing = false) =
   if not win.prepareWorkSlot(): return
   win.workingAppId = app.id
   var inp = win.statusMap.getOrDefault(app.id)
@@ -368,6 +368,7 @@ proc startBuildProbe(win: MainWindow, app: App, isUpdate: bool) =
     lib: win.lib,
     app: app,
     isUpdate: isUpdate,
+    changing: changing,
     cancel: win.workCancel,
   )
   win.startWork(job)
@@ -428,6 +429,9 @@ proc openBuildChoicePicker(win: MainWindow, app: App,
     let lbl = variantLabel(pattern)
     let caption = if lbl.len > 0: lbl & " (" & fileName & ")" else: fileName
     win.buildChoiceMenu.addItem(caption, proc(_: MenuItem) =
+      if pattern == targetApp.buildVariant:
+        targetWin.showNotice(targetApp.name & " already uses this build.")
+        return
       try:
         targetWin.lib.setBuildVariant(targetApp.id, pattern)
         targetWin.buildChoicesCache.del(targetApp.id)
@@ -459,6 +463,23 @@ proc pickBuild(win: MainWindow, row: RowItem) =
                               isUpdate = row.installed.isSome)
   else:
     win.startBuildProbe(row.app, isUpdate = row.installed.isSome)
+
+proc changeBuild(win: MainWindow, app: App) =
+  ## Change build: looks up every build the release has. Nothing is installed until one is
+  ## picked.
+  if win.lib == nil or app.manual: return
+  let row = win.findRowById(app.id)
+  if row.isSome:
+    win.startBuildProbe(row.get.app, isUpdate = row.get.installed.isSome, changing = true)
+
+proc offerBuildChange(win: MainWindow, row: RowItem,
+                      choices: seq[tuple[pattern, name: string]]) =
+  ## Change build's answer. An installed app switches at once unless it is held at its version.
+  if choices.len < 2:
+    win.showNotice(row.app.name & " has only one build for this computer.")
+  else:
+    win.openBuildChoicePicker(row.app, choices, isUpdate = true,
+      autoInstall = row.installed.isSome and not row.app.holdUpdates)
 
 proc chooseBuild(win: MainWindow, appId: string) =
   ## Opens the App page and asks which build of the app to use.

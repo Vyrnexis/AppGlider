@@ -23,8 +23,8 @@ Every screen should make the most frequent task the most obvious one.
 ## Layout
 
 One main window. No modal dialogs for browsing or settings; dialogs are kept for
-confirmations, file pickers, choices that block an action (such as choosing a build)
-and failures that need the user to act.
+confirmations, file pickers, choices that block an action (such as choosing a build or
+linking an app to GitHub) and failures that need the user to act.
 
 ```
 ┌──────────────┬─────────────────────────────────────────────┐
@@ -59,17 +59,19 @@ and failures that need the user to act.
   toolbar puts them back in A–Z order after a confirmation). Dragging works in Library with
   All or Installed and no search text, never in Updates; hidden apps keep their places. Pinned
   apps stay on top whatever the order.
-- Results and problems are reported in a notice line above the list, which can be closed.
+- Results and problems are reported in a notice line at the bottom of the window, on
+  every page, which can be closed.
 - **App page**: header (large icon, name, repository as a link to GitHub and description,
   status chips, Launch and the primary action; the Update button always reads "Update", the
   version is in the chip, so Launch never moves; the Preview chip shows only when previews are
   on), then two columns. Left: What's new (release notes of the offered release: the first
   five lines fading out, with Show all notes / Show less to expand them in place, never a
   scroll area inside the page, and a link to the release on GitHub) and Versions (installed,
-  previous copy, latest stable, latest preview, last checked). Right: Preferences (release
+  previous copy, latest stable, latest preview, last checked with Check now). Right: Preferences (release
   channel, hold, pin, icon with Find on GitHub / Choose file… / Reset, and the Arguments and
-  Environment launch options), then Manage, styled as a danger area: Force close while the app
-  is running, then Uninstall while the app is installed, Remove from library once it is not
+  Environment launch options), then Manage, styled as a danger area: Repair shortcut while
+  the app is installed, Change build for a GitHub app, Rename… for a manual app, Force close
+  while the app is running, then Uninstall while the app is installed, Remove from library once it is not
   installed, or only Forget missing copy when the file has gone, never two of them (the file
   and the library entry are separate; the dialogs offer "Also remove from my library"). Roll
   back is not in Manage: it is a link on the Previous copy line of Versions (a manual app,
@@ -79,10 +81,19 @@ and failures that need the user to act.
   installed.
 - **Manual app** (added from a file, no repository): the header names the file it came from
   instead of a repository link and has no update action. There is no What's new or Versions
-  column. Preferences hide release channel, hold and build, and add **Replace with a newer
-  file…**, which keeps the old file as the roll-back copy; with those two columns gone,
-  Preferences take the full width. In Manage, Uninstall (and Forget missing copy) also
+  column. Preferences hide release channel, hold and build, and add **Link to GitHub…** and
+  **Replace with a newer file…**, which keeps the old file as the roll-back copy; with those
+  two columns gone, Preferences take the full width. In Manage, Uninstall (and Forget missing copy) also
   remove a manual app from the library, since it could not be installed again.
+- **Link to GitHub** (a manual app whose file is present): one dialog for the address and
+  the result, so a wrong address is easy to correct. **Look up** is the primary button until
+  something is found, then **Link app** is. The address is filled in when the AppImage names
+  its project. The result shows the user's version, the latest release and its file, and says
+  whether the user's file is one of the published ones (`ok`) or not (`warn`; linking is still
+  allowed). It is refused when the project is already in the library, has no AppImage
+  AppGlider can use, or only has releases older than the installed version. Linking downloads
+  nothing: the app keeps its name, icon, pin and launch options and becomes an ordinary
+  GitHub app.
 - **Add app page**: **Add from GitHub** (address, optional name, Look up app; the result
   offers an icon, Include pre-releases and Add to library), then **Add a file from this
   computer** with a one-line note that AppGlider cannot check such apps for updates and a
@@ -218,14 +229,14 @@ secondary 13 px, hints and chips 12 px. Section headings in panels are 13 px bol
 - Yes/no settings are switches, aligned right in a setting row.
 - Two to four exclusive choices are a segmented control; longer lists are a dropdown.
 - A setting row has a bold label, a one-line hint in `faint` and the control on the right.
-  Hints are one line. Longer explanations belong in the documentation.
+  Hints are one line at the usual window size and wrap when it is narrow. Longer explanations belong in the documentation.
 - There is one primary (accent-filled) button per area: the action people most likely want.
 - Destructive actions use `danger` text and border, sit in a Manage area at the end of the
   page and always confirm.
-- Every interactive control should be reachable by keyboard with a visible focus ring (2 px
-  accent outline). The sidebar, the All and Installed buttons and the banners do not meet
-  this yet, though screen reader names, roles and actions are published via AT-SPI. New
-  controls must not add to the gap.
+- Every interactive control is reachable by keyboard with a visible focus ring (2 px accent
+  outline) and has a name, role and action for screen readers (AT-SPI). A control without a
+  caption of its own is named by its row's label (`focusControl`). A drawn control with
+  several parts is one Tab stop; the arrow keys move between the parts.
 
 ## Words
 

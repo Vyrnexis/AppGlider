@@ -85,13 +85,6 @@ proc makeStage(folder, prefix, suffix: string): string =
   discard posix.close(fd)
   tmpl
 
-proc sameRecord(a, b: Installed): bool =
-  ## Equal in every field the library keeps (not the raw JSON).
-  a.path == b.path and a.version == b.version and a.managed == b.managed and
-    a.previous == b.previous and a.prerelease == b.prerelease and
-    a.previousPrerelease == b.previousPrerelease and a.previousVersion == b.previousVersion and
-    a.retired == b.retired
-
 # --- install -----------------------------------------------------------------------------
 
 proc installChecks(lib: Library, app: App, release: Release
@@ -306,17 +299,24 @@ proc rollback*(lib: Library, app: App, cancel: CancelToken = nil) =
     let restored =
       if old.previousVersion.isSome: old.previousVersion.get
       else: nameOf(parentDir(old.previous))
+    # A folder named by an old bug is no version, and the record has to stay readable.
+    let version = if isVersion(restored): restored else: UnknownVersion
     let retired = old.retired.filterIt(it != old.previous and it != old.path)
     let installed = Installed(
-      path: old.previous, version: if restored.len > 0: some(restored) else: none(string),
+      path: old.previous, version: if restored.len > 0: some(version) else: none(string),
       managed: true, previous: old.path, prerelease: old.previousPrerelease,
       previousPrerelease: old.prerelease,
-      previousVersion: if app.manual: some(old.version.get("")) else: none(string),
+      previousVersion: keptVersion(old, app.manual),
       retired: retired)
     lib.commitActive(app, records, installed, old.path, "the restored version")
     discard lib.retireFiles(app, installed, retired, addr records)
     lib.shortcuts.saveDesktopMetadata(app, read)
-    discard lib.writeMenuEntry(app, old.previous)
+    try:
+      discard lib.writeMenuEntry(app, old.previous)
+    except OSError, IOError, ValueError:
+      raise newException(ValueError,
+        app.name & " was rolled back, but its shortcut could not be saved: " &
+        getCurrentExceptionMsg())
   lib.updateDesktopDatabase(cancel)
 
 # --- uninstall ---------------------------------------------------------------------------

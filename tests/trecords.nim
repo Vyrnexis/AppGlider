@@ -121,14 +121,17 @@ suite "records files":
 
   test "kept previous copy":
     withTempRoot(root):
-      let old = root / "old.AppImage"
+      let old = root / "1.0" / "old.AppImage"  # the folder names the version
+      createDir(parentDir(old))
       writeFile(old, "x")
-      let dest = root / "new.AppImage"
+      let dest = root / "2.0" / "new.AppImage"
       check keptPrevious(none(Installed), dest) == ("", false, none(string))
       let rec = Installed(path: old, version: some("1.0"), prerelease: true)
       check keptPrevious(some(rec), dest) == (old, true, none(string))
       check keptPrevious(some(rec), dest, manual = true) == (old, true, some("1.0"))
       check keptPrevious(some(rec), old) == ("", false, none(string))
+      let legacy = Installed(path: root / "1.0+a+b" / "old.AppImage", version: some("1.0"))
+      check keptVersion(legacy, false) == some("1.0")  # that folder's name is no version
       let gone = Installed(path: root / "gone", previous: "/p", previousPrerelease: true,
                            previousVersion: some("0.5"))
       check keptPrevious(some(gone), dest) == ("/p", true, some("0.5"))

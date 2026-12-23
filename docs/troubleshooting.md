@@ -49,7 +49,7 @@ To add a project, AppGlider needs a published release with a version number it c
 
 ## A project renamed or moved its repository
 
-For an app already on your list, there is nothing to do. When GitHub sends the old address to a new one, AppGlider follows it the next time it checks or installs the app, remembers the new address and says so in a message above the list ("LightCraft Classic moved to emmertex/chromaforge on GitHub; AppGlider now uses the new address."). The app keeps its install, preferences and icon. If you try to add an app by its old address, AppGlider tells you the new one; add it by that.
+For an app already on your list, there is nothing to do. When GitHub sends the old address to a new one, AppGlider follows it the next time it checks or installs the app, remembers the new address and says so in the message bar at the bottom of the window ("LightCraft Classic moved to emmertex/chromaforge on GitHub; AppGlider now uses the new address."). The app keeps its install, preferences and icon. If you try to add an app by its old address, AppGlider tells you the new one; add it by that.
 
 ## There is no tray icon
 
@@ -61,7 +61,7 @@ The line at the bottom of the sidebar, such as **GitHub: 12/60**, shows how much
 
 ## An app you installed is no longer on your list
 
-AppGlider keeps its record of an app it installed even when the app is missing from your list. Add the same GitHub repository again, or import a catalog that includes it, and the install is recognised. Nothing on your disk is deleted. See [Files and folders](how-it-works/files-and-folders.md).
+AppGlider keeps its record of an app it installed even when the app is missing from your list. Add the same GitHub repository again, or import a catalog that includes it, and the install is recognised. If you no longer want the record, press **Review … unrecognised entries…** on the Library page and choose what to forget. Nothing on your disk is deleted. See [Files and folders](how-it-works/files-and-folders.md).
 
 ## On NixOS, no app will start
 

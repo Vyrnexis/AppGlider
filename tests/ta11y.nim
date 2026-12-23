@@ -1,12 +1,12 @@
 ## The accessibility tree of the owner-drawn controls and the main window's AT-SPI wiring.
 ## Headless: the controller never connects to an accessibility bus.
 
-import std/[options, os, sequtils, strutils, unittest]
+import std/[importutils, json, options, os, sequtils, strutils, unittest]
 import nimvcl
 import appglider/core/[catalog, qtini]
 import appglider/install/[launchoptions, library, records]
 import appglider/ui/[a11y, addpage, apppage, appstatus, banners, filterheader, librarylist,
-                     librarywindow, selfrules, settingspage, sidebar, theme, viewlogic]
+                     librarywindow, notes, selfrules, settingspage, sidebar, theme, viewlogic]
 import ./[fakegithub, helpers, libfixture]
 
 putEnv("SDL_VIDEO_DRIVER", getEnv("SDL_VIDEO_DRIVER", "offscreen"))
@@ -427,7 +427,7 @@ suite "settings, app and add page accessibility":
       let page = newAppPageView(form, 0, 0, 900, 640)
       page.applyTheme(testTheme)
       let inputs = StatusInputs(installed: some(installedAt("1.2.0")))
-      page.showApp(rowOf(starter[0], inputs), RichDocument(), false, LaunchOptions(), "",
+      page.showApp(rowOf(starter[0], inputs), RichDocument(), LaunchOptions(), "",
                    inputs = inputs)
       let snap = snapshotOf(form)
       let values = snap.nodes.filterIt(it.control != nil and it.control of VersionValue)
@@ -453,6 +453,195 @@ suite "settings, app and add page accessibility":
       let node = snapshotOf(form, hidden = true).nodeOf(preview)
       check node.role == arImage
       check node.name == "App icon preview"
+
+# ---------------------------------------------------------------- keyboard
+
+suite "keyboard access":
+  proc press(form: Form, key: Key) =
+    Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: form.win.id, key: key))
+
+  test "a row chosen with the arrow keys says what pointing at it does":
+    withForm form:
+      let list = newLibraryList(form, 0, 0, 600, RowHeight * 2 + 2)
+      list.appTheme = testTheme
+      check not list.hasKeyboardHint
+      list.setRows(@[rowOf(starter[0]),
+                     rowOf(starter[1], StatusInputs(installed: some(installedAt("1.2.0"))))],
+                   false, "")
+      form.press(keyTab)
+      form.press(keyDown)
+      check list.focused and list.hasKeyboardHint
+      check "Not installed" in list.clippedHint(pointF(0, 0), true).text
+      form.press(keyDown)
+      let hint = list.clippedHint(pointF(0, 0), true)
+      check "/apps/Demo.AppImage" in hint.text
+      check hint.anchor == list.rowBounds(1)
+      check list.clippedHint(pointF(60, 20), false).text == ""  # over the row's name
+
+  test "links in the notes are reached once shown, and the page follows them":
+    withForm form:
+      let page = newAppPageView(form, 0, 0, 900, 300)
+      page.applyTheme(testTheme)
+      var notes: seq[string]
+      for i in 1 .. 40: notes.add "Change " & $i & ", see [report](https://example.com/" & $i & ")."
+      let markdown = notes.join("\n\n")
+      var release = releaseFor(starter[0], "1.3.0", "x")
+      release.notes = markdown
+      let inputs = StatusInputs(release: some(release))
+      page.showApp(rowOf(starter[0], inputs), markdownToRichDoc(markdown).doc,
+                   LaunchOptions(), "", inputs = inputs)
+      let view = findControl(Control(page), RichView)
+      check view.isVisible
+      check not view.canFocus  # collapsed: most links are not on screen
+      let toggle = findControl(Control(page), FadeOverlay)
+      check toggle.visible
+      for c in Container(view.parent).children:
+        if c.caption.startsWith("Show all notes"): c.onClick(c)
+      check view.canFocus
+      form.press(keyTab)
+      for _ in 0 ..< 12:
+        if not view.focused: form.press(keyTab)
+      check view.focused
+      for _ in 1 ..< 40: form.press(keyDown)
+      check view.scrollY == 0
+      # The last link is in the notes' last line, which the page now shows.
+      let bottom = page.rectInAncestor(view).bottom
+      check bottom > 0 and bottom <= page.height + 24
+      for _ in 1 ..< 40: form.press(keyUp)
+      let top = page.rectInAncestor(view).y
+      check top >= 0 and top < page.height
+
+  test "the sidebar's pages and GitHub status are reached with the arrow keys":
+    withForm form:
+      let side = newSidebarView(form, 0, 0, SidebarWidth, 600)
+      side.appTheme = testTheme
+      var pages: seq[NavPage]
+      var github = 0
+      side.onNavigate = proc(page: NavPage) = pages.add page
+      side.onGithubStatusClick = proc(_: Control) = inc github
+      form.press(keyTab)
+      check side.focused
+      for _ in 1 .. 4: form.press(keyDown)
+      check pages == @[npUpdates, npAddApp, npSettings]
+      check github == 0  # reached, not opened
+      form.press(keyEnter)
+      check github == 1
+      form.press(keyDown)
+      check side.activePage == npLibrary
+      form.press(keyUp)
+      form.press(keyUp)
+      check side.activePage == npSettings
+      side.githubText = ""
+      form.press(keyDown)
+      check side.activePage == npLibrary
+
+  test "the filters and the banners are pressed from the keyboard":
+    withForm form:
+      let head = newFilterHeader(form, 0, 0, 400, 40)
+      let own = newSelfUpdateBanner(form, 0, 50, 800, 48)
+      let updates = newUpdatesBanner(form, 0, 110, 800, 48)
+      let notice = newNoticeBanner(form, 0, 170, 800, 36)
+      own.version = "9.9.9"
+      updates.text = "2 updates ready."
+      notice.message = "Done"
+      head.appTheme = testTheme
+      own.appTheme = testTheme
+      updates.appTheme = testTheme
+      notice.appTheme = testTheme
+      var pressed: seq[string]
+      head.onFilterChange = proc(filter: LibraryFilter) = pressed.add $filter
+      own.onOpenReleases = proc(_: Control) = pressed.add "own"
+      own.onDismiss = proc(_: Control) = pressed.add "own dismiss"
+      updates.onUpdateAll = proc(_: Control) = pressed.add "update"
+      updates.onDismiss = proc(_: Control) = pressed.add "update dismiss"
+      notice.onDismiss = proc(_: Control) = pressed.add "notice dismiss"
+      form.press(keyTab)
+      form.press(keyRight)
+      form.press(keyTab)
+      form.press(keyEnter)
+      form.press(keyRight)
+      form.press(keyEnter)
+      form.press(keyTab)
+      form.press(keyEnter)
+      updates.busy = true
+      form.press(keyEnter)
+      form.press(keyEscape)
+      form.press(keyTab)
+      check notice.focused
+      form.press(keyEnter)
+      check pressed == @["lfInstalled", "own", "own dismiss", "update", "update dismiss",
+                         "notice dismiss"]
+
+  test "controls without a caption are named by their row":
+    withForm form:
+      let settings = newSettingsPageView(form)
+      settings.applyTheme(testTheme)
+      let app = newAppPageView(form, 0, 0, 900, 600)
+      app.applyTheme(testTheme)
+      let inputs = StatusInputs(installed: some(installedAt("1.2.0")))
+      app.showApp(rowOf(starter[0], inputs), RichDocument(), LaunchOptions(), "",
+                  inputs = inputs)
+      let add = newAddPageView(form)
+      let snap = snapshotOf(form, hidden = true)
+      var seen: seq[string]
+      for n in snap.nodes:
+        let c = n.control
+        if c == nil or c.parent of ComboBox: continue  # the drop-down's own, hidden edit
+        if c of ToggleSwitch or c of SegmentedControl or c of ComboBox or c of Edit:
+          if n.name.len == 0: checkpoint $n.role & " in " & $c.parent.type
+          check n.name.len > 0
+          seen.add n.name
+      for name in ["Theme", "Close to tray", "Install folder", "Before install",
+                   "Release channel", "Pin to top", "Environment", "Build variant"]:
+        check name in seen
+
+suite "mouse clicks on drawn parts":
+  proc feed(form: Form, kind: EventKind, at: PointF) =
+    Application.dispatch(PlatformEvent(kind: kind, windowId: form.win.id, x: at.x, y: at.y,
+                                       button: mbLeft, clicks: 1))
+
+  proc middle(r: RectF): PointF = pointF(r.x + r.w / 2, r.y + r.h / 2)
+
+  test "a press that ends on another part does nothing":
+    withForm form:
+      let side = newSidebarView(form, 0, 0, SidebarWidth, 600)
+      side.appTheme = testTheme
+      var pages: seq[NavPage]
+      side.onNavigate = proc(page: NavPage) = pages.add page
+      form.feed(ekMouseDown, side.navItemRect(1).middle)
+      form.feed(ekMouseUp, side.navItemRect(3).middle)
+      check pages.len == 0
+      form.feed(ekMouseDown, side.navItemRect(3).middle)
+      form.feed(ekMouseUp, side.navItemRect(3).middle)
+      check pages == @[npSettings]
+
+  test "a row opens only when pressed and released on it, and a refresh ends a stale drag":
+    withForm form:
+      let list = newLibraryList(form, 0, 0, 600, RowHeight * 3 + 2)
+      list.appTheme = testTheme
+      let rows = starter[0 .. 2].mapIt(rowOf(it))
+      list.setRows(rows, true, "")
+      var opened, moved: seq[string]
+      list.onRowActivate = proc(row: RowItem) = opened.add row.app.id
+      list.onReorder = proc(fromId, toId: string) = moved.add fromId & ">" & toId
+      let name = proc(row: int): PointF = pointF(90, list.rowBounds(row).middle.y)
+      let handle = proc(row: int): PointF = pointF(17, list.rowBounds(row).middle.y)
+      form.feed(ekMouseDown, name(0))
+      form.feed(ekMouseUp, name(1))
+      check opened.len == 0
+      form.feed(ekMouseDown, name(1))
+      form.feed(ekMouseUp, name(1))
+      check opened == @[rows[1].app.id]
+
+      form.feed(ekMouseDown, handle(0))
+      form.feed(ekMouseMove, handle(2))
+      form.feed(ekMouseUp, handle(2))
+      check moved == @[rows[0].app.id & ">" & rows[2].app.id]
+      form.feed(ekMouseDown, handle(0))
+      form.feed(ekMouseMove, handle(2))
+      list.setRows(@[rows[1], rows[0], rows[2]], true, "")
+      form.feed(ekMouseUp, handle(2))
+      check moved.len == 1
 
 # ----------------------------------------------- controller and main window
 
@@ -529,8 +718,77 @@ suite "main window accessibility":
       snap = snapshotOf(win.a11yForms())
       check snap.nodes.anyIt(it.control != nil and it.control of VersionValue)
 
+      # The arrow keys walk the pages without a page taking the keyboard away.
+      check snap.activateNode(snap.items(side).named("Library").id)
+      setFocus(side)
+      for page in [npUpdates, npAddApp, npSettings]:
+        Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: win.win.id, key: keyDown))
+        check side.activePage == page
+        check side.focused
+
       win.stopBackgroundWork()
       win.stopBackgroundWork()
     finally:
       Application.shutdown()
       env.close()
+
+suite "changing the build":
+  template withAppPage(win, env, body: untyped) =
+    ## The window on the first app's page, over a library that asks the fake GitHub.
+    let env = newLibEnv(fake)
+    Application.init()
+    try:
+      Application.theme = toNimvclTheme(testTheme)
+      let win = newMainWindow()
+      let settingsPath = env.root / "settings.conf"
+      win.configureMainWindow(env.lib, loadQtIni(settingsPath), settingsPath, testTheme)
+      win.show()
+      win.showPage("app")
+      Application.processMessages()
+      body
+      win.stopBackgroundWork()
+    finally:
+      Application.shutdown()
+      env.close()
+
+  proc press(root: Control, caption: string) =
+    if root of AppButton and root.caption == caption and root.isVisible:
+      root.onClick(root)
+    elif root of Container:
+      for child in Container(root).children: press(child, caption)
+
+  proc routeBuilds(target: App, names: openArray[string]) =
+    var assets = newJArray()
+    for name in names:
+      let release = releaseNamed(target, "1.3.0", name, name)
+      assets.add releaseJson(release)["assets"][0]
+    fake.route("api.github.com/repos/" & target.repo & "/releases/latest",
+               reply(200, $ %*{"tag_name": "v1.3.0", "prerelease": false, "assets": assets}))
+
+  proc waitForWork(win: MainWindow) =
+    privateAccess(MainWindow)
+    for _ in 0 ..< 200:
+      Application.processMessages()
+      if win.workingAppId.len == 0: return
+      sleep(10)
+
+  test "it lists the builds and installs nothing by itself":
+    withAppPage(win, env):
+      privateAccess(MainWindow)
+      let target = win.allApps[0]
+      routeBuilds(target, ["Photo-ubuntu22.04-1.3.0.AppImage", "Photo-ubuntu24.04-1.3.0.AppImage"])
+      press(win, "Change build")
+      win.waitForWork()
+      check win.buildChoiceMenu != nil and win.buildChoiceMenu.items.count == 2
+      check env.lib.records().len == 0
+      win.buildChoiceMenu.close()
+
+  test "a single build is said, not installed":
+    withAppPage(win, env):
+      privateAccess(MainWindow)
+      routeBuilds(win.allApps[0], ["Photo-1.3.0.AppImage"])
+      press(win, "Change build")
+      win.waitForWork()
+      check win.buildChoiceMenu == nil
+      check "only one build" in win.noticeBanner.message
+      check env.lib.records().len == 0

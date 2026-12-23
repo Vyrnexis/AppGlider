@@ -92,6 +92,7 @@ Click an app's row to open its page. **‹ Library** (or **‹ Updates**) at the
    - **Release channel**: see [Stable versions and previews](updates-and-versions.md#stable-versions-and-previews).
    - **Hold updates** (once the app is installed): see [Holding a version](updates-and-versions.md#holding-a-version).
    - **Pin to top**: keep the app at the top of the list.
+   - **Link to GitHub…** (apps added from a file): see [Get updates from GitHub later](adding-apps.md#get-updates-from-github-later).
    - **Icon**: see [Icons](desktop.md#icons).
    - **Launch options**: **Arguments** and **Environment**, kept with **Save**. See [Launch options](launch-options.md).
 6. **Manage** (in red): **Repair shortcut** for installed apps, **Change build** for GitHub apps, **Rename…** for apps added from a file, **Force close** while the app is running, and **Uninstall**, **Forget missing copy** or **Remove from library** depending on the app's state. An app added from a file also has **Roll back** here, as it has no Versions list. Destructive actions ask first. See [Uninstalling, forgetting and removing](updates-and-versions.md#uninstalling-forgetting-and-removing).
@@ -103,10 +104,17 @@ Click an app's row to open its page. **‹ Library** (or **‹ Updates**) at the
 | Key | What it does |
 | --- | --- |
 | **Tab** / **Shift+Tab** | Move to the next or previous control |
-| **↑** / **↓** | In the list of apps, pick a row; in the sidebar or Settings, move between pages or sections |
+| **↑** / **↓** | In the list of apps, pick a row; in the sidebar or Settings, move between pages or sections. **↓** after **Settings** reaches the GitHub status; press **Enter** to open it |
 | **←** / **→** | On **All / Installed**, switch the filter |
+| **←** / **→** | On the AppGlider update banner, move between its buttons |
 | **Enter** or **Space** | Press the focused button, banner or link; in the list, press the picked row's main button |
 | **Shift+F10** | Open the picked row's **⋯** menu |
 | **Ctrl+F** | Focus the search box in Library |
 | **F5** or **Ctrl+R** | Check for updates (or check the open app on an app's page) |
 | **Esc** | Return from an app's page, clear search, dismiss a focused banner, or answer **Cancel** in a dialog |
+
+## Size and screen readers
+
+If the interface is too small or too large, start AppGlider with `APPGLIDER_SCALE` set to a number from `0.5` to `3`, for example `APPGLIDER_SCALE=1.25`.
+
+AppGlider works with screen readers such as Orca. To turn that off, start it with `NO_AT_BRIDGE=1`.

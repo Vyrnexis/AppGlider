@@ -185,7 +185,15 @@ release channel, hold, build, What's new or Versions.
   are read and written exactly as before, so existing data loads unchanged. (An AppGlider older
   than 0.9.8 refuses a file containing such an entry and preserves it.) `library.json` records
   may carry an optional `previous_version` (a string, `""` for unknown) giving the version of
-  the kept copy when its folder name cannot, which only manual apps use.
+  the kept copy when its folder name cannot, as for apps added from a file, also after they
+  are linked to a repository.
+- **Link to GitHub…** (`install/linking.nim`) turns the entry into a repository entry that keeps
+  the id: `{"repo": "owner/app", "name": "…", "id": "file-…"}`. No file of the app is touched,
+  and neither is the ownership marker: with a `file-` id it never names a repository, so a link
+  cut short leaves a working manual app. The installed file's
+  SHA-256 is compared with the checksums of the published releases, and on a match the release's
+  version is recorded. A version that stays unknown is recorded as `0.0`, so that any release
+  counts as newer. (AppGlider 2.1.1 and older refuse a list with such an entry and preserve it.)
 - **Catalogs.** Export skips these apps (the file is not portable and a catalog has no field
   for it); import is unaffected.
 
@@ -194,7 +202,8 @@ release channel, hold, build, What's new or Versions.
 If the library contains an entry for an app that is not in your repository list (a removed
 repository, or apps installed before you imported the example catalog), the entry is kept
 untouched, and adding the repository again or importing the catalog usually matches it up.
-2.0 has no screen for reviewing or forgetting such entries; 1.x did. Files on disk are never
+**Review 1 unrecognised entry…** (or **entries…**) then appears on the Library page; it lists
+them and lets you choose which to forget. Files on disk are never
 deleted. Unreadable or malformed library files are preserved and reported.
 
 A managed entry whose AppImage is no longer a file (moved or deleted outside AppGlider) is

@@ -253,7 +253,7 @@ suite "binfmt, AppImageLauncher and NixOS":
         check not nixosCannotStart(marker, binfmt)
 
 suite "freeSpace":
-  test "freeSpace, hasFreeSpace, checkFreeSpace and driveFreeSpace":
+  test "freeSpace, hasFreeSpace and driveFreeSpace":
     withTempRoot root:
       check FreeSpaceMargin == 64'i64 * 1024 * 1024
       let avail = freeSpace(root)
@@ -261,13 +261,6 @@ suite "freeSpace":
       check hasFreeSpace(root, 0, margin = 0)
       check not hasFreeSpace(root, 1024, margin = 1'i64 shl 60)
       check not hasFreeSpace(root, 1'i64 shl 60, margin = 0)
-
-      checkFreeSpace(root, 0, margin = 0)
-      try:
-        checkFreeSpace(root, 1'i64 shl 60)
-        fail()
-      except ValueError as err:
-        check "not enough free disk space" in err.msg
 
       let nestedMissing = root / "does" / "not" / "exist"
       let reported = driveFreeSpace(nestedMissing)

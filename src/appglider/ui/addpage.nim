@@ -1,17 +1,16 @@
-## AppGlider Add App page (Phase 3).
+## AppGlider Add App page.
 ## Allows adding an AppImage from a GitHub repository or a local .AppImage file.
 
 import std/[options, os, strutils]
 import nimvcl
 import ../core/catalog
 import ../github/assets
-import ./[addrules, theme, viewlogic]
+import ./[addrules, metrics, theme, viewlogic]
 
 const
   PagePad = 22'f32
   PanelGap = 16'f32
   CardPad = 18'f32
-  CardRadius = 10'f32
   InnerRadius = 8'f32
   FieldGap = 12'f32
   ControlH = 34'f32
@@ -709,6 +708,7 @@ proc initAddPageView*(v: AddPageView, owner: Component = nil) =
 
   v.buildLabel = newLabel(v.githubCard, "Build variant", 0, 0, 200, 18)
   v.buildCombo = newComboBox(v.githubCard, csDropDownList, 0, 0, 300, ControlH)
+  v.buildLabel.focusControl = v.buildCombo
   v.buildHintLbl = newLabel(v.githubCard, BuildHint, 0, 0, 320, 18)
   v.buildHintLbl.wordWrap = true
   v.buildLabel.visible = false
@@ -732,6 +732,7 @@ proc initAddPageView*(v: AddPageView, owner: Component = nil) =
   v.repoChecksumLbl.layout = vaCenter
   v.repoIconPreview = newIconPreviewBox(v.repoPreviewBox)
   v.repoIconCombo = newComboBox(v.repoPreviewBox, csDropDownList, 0, 0, 180, 32)
+  v.repoIconCombo.hint = "App icon"
   v.chooseRepoIconBtn = newButton(v.repoPreviewBox, "Choose icon…", 0, 0, 112, 32)
   v.confirmRepoBtn = newButton(v.repoPreviewBox, AddLabel, 0, 0, 136, BtnH)
   v.confirmInstallBtn = newButton(v.repoPreviewBox, AddInstallLabel, 0, 0, 144, BtnH)

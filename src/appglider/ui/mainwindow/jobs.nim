@@ -22,6 +22,18 @@ type
     request: LookupRequest
     cancel: CancelToken
 
+  LinkJob = object
+    lib: Library
+    app: App
+    address: string
+    gen: int
+    cancel: CancelToken
+
+  LinkResultMsg = object
+    gen: int
+    finding: Option[LinkFinding]
+    error: string  ## why the app cannot be linked; empty when cancelled
+
   RunningScanJob = object
     lib: Library
     apps: seq[App]
@@ -107,6 +119,7 @@ type
     lib: Library
     app: App
     isUpdate: bool
+    changing: bool  ## wkProbeBuild: list every build for Change build, install nothing
     cachedRelease: Option[Release]
     apps: seq[App]
     versions: Table[string, Option[string]]
@@ -128,6 +141,7 @@ type
     appId: string
     appName: string
     isUpdate: bool
+    changing: bool  ## wkProbeBuild: the user asked to change the build
     working: string
     progress: Option[int]
     transferDetail: string

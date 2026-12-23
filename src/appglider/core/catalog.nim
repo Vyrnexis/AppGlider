@@ -129,9 +129,15 @@ func titleCase(text: string): string =
       result.add c
       previousLetter = false
 
+func isManualId*(value: string): bool =
+  ## Whether `value` matches `file-<12 lowercase hex digits>`.
+  value.len == 17 and value.startsWith("file-") and
+    value[5 .. ^1].allIt(it in {'0' .. '9', 'a' .. 'f'})
+
 proc customApp*(repository: string, name: Option[string], includePrereleases = false,
                 buildVariant = "", description = "", appId = none(string)): App =
-  ## An app for a GitHub repository. `appId` keeps the id of a repository that moved.
+  ## An app for a GitHub repository. `appId` keeps the id of a repository that moved, or of
+  ## an app added from a file that was linked to its repository later.
   ## Raises `ValueError` with a sentence for the user when something is invalid.
   if not validBuildVariant(buildVariant):
     raise newException(ValueError, "Invalid AppImage build preference.")
@@ -167,7 +173,7 @@ proc customApp*(repository: string, name: Option[string], includePrereleases = f
       "Use an application name of 1–128 characters, without control characters.")
   if description.len > 0 and not validDescription(description):
     raise newException(ValueError, "Use a description of up to 200 plain characters.")
-  if appId.isSome and not validAppId(appId.get):
+  if appId.isSome and not validAppId(appId.get) and not isManualId(appId.get):
     raise newException(ValueError, "Invalid application id.")
   let repo = owner & "/" & slug
   let id =
@@ -195,11 +201,6 @@ func validFileName*(value: string): bool =
   nameFits(value) and value.runeLen > 9 and value.toLowerAscii.endsWith(".appimage") and
     not value.startsWith(".") and not hasControl(value) and '/' notin value and
     '\\' notin value
-
-func isManualId*(value: string): bool =
-  ## Whether `value` matches `file-<12 lowercase hex digits>`.
-  value.len == 17 and value.startsWith("file-") and
-    value[5 .. ^1].allIt(it in {'0' .. '9', 'a' .. 'f'})
 
 proc manualApp*(name, file: string, appId = none(string)): App =
   ## An app added from a file. Its id is `file-` and 12 random hex digits.

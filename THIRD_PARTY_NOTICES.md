@@ -22,7 +22,7 @@ own licence, the GNU General Public License version 3 or later, is
   Copyright 2022 The Noto Project Authors. SIL Open Font License 1.1
   (`noto-fonts-OFL-1.1.txt`). [Source](https://github.com/notofonts/latin-greek-cyrillic).
 - **SDL3 Nim bindings:** the official [nim-lang/sdl3](https://github.com/nim-lang/sdl3)
-  package, version 1.1 or newer, by `araq` and contributors. Its package file declares the
+  package, version 1.2 or newer, by `araq` and contributors. Its package file declares the
   MIT licence; the project does not publish a separate licence file.
 - **nimcrypto,** version 0.6.0 or newer: Copyright (c) 2018 Eugene Kabanov. MIT licence
   (`nimcrypto-MIT.txt`). [Source](https://github.com/cheatfate/nimcrypto).

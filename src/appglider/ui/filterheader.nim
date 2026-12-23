@@ -2,27 +2,27 @@
 
 import std/math
 import nimvcl
-import ./[appstatus, metrics, theme, viewlogic]
+import ./[appstatus, hotspots, metrics, theme, viewlogic]
 
 type
   FilterChangeEvent* = proc(filter: LibraryFilter)
 
-  FilterHeader* = ref object of Control
+  FilterHeader* = ref object of HotspotControl
+    ## Its spots are the filters.
     appTheme*: AppTheme
     title*: string
     showPills*: bool
     filter*: LibraryFilter
     allCount*: int
     installedCount*: int
-    hotPill: int  # -1 none, 0 All, 1 Installed
     onFilterChange*: FilterChangeEvent
 
 proc initFilterHeader*(h: FilterHeader, owner: Component = nil) =
-  h.initControl(owner)
+  h.initHotspotControl(owner)
+  h.tabStop = true
   h.title = "Library"
   h.showPills = true
   h.filter = lfAll
-  h.hotPill = -1
   h.setBounds(0, 0, 290, 40)
 
 proc newFilterHeader*(parent: Container = nil, left = 0'f32, top = 0'f32,
@@ -53,35 +53,15 @@ proc selectFilter*(h: FilterHeader, filter: LibraryFilter) =
   h.invalidate()
   if h.onFilterChange != nil: h.onFilterChange(filter)
 
-method doMouseMove*(h: FilterHeader, shift: ShiftState, x, y: float32) =
-  var hit = -1
-  if h.showPills:
-    let (_, allR, instR) = h.pillRects()
-    let pt = pointF(x, y)
-    if allR.contains(pt): hit = 0
-    elif instR.contains(pt): hit = 1
-  if hit != h.hotPill:
-    h.hotPill = hit
-    h.cursor = if hit >= 0: crHand else: crDefault
-    h.invalidate()
-  procCall doMouseMove(Control(h), shift, x, y)
+method spotAt*(h: FilterHeader, x, y: float32): int =
+  if not h.showPills: return NoSpot
+  let (_, allR, instR) = h.pillRects()
+  let pt = pointF(x, y)
+  if allR.contains(pt): lfAll.ord
+  elif instR.contains(pt): lfInstalled.ord
+  else: NoSpot
 
-method doMouseLeave*(h: FilterHeader) =
-  if h.hotPill != -1:
-    h.hotPill = -1
-    h.cursor = crDefault
-    h.invalidate()
-  procCall doMouseLeave(Control(h))
-
-method doMouseUp*(h: FilterHeader, button: MouseButton, shift: ShiftState, x, y: float32) =
-  if button == mbLeft and h.showPills:
-    let (_, allR, instR) = h.pillRects()
-    let pt = pointF(x, y)
-    if allR.contains(pt):
-      h.selectFilter(lfAll)
-    elif instR.contains(pt):
-      h.selectFilter(lfInstalled)
-  procCall doMouseUp(Control(h), button, shift, x, y)
+method pressSpot*(h: FilterHeader, spot: int) = h.selectFilter(LibraryFilter(spot))
 
 method paint*(h: FilterHeader, c: Canvas) =
   let at = h.appTheme
@@ -94,14 +74,16 @@ method paint*(h: FilterHeader, c: Canvas) =
     c.strokeRoundRect(track, ButtonRadius, at.line, 1)
     let pillFont = font(DefaultFamily, 13'f32)
     let pillBold = font(DefaultFamily, 13'f32, {fsBold})
-    for (idx, lf, rect, lbl) in [(0, lfAll, allR, allLbl), (1, lfInstalled, instR, instLbl)]:
+    for (lf, rect, lbl) in [(lfAll, allR, allLbl), (lfInstalled, instR, instLbl)]:
       let active = h.filter == lf
       if active:
         c.fillRoundRect(rect, 6'f32, at.raised)
-      elif h.hotPill == idx:
+      elif h.hotSpot == lf.ord:
         c.fillRoundRect(rect, 6'f32, at.surface2)
       c.textRect(lbl, if active: pillBold else: pillFont, rect,
                  if active: at.text else: at.muted, taCenter, vaCenter)
+      if active and h.focusVisible:
+        drawFocusRing(c, rect, h.theme, 6'f32)
 
 method canFocus*(h: FilterHeader): bool = h.isVisible and h.isEnabled and h.showPills
 
@@ -109,8 +91,5 @@ method doKeyDown*(h: FilterHeader, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(h), key, shift)
   if key == Key(0) or not h.showPills: return
   if key in [keyLeft, keyRight, keySpace, keyEnter]:
-    h.filter = if h.filter == lfAll: lfInstalled else: lfAll
-    h.invalidate()
-    if h.onFilterChange != nil:
-      h.onFilterChange(h.filter)
+    h.selectFilter(if h.filter == lfAll: lfInstalled else: lfAll)
     key = Key(0)

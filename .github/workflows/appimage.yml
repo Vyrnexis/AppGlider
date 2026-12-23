@@ -12,7 +12,7 @@ permissions:
 
 env:
   NIM_VERSION: '2.4.0'
-  NIMVCL_REF: '24bf2a960ef7b33ee972ff3768456033b640bbb2'
+  NIMVCL_REF: '14400206312dbd914b3ac5f652129ff6ac2225d8'
   SDL3_VERSION: '3.2.20'
   SDL3_TTF_VERSION: '3.2.2'
   SDL3_IMAGE_VERSION: '3.2.4'
@@ -76,7 +76,15 @@ jobs:
           mkdir -p "$PREFIX" "$WORK"
           cd "$WORK"
 
-          curl -fsSL "https://github.com/libsdl-org/SDL/releases/download/release-${SDL3_VERSION}/SDL3-${SDL3_VERSION}.tar.gz" | tar xz
+          # Unpacks a release source archive once its SHA-256 matches; update the hash below
+          # together with the version in `env`.
+          fetch() {
+            curl -fsSL -o "$2.tar.gz" "https://github.com/libsdl-org/$1/releases/download/release-${2##*-}/$2.tar.gz"
+            echo "$3  $2.tar.gz" | sha256sum -c -
+            tar xzf "$2.tar.gz"
+          }
+
+          fetch SDL "SDL3-${SDL3_VERSION}" 467600ae090dd28616fa37369faf4e3143198ff1da37729b552137e47f751a67
           cmake -S "SDL3-${SDL3_VERSION}" -B build-sdl3 -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PREFIX" \
@@ -88,7 +96,7 @@ jobs:
           cmake --install build-sdl3
           strings "$PREFIX/lib/libSDL3.so.0" | grep -F 'libdecor-0.so.0' >/dev/null
 
-          curl -fsSL "https://github.com/libsdl-org/SDL_ttf/releases/download/release-${SDL3_TTF_VERSION}/SDL3_ttf-${SDL3_TTF_VERSION}.tar.gz" | tar xz
+          fetch SDL_ttf "SDL3_ttf-${SDL3_TTF_VERSION}" 63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d
           cmake -S "SDL3_ttf-${SDL3_TTF_VERSION}" -B build-ttf -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PREFIX" \
@@ -98,7 +106,7 @@ jobs:
           cmake --build build-ttf
           cmake --install build-ttf
 
-          curl -fsSL "https://github.com/libsdl-org/SDL_image/releases/download/release-${SDL3_IMAGE_VERSION}/SDL3_image-${SDL3_IMAGE_VERSION}.tar.gz" | tar xz
+          fetch SDL_image "SDL3_image-${SDL3_IMAGE_VERSION}" a725bd6d04261fdda0dd8d950659e1dc15a8065d025275ef460d32ae7dcfc182
           cmake -S "SDL3_image-${SDL3_IMAGE_VERSION}" -B build-img -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PREFIX" \

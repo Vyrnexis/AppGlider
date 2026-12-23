@@ -35,10 +35,12 @@ proc onIconFetchResult(msg: IconFetchResultMsg) {.nimcall.} =
     if msg.interactive:
       win.showNotice("No icon found in " & msg.appName & "'s GitHub repository. Use Choose file… instead.")
     return
-  win.iconCandidatesCache[msg.appId] = msg.candidates
-  win.iconCandidateIdx[msg.appId] = 0
   let rowOpt = win.findRowById(msg.appId)
   if rowOpt.isNone: return
+  # A search the user did not ask for must not replace an icon they chose meanwhile.
+  if not msg.interactive and not win.lib.usesDefaultIcon(rowOpt.get.app): return
+  win.iconCandidatesCache[msg.appId] = msg.candidates
+  win.iconCandidateIdx[msg.appId] = 0
   try:
     win.applyAppIconPng(rowOpt.get.app, some(msg.candidates[0].png))
     if msg.interactive:

@@ -1,6 +1,6 @@
 ## AppGlider main window and pages (Library, Updates, App details, Add app, Settings).
 ## Uses nimvcl's `form` macro with owner-drawn Sidebar, SelfUpdateBanner,
-## UpdatesBanner and LibraryList, embedded Phase 3 views, desktop integration
+## UpdatesBanner and LibraryList, embedded pages, desktop integration
 ## (TrayIcon + D-Bus Notifier), and background work delivered via `runOnUi`.
 
 import std/[locks, math, monotimes, options, os, sets, strutils, tables, times]
@@ -8,13 +8,13 @@ from sdl3 import openURL
 import nimvcl
 import ../core/[cancel, catalog, catalogfile, preferences, qtini]
 import ../github/[assets, download, http, icons, releaseinfo, status]
-import ../install/[appimage, hooks, launchoptions, library, manual, place,
+import ../install/[appimage, hooks, launchoptions, library, linking, manual, place,
                    records, selfupdate, shortcuts, updateall]
 import ./[a11y, addpage, appstatus, notes, settingspage, theme]
 import ./[banners, drawhelpers, filterheader, librarylist, metrics, refreshbutton, sidebar]
-import ./[actionrules, addrules, checkrules, launchrules, notices, selfrules, viewlogic, welcomeview]
+import ./[actionrules, addrules, checkrules, launchrules, linkrules, notices, selfrules, viewlogic, welcomeview]
 import ./mainwindow/settingshelpers
-import ./apppage except CardRadius, ButtonRadius
+import ./apppage
 
 export banners, filterheader, librarylist, metrics, refreshbutton, sidebar
 
@@ -55,7 +55,6 @@ form MainWindow:
   var openAppId: string
   var notesKey: string  ## app id and source of the notes last parsed for the app page
   var notesDoc: RichDocument
-  var notesTrunc: bool
   var allApps: seq[App]
   var allRows: seq[RowItem]
   var orphans: seq[Orphan]
@@ -92,6 +91,10 @@ form MainWindow:
   var inspectStarted: bool = false
   var inspectGen: int = 0
   var inspectPending: string  ## a file picked while another was still being read
+  var linkCancel: CancelToken = nil
+  var linkThread: Thread[LinkJob]
+  var linkStarted: bool = false
+  var linkGen: int = 0
   var startupCancel: CancelToken = nil
   var startupThread: Thread[StartupJob]
   var startupStarted: bool = false
@@ -176,6 +179,7 @@ form MainWindow:
 
         Edit searchEdit:
           placeholder = "Search apps…"
+          hint = "Search apps"
           width = 200
           height = 34
 
@@ -395,13 +399,10 @@ form MainWindow:
     let notesKey = app.id & "\0" & markdown
     let notesChanged = notesKey != self.notesKey
     if notesChanged:
-      let (doc, capped) = releaseNotesDoc(markdown, expanded = true)
+      let (doc, _) = releaseNotesDoc(markdown, expanded = true)
       self.notesKey = notesKey
       self.notesDoc = doc
-      self.notesTrunc = capped or
-        (doc.blocks.len > 0 and doc.plainText.countLines > NotesPreviewLines)
     let notesDoc = self.notesDoc
-    let notesTrunc = self.notesTrunc
     var launchOpts = LaunchOptions()
     if self.lib != nil:
       try:
@@ -414,7 +415,6 @@ form MainWindow:
     self.appPage.showApp(
       row,
       notesDoc,
-      notesTrunc,
       launchOpts,
       iconPath,
       backLabel = backLabel,
@@ -786,6 +786,7 @@ include mainwindow/lifecycle
 include mainwindow/iconjobs
 include mainwindow/catalogimport
 include mainwindow/localfiles
+include mainwindow/linkapp
 include mainwindow/pages
 include mainwindow/tray
 

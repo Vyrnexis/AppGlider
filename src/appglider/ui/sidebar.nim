@@ -3,7 +3,7 @@
 import std/math
 import nimvcl
 import ../version
-import ./[appstatus, drawhelpers, metrics, theme, tokens]
+import ./[appstatus, drawhelpers, hotspots, metrics, theme, tokens]
 
 const
   SidebarWidth* = 210'f32
@@ -17,7 +17,8 @@ type
 
   SidebarNavEvent* = proc(page: NavPage)
 
-  SidebarView* = ref object of Control
+  SidebarView* = ref object of HotspotControl
+    ## Its spots are the pages in order, then the GitHub status.
     appTheme*: AppTheme
     brandIcon*, lightBrandIcon*: Image
     versionText*: string
@@ -27,14 +28,15 @@ type
     checkedText*: string
     githubText*: string
     githubAlert*: bool
-    hotItem: int  # -1 none, 0 Library, 1 Updates, 2 Add app, 3 Settings
-    hotGithub: bool
+    githubPicked: bool  ## the keyboard is on the GitHub status, not on the shown page
     onNavigate*: SidebarNavEvent
     onGithubStatusClick*: NotifyEvent
 
+const GithubSpot = NavPage.high.ord + 1
+
 proc initSidebarView*(s: SidebarView, owner: Component = nil) =
-  s.initControl(owner)
-  s.hotItem = -1
+  s.initHotspotControl(owner)
+  s.tabStop = true
   s.versionText = versionText(appVersion)
   s.checkedText = "Not checked yet"
   s.githubText = "GitHub status"
@@ -63,49 +65,22 @@ proc statusTextRect*(s: SidebarView): RectF =
   let divY = max(258'f32, s.height - 60'f32)
   rectF(18, divY + 10, max(s.width - 32, 40'f32), 18)
 
-proc hitNavItem(s: SidebarView, x, y: float32): int =
-  let pt = pointF(x, y)
-  for i in 0 .. 3:
-    if s.navItemRect(i).contains(pt):
-      return i
-  -1
-
 proc githubStatusRect*(s: SidebarView): RectF =
   let divY = max(258'f32, s.height - 60'f32)
   rectF(12, divY + 26, max(s.width - 24, 40'f32), 22)
 
-method doMouseMove*(s: SidebarView, shift: ShiftState, x, y: float32) =
-  let hit = s.hitNavItem(x, y)
-  let ghHot = s.githubStatusRect().contains(pointF(x, y))
-  if hit != s.hotItem or ghHot != s.hotGithub:
-    s.hotItem = hit
-    s.hotGithub = ghHot
-    s.cursor = if hit >= 0 or ghHot: crHand else: crDefault
-    s.invalidate()
-  procCall doMouseMove(Control(s), shift, x, y)
+method spotAt*(s: SidebarView, x, y: float32): int =
+  let pt = pointF(x, y)
+  for page in NavPage:
+    if s.navItemRect(page.ord).contains(pt): return page.ord
+  if s.githubText.len > 0 and s.githubStatusRect.contains(pt): GithubSpot else: NoSpot
 
-method doMouseLeave*(s: SidebarView) =
-  if s.hotItem != -1 or s.hotGithub:
-    s.hotItem = -1
-    s.hotGithub = false
-    s.cursor = crDefault
-    s.invalidate()
-  procCall doMouseLeave(Control(s))
-
-method doMouseUp*(s: SidebarView, button: MouseButton, shift: ShiftState, x, y: float32) =
-  if button == mbLeft:
-    let hit = s.hitNavItem(x, y)
-    if hit >= 0 and s.onNavigate != nil:
-      let page =
-        case hit
-        of 0: npLibrary
-        of 1: npUpdates
-        of 2: npAddApp
-        else: npSettings
-      s.onNavigate(page)
-    elif s.githubStatusRect().contains(pointF(x, y)) and s.onGithubStatusClick != nil:
-      s.onGithubStatusClick(s)
-  procCall doMouseUp(Control(s), button, shift, x, y)
+method pressSpot*(s: SidebarView, spot: int) =
+  s.githubPicked = spot == GithubSpot
+  if spot == GithubSpot:
+    if s.onGithubStatusClick != nil: s.onGithubStatusClick(s)
+  elif s.onNavigate != nil:
+    s.onNavigate(NavPage(spot))
 
 proc drawSidebarIcon(c: Canvas, idx: int, cx, cy: float32, col: Color) =
   ## Draws crisp 14x14 geometric vector icons mathematically centered on (cx, cy).
@@ -190,7 +165,7 @@ method paint*(s: SidebarView, c: Canvas) =
   for it in items:
     let ir = s.navItemRect(it.idx)
     let active = s.activePage == it.page
-    let hovered = s.hotItem == it.idx
+    let hovered = s.hotSpot == it.idx
     if active:
       let fill = blendedBg(at.accentFill.toHex, at.tokens.surface, 0.14)
       c.fillRoundRect(ir, ButtonRadius, fill)
@@ -224,28 +199,33 @@ method paint*(s: SidebarView, c: Canvas) =
              at.faint, taLeft, vaCenter)
   let ghCol =
     if s.githubAlert: at.danger
-    elif s.hotGithub: at.muted
+    elif s.hotSpot == GithubSpot: at.muted
     else: at.faint
   c.textRect(s.githubText, statusFont, rectF(18, divY + 29, r.w - 32, 18),
              ghCol, taLeft, vaCenter)
+  if s.focusVisible:
+    drawFocusRing(c, if s.githubPicked: s.githubStatusRect else: s.navItemRect(s.activePage.ord),
+                  s.theme, ButtonRadius)
 
 method canFocus*(s: SidebarView): bool = s.isVisible and s.isEnabled
 
 method doKeyDown*(s: SidebarView, key: var Key, shift: ShiftState) =
   procCall doKeyDown(Control(s), key, shift)
-  if key == Key(0): return
-  let pages = [npLibrary, npUpdates, npAddApp, npSettings]
-  var idx = 0
-  for i, p in pages:
-    if p == s.activePage: idx = i
-  if key == keyDown:
-    idx = (idx + 1) mod pages.len
-  elif key == keyUp:
-    idx = (idx + pages.len - 1) mod pages.len
-  else:
-    return
+  if key == Key(0) or shift * {ssCtrl, ssAlt, ssSuper} != {}: return
+  let last = if s.githubText.len > 0: GithubSpot else: NavPage.high.ord
+  let current = if s.githubPicked: GithubSpot else: s.activePage.ord
+  var next = current
+  case key
+  of keyDown: next = if current >= last: 0 else: current + 1
+  of keyUp: next = if current == 0: last else: current - 1
+  of keyEnter, keySpace:
+    if current == GithubSpot: s.pressSpot(GithubSpot)
+  else: return
   key = Key(0)
-  s.activePage = pages[idx]
+  if next == current: return
+  # Moving to a page opens it; the GitHub status waits for Enter, as it opens a dialog.
+  s.githubPicked = next == GithubSpot
+  if not s.githubPicked and next != s.activePage.ord:
+    s.activePage = NavPage(next)
+    if s.onNavigate != nil: s.onNavigate(s.activePage)
   s.invalidate()
-  if s.onNavigate != nil:
-    s.onNavigate(s.activePage)

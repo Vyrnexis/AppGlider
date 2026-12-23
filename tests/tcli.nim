@@ -142,6 +142,15 @@ suite "list command":
     check "not installed" in r.stdout[2]
     check "example/gamma" in r.stdout[2]
 
+  test "a version that could not be read is listed as unknown":
+    let target = customApp("example/alpha", "Alpha")
+    lib.addRepository(target)
+    discard e.install("1.0.0", target = target)
+    var saved = lib.records
+    saved[target.id].version = some("0.0")
+    lib.saveRecords(saved)
+    check "\tunknown\t" in lib.run("list").stdout[0]
+
   test "list displays manual app filename":
     let localApp = manualApp("Local Tool", "LocalTool-1.0.AppImage")
     lib.saveRepositories(@[localApp])
