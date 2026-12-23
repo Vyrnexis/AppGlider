@@ -110,6 +110,32 @@ suite "linking an app added from a file":
       discard lib.inspectLink(app, repo)
     check lib.apps == @[app]
 
+  test "a version cut short in the record is completed from the file name":
+    let source = e.external / "Sketchpad-0.2.0-dev.26-x86_64.AppImage"
+    writeFile(source, appimageBytes("from the website"))
+    let app = manualApp("Sketchpad", extractFilename(source))
+    discard lib.addFile(app, source, "0.2.0", none(string))  # as 2.2.0 read it
+    let newest = publish("0.2.0-dev.28", "new", prerelease = true)
+    let found = lib.inspectLink(app, repo)
+    check (found.match, found.version) == (fmNone, "0.2.0-dev.26")
+    let linked = lib.linkApp(found)
+    check record(app).version == some("0.2.0-dev.26")
+    check appStatus(linked, some(record(app)), some(newest)).mode == "update"
+
+  test "a finished version of a project with only previews is not trusted":
+    let app = add("0.2.0", "from the website")
+    let newest = publish("0.2.0-dev.28", "new", prerelease = true)
+    let found = lib.inspectLink(app, repo)
+    check (found.match, found.version) == (fmNone, "")
+    let linked = lib.linkApp(found)
+    check appStatus(linked, some(record(app)), some(newest)).mode == "update"
+
+  test "a finished version newer than the previews is still refused":
+    let app = add("0.3.0", "from the website")
+    discard publish("0.2.0-dev.28", "new", prerelease = true)
+    raisesWith(ValueError, "looks newer"):
+      discard lib.inspectLink(app, repo)
+
   test "a wrong version in the file does not matter once the release is known":
     let app = add("2026.4.0", "same")
     discard publish("1.3.0", "same")

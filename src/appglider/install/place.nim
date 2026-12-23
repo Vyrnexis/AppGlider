@@ -210,15 +210,37 @@ func splitNameParts(stem: string): seq[string] =
       inc i
   result.add stem[start .. ^1]
 
+const PreviewWords = ["alpha", "beta", "canary", "dev", "nightly", "pre", "preview", "rc",
+                      "snapshot"]
+
+func isPreviewPart(part: string): bool =
+  ## Whether a part such as `dev.33.26`, `rc1` or `beta` marks a preview version.
+  var i = 0
+  while i < part.len and part[i] in {'a'..'z', 'A'..'Z'}: inc i
+  part[0 ..< i].toLowerAscii in PreviewWords
+
 proc versionFromName*(fileName: string): string =
   ## The first part of a file name that reads as a version, or "".
-  let stem = stripAppImageSuffix(fileName)
-  for part in splitNameParts(stem):
-    if '.' in part:
-      let version = releaseVersion(part)
-      if version.isSome:
-        return version.get
+  ##
+  ## Of what follows it, only a preview's suffix belongs to the version. Projects with several
+  ## builds in one release name the build there (`App-1.2.0-ubuntu24`), and that would read as
+  ## a preview older than 1.2.0.
+  let parts = splitNameParts(stripAppImageSuffix(fileName))
+  for i, part in parts:
+    if '.' notin part: continue
+    let version = releaseVersion(part)
+    if version.isNone: continue
+    if i < parts.high and isPreviewPart(parts[i + 1]):
+      let full = version.get & "-" & parts[i + 1]
+      if '+' notin version.get and isVersion(full): return full
+    return version.get
   ""
+
+proc fullVersion*(version, fileName: string): string =
+  ## `version`, with the preview suffix it lacks when the file name has it. Records made by
+  ## AppGlider 2.2.0 and older have such versions cut short.
+  let named = versionFromName(fileName)
+  if version.len > 0 and named.startsWith(version & "-"): named else: version
 
 proc nameFromFile*(fileName: string): string =
   ## The words of a file name before its version or CPU, as a plain display name.

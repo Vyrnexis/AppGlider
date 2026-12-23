@@ -168,7 +168,8 @@ release channel, hold, build, What's new or Versions.
   (`install/place.nim`), which extracts the `.desktop` file (`Name` and `X-AppImage-Version`)
   and icon with `unsquashfs` at the squashfs offset in the ELF header — the picked AppImage is
   never run. The released AppImage brings its own `unsquashfs`. The version falls back to the
-  file name, then to unknown (shown as a dash in the list; the folder is
+  file name (with a preview ending such as `-dev.3` or `-beta.1`, but not a build's name such as
+  `-ubuntu24`), then to unknown (shown as a dash in the list; the folder is
   `0.0+<8 hex digits of the SHA-256>`). When `unsquashfs` is unavailable or cannot read the
   image, the name and version come from the file name instead and a note says so; only after
   the file is added (or replaced) does `readIdentity` (`install/desktopentry.nim`) run
@@ -193,7 +194,8 @@ release channel, hold, build, What's new or Versions.
   cut short leaves a working manual app. The installed file's
   SHA-256 is compared with the checksums of the published releases, and on a match the release's
   version is recorded. A version that stays unknown is recorded as `0.0`, so that any release
-  counts as newer. (AppGlider 2.1.1 and older refuse a list with such an entry and preserve it.)
+  counts as newer. That includes a finished version, such as 0.2.0, of a project that has only
+  published previews of it. (AppGlider 2.1.1 and older refuse a list with such an entry and preserve it.)
 - **Catalogs.** Export skips these apps (the file is not portable and a catalog has no field
   for it); import is unaffected.
 

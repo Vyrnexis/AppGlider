@@ -8,7 +8,7 @@
 import std/[json, options, os, strutils, tables]
 import ../core/[cancel, catalog]
 import ../github/[assets, http, releaseinfo, versions]
-import ./[library, librarycatalog, librarycore, records]
+import ./[library, librarycatalog, librarycore, place, records]
 
 type
   FileMatch* = enum
@@ -77,6 +77,12 @@ proc matchFile(lib: Library, finding: var LinkFinding, info: ReleaseInfo, digest
   except CatchableError:
     finding.match = fmUnchecked  # only a help to the user; the link does not need it
 
+proc isFinished(version, preview: string): bool =
+  ## Whether `version` is the finished form of `preview`, as 0.2.0 is of 0.2.0-dev.3.
+  let (a, b) = (versionKey(version), versionKey(preview))
+  a.stable == 1 and b.stable == 0 and
+    (a.major, a.minor, a.patch, a.build) == (b.major, b.minor, b.patch, b.build)
+
 proc inspectLink*(lib: Library, app: App, address: string,
                   cancel: CancelToken = nil): LinkFinding =
   ## Looks up the repository at `address` for an app added from a file. Raises with a
@@ -105,7 +111,9 @@ proc inspectLink*(lib: Library, app: App, address: string,
     raise newException(ValueError, latest.get.error)
   let installed = saved[app.id]
   result = LinkFinding(app: app, target: target, installed: installed, latest: latest.get,
-                       version: installed.version.get(""), replaces: replaces)
+                       version: fullVersion(installed.version.get(""),
+                                            extractFilename(installed.path)),
+                       replaces: replaces)
   result.installed.raw = nil  # crosses threads, and a JsonNode must not be shared
   checkCancel(cancel)
   let hashed = hashFile(installed.path)
@@ -113,10 +121,14 @@ proc inspectLink*(lib: Library, app: App, address: string,
   lib.matchFile(result, info, hashed.digest, cancel)
   if result.match != fmFound and result.version.len > 0 and
       versionKey(result.version) > versionKey(latest.get.version):
-    raise newException(ValueError,
-      "Your version (" & result.version & ") looks newer than the latest release there (" &
-      latest.get.version & "). AppGlider never replaces an app with an older version, so it " &
-      "would get no updates.")
+    if target.includePrereleases and isFinished(result.version, latest.get.version):
+      # Only previews are published, so the file is most likely one that does not say so.
+      result.version = ""
+    else:
+      raise newException(ValueError,
+        "Your version (" & result.version & ") looks newer than the latest release there (" &
+        latest.get.version & "). AppGlider never replaces an app with an older version, so " &
+        "it would get no updates.")
   checkCancel(cancel)
 
 proc linkApp*(lib: Library, finding: LinkFinding, refreshDatabase = true): App =

@@ -342,8 +342,21 @@ suite "name and version helpers":
       ("x86_64-Tool.AppImage", "x86_64-Tool", ""),
       ("-Leading.AppImage", "-Leading", ""),
       ("Sketchpad-V1.2.3-x86_64.appimage", "Sketchpad", "1.2.3"),
-      ("My_App--2.0.0-beta.1_linux-x64.AppImage", "My App", "2.0.0"),
+      ("My_App--2.0.0-beta.1_linux-x64.AppImage", "My App", "2.0.0-beta.1"),
       ("v1.2.3.AppImage", "v1.2.3", "1.2.3"),
+      ("kiln-launcher_0.2.0-dev.33.26_amd64.AppImage", "kiln launcher", "0.2.0-dev.33.26"),
+      ("DBX_1.2.3-beta.20261102.1_amd64.AppImage", "DBX", "1.2.3-beta.20261102.1"),
+      ("App-1.2.0-RC1-x86_64.AppImage", "App", "1.2.0-RC1"),
+      ("App-1.2.0-nightly.AppImage", "App", "1.2.0-nightly"),
+      ("Vendor-1.3.0-beta.1+build.4-x64.AppImage", "Vendor", "1.3.0-beta.1+build.4"),
+      # The build's name, not part of the version.
+      ("One-1.2.0-ubuntu24.AppImage", "One", "1.2.0"),
+      ("One-1.2.0-ubuntu24.04.AppImage", "One", "1.2.0"),
+      ("App-1.2.0-devtools.AppImage", "App", "1.2.0"),
+      ("App-1.2.0-linux-x86_64.AppImage", "App", "1.2.0"),
+      ("App-1.2.0-1-x86_64.AppImage", "App", "1.2.0"),
+      ("BambuStudio_ubuntu24.04-v02.08.02.61-20260820225108.AppImage",
+       "BambuStudio ubuntu24.04", "02.08.02.61"),
       ("foo.bar-1.0.AppImage", "foo.bar", "1.0"),
       ("A_B C-x86-1.2.AppImage", "A B C", "1.2"),
       ("App-1.2.3.4-aarch64.AppImage", "App", "1.2.3.4"),
@@ -358,6 +371,13 @@ suite "name and version helpers":
     for (fileName, wantName, wantVersion) in cases:
       check nameFromFile(fileName) == wantName
       check versionFromName(fileName) == wantVersion
+
+  test "a version cut short by an older AppGlider is completed from the file name":
+    check fullVersion("0.2.0", "kiln_0.2.0-dev.33.26_amd64.AppImage") == "0.2.0-dev.33.26"
+    check fullVersion("0.2.0", "kiln_0.3.0-dev.1_amd64.AppImage") == "0.2.0"
+    check fullVersion("0.2.0", "One-0.2.0-ubuntu24.AppImage") == "0.2.0"
+    check fullVersion("0.2.0-dev.1", "kiln_0.2.0-dev.12.AppImage") == "0.2.0-dev.1"
+    check fullVersion("", "kiln_0.2.0-dev.33.26_amd64.AppImage") == ""
 
   test "fallback notes mention reading details once added":
     check "once the file is added" in NoReaderNote
