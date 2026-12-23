@@ -23,8 +23,8 @@ Every screen should make the most frequent task the most obvious one.
 ## Layout
 
 One main window. No modal dialogs for browsing or settings; dialogs are kept for
-confirmations, file pickers, choices that block an action (such as choosing a build)
-and failures that need the user to act.
+confirmations, file pickers, choices that block an action (such as choosing a build or
+linking an app to GitHub) and failures that need the user to act.
 
 ```
 ┌──────────────┬─────────────────────────────────────────────┐
@@ -79,10 +79,19 @@ and failures that need the user to act.
   installed.
 - **Manual app** (added from a file, no repository): the header names the file it came from
   instead of a repository link and has no update action. There is no What's new or Versions
-  column. Preferences hide release channel, hold and build, and add **Replace with a newer
-  file…**, which keeps the old file as the roll-back copy; with those two columns gone,
-  Preferences take the full width. In Manage, Uninstall (and Forget missing copy) also
+  column. Preferences hide release channel, hold and build, and add **Link to GitHub…** and
+  **Replace with a newer file…**, which keeps the old file as the roll-back copy; with those
+  two columns gone, Preferences take the full width. In Manage, Uninstall (and Forget missing copy) also
   remove a manual app from the library, since it could not be installed again.
+- **Link to GitHub** (a manual app whose file is present): one dialog for the address and
+  the result, so a wrong address is easy to correct. **Look up** is the primary button until
+  something is found, then **Link app** is. The address is filled in when the AppImage names
+  its project. The result shows the user's version, the latest release and its file, and says
+  whether the user's file is one of the published ones (`ok`) or not (`warn`; linking is still
+  allowed). It is refused when the project is already in the library, has no AppImage
+  AppGlider can use, or only has releases older than the installed version. Linking downloads
+  nothing: the app keeps its name, icon, pin and launch options and becomes an ordinary
+  GitHub app.
 - **Add app page**: **Add from GitHub** (address, optional name, Look up app; the result
   offers an icon, Include pre-releases and Add to library), then **Add a file from this
   computer** with a one-line note that AppGlider cannot check such apps for updates and a
