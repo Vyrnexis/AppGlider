@@ -263,10 +263,6 @@ when defined(appgliderTesting):
     withLock c.lock:
       c.retryAfter[host] = until
 
-  proc clearRetries*(c: GitHubClient) =
-    withLock c.lock:
-      c.retryAfter.clear()
-
   proc etagFileLoads*(c: GitHubClient): int =
     ## How many times etags.json was parsed (it is read again only when it changes).
     withLock c.lock:
