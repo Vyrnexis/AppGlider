@@ -318,6 +318,25 @@ suite "redirects":
       check "untrusted" in errorText(c.rawBytes("o/r", "a.png", 100))
       check c.retryUntil("raw.githubusercontent.com") == 0
 
+  test "a limit after a redirect pauses the host that refused, not the first one":
+    withClient(c, dir):
+      const assets = "release-assets.githubusercontent.com"
+      for name in ["a", "b"]:
+        fake.route("github.com/o/r/" & name, reply(302, "",
+          {"Location": "https://" & assets & "/" & name}))
+        fake.route(assets & "/" & name, reply(429, "", {"Retry-After": "300"}))
+      for name in ["a", "b"]:
+        try:
+          discard c.request("https://github.com/o/r/" & name)
+          fail()
+        except RateLimited as e:
+          check e.host == assets
+      check c.retryTable == {assets: 1300.0}.toTable
+      check fake.hits(assets & "/a") == 1
+      check fake.hits(assets & "/b") == 0  # the pause is honoured after a redirect
+      fake.route("github.com/o/page", reply(200, "page"))
+      check c.request("https://github.com/o/page").body == "page"
+
   test "a redirect loop ends":
     withClient(c, dir):
       fake.route("github.com/loop", reply(302, "", {"Location": "https://github.com/loop"}))
@@ -772,6 +791,16 @@ suite "web resources":
       let down = refused()
       defer: free(down)
       check errorText(down.rawBytes("owner/repo", "a.png", 100)) == unreachableText
+
+  test "a paused host is not asked for web resources":
+    withClient(c, dir):
+      c.setRetryUntil("raw.githubusercontent.com", 5000)
+      c.setRetryUntil("github.com", 5000)
+      expect(RateLimited):
+        discard c.rawBytes("owner/repo", "a.png", 100)
+      expect(RateLimited):
+        discard c.webListing("owner/repo", "")
+      check fake.requests.len == 0
 
   test "fetches honour cancellation":
     withClient(c, dir):

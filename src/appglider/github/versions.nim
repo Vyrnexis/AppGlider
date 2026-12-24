@@ -7,8 +7,6 @@ import ../core/[cancel, catalog]
 export cancel
 
 const
-  VersionPattern* = r"[0-9]+(?:\.[0-9]+){1,3}(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?"
-    ## The version syntax as a regular expression, for code that scans text.
   Undated* = 99_999_999
     ## Sort date of a prerelease whose suffix carries no date.
 
@@ -31,7 +29,8 @@ proc isUnknownVersion*(version: string): bool =
   version.len == 0 or version == UnknownVersion or version.startsWith(UnknownVersion & "+")
 
 proc isVersion*(s: string): bool =
-  ## Whole-string match of `VersionPattern`.
+  ## Whole-string match of
+  ## `[0-9]+(\.[0-9]+){1,3}(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?`.
   var i = skipDigits(s, 0)
   if i == 0: return false
   var groups = 0

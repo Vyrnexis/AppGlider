@@ -672,7 +672,22 @@ suite "discoverReleases":
       check c.rememberRelease(app, beta, dir, arch).get.preview.releaseOf == beta
       var newer = release
       newer.isLatest = false
+      newer.version = "1.4.0"
+      newer.name = newer.name.replace("1.3.0", "1.4.0")
+      newer.url = newer.url.replace("1.3.0", "1.4.0")
       check c.rememberRelease(app, newer, dir, arch).get.newerStable.releaseOf == newer
+      # An older fallback, or the stable release itself, never counts as newer.
+      discard c.discover(dir, w)
+      let before = c.cachedInfo(app, dir, arch).get
+      var older = info.stable.releaseOf
+      older.isLatest = false
+      let same = c.rememberRelease(app, older, dir, arch).get
+      check same.stable.releaseOf == older
+      check same.newerStable == before.newerStable
+      older.version = "1.1.0"
+      older.name = older.name.replace("1.2.3", "1.1.0")
+      older.url = older.url.replace("1.2.3", "1.1.0")
+      check c.rememberRelease(app, older, dir, arch) == some(same)
       # Nothing saved, nothing to update.
       removeFile(infoFile(dir))
       check c.rememberRelease(app, release, dir, arch).isNone

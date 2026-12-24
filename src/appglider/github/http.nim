@@ -263,10 +263,6 @@ when defined(appgliderTesting):
     withLock c.lock:
       c.retryAfter[host] = until
 
-  proc clearRetries*(c: GitHubClient) =
-    withLock c.lock:
-      c.retryAfter.clear()
-
   proc etagFileLoads*(c: GitHubClient): int =
     ## How many times etags.json was parsed (it is read again only when it changes).
     withLock c.lock:
@@ -280,6 +276,12 @@ proc retryUntil*(c: GitHubClient, host: string): float =
   ## When requests to `host` may resume, or 0.
   withLock c.lock:
     result = c.retryAfter.getOrDefault(host, 0.0)
+
+proc checkPause(c: GitHubClient, host: string) =
+  ## Raises `RateLimited` while requests to `host` are paused.
+  let retryAt = c.retryUntil(host)
+  let now = c.now
+  if retryAt > now: raise newRateLimited(host, retryAt, now)
 
 proc retryTable*(c: GitHubClient): Table[string, float] =
   ## A copy of the paused hosts.
@@ -363,7 +365,9 @@ proc fetch(c: GitHubClient, url: string, meth: HttpMethod, extra: HttpHeaders,
         let next = joinUrl(current, location)
         if not validUrl(next):
           raise newException(ValueError, "GitHub redirected to an untrusted download location.")
-        if urlSplit(next).netloc != parts.netloc:
+        let nextHost = urlSplit(next).netloc
+        if nextHost != parts.netloc:
+          c.checkPause(nextHost)
           # Credentials and cache validators belong to the host they were meant for.
           headers.del("Authorization")
           headers.del("If-None-Match")
@@ -382,10 +386,11 @@ proc pause(c: GitHubClient, seconds: float, cancel: CancelToken) =
 
 # --------------------------------------------------------------- request
 
-proc openOnce(c: GitHubClient, url, host: string, meth: HttpMethod, headers: HttpHeaders,
+proc openOnce(c: GitHubClient, url: string, meth: HttpMethod, headers: HttpHeaders,
               limit: int, sink: ChunkCallback, expected: int64): GitHubResponse =
   ## One attempt: observes the rate-limit headers and maps GitHub's answers.
   let reply = fetch(c, url, meth, headers, c.timeoutMs, limit, follow = true, sink, expected)
+  let host = urlSplit(reply.url).netloc  # after redirects: the host that answered
   if host == "api.github.com":
     c.status.observeHeaders(reply.headers)
   if reply.code in 200 .. 299:
@@ -427,10 +432,7 @@ proc perform(c: GitHubClient, url: string, meth: HttpMethod, etag: string,
              onProgress: ProgressCallback): GitHubResponse =
   if not validUrl(url):
     raise newException(ValueError, "Refusing an untrusted download location.")
-  let host = urlSplit(url).netloc
-  let retryAt = c.retryUntil(host)
-  if retryAt > c.now:
-    raise newRateLimited(host, retryAt, c.now)
+  c.checkPause(urlSplit(url).netloc)
   let headers = newHttpHeaders()
   if etag.len > 0: headers["If-None-Match"] = etag
   var received = 0'i64
@@ -447,7 +449,7 @@ proc perform(c: GitHubClient, url: string, meth: HttpMethod, etag: string,
   for attempt in 0 ..< attempts:
     checkCancel(cancel)
     try:
-      result = openOnce(c, url, host, meth, headers, limit, counting, expected)
+      result = openOnce(c, url, meth, headers, limit, counting, expected)
       result.received = received
       return
     except HttpStatusError as e:
@@ -654,9 +656,11 @@ proc latestTag*(c: GitHubClient, repo: string, cancel: CancelToken = nil): strin
 proc fetchBody(c: GitHubClient, url: string, headers: HttpHeaders, limit: int):
     tuple[body, finalUrl: string] =
   ## Reads a small GitHub web resource without the API. Redirects (a renamed or
-  ## moved repository) are followed only to GitHub's own hosts.
+  ## moved repository) are followed only to GitHub's own hosts. A paused host is
+  ## not asked, but a refusal here starts no pause: it would block downloads too.
   if not validUrl(url):
     raise newException(ValueError, "Refusing an untrusted download location.")
+  c.checkPause(urlSplit(url).netloc)
   var reply: Reply
   try:
     reply = fetch(c, url, HttpGet, headers, c.timeoutMs, limit, follow = true)

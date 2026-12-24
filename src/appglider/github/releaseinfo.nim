@@ -139,17 +139,30 @@ proc cachedInfo*(c: GitHubClient, app: App, cacheDir: string,
   except CatchableError:
     none(ReleaseInfo)
 
+proc floorKey(stable: ReleaseOption): auto =
+  ## What a stable release must be above to count as newer than `stable`.
+  result = versionKey(stable.version)
+  if stable.skippedVersion.len > 0:
+    result = max(result, versionKey(stable.skippedVersion))
+
 proc rememberRelease*(c: GitHubClient, app: App, release: Release, cacheDir: string,
                       arch = ""): Option[ReleaseInfo] =
   ## Puts a release found by a download check into its channel of the saved catalog.
   ## The catalog's own time stays, so this never makes old information look fresh.
+  ## A stable release that is not "Latest" counts as newer only above the stable one, as in
+  ## `inspectEntries`; an older one changes nothing.
   let saved = c.cachedInfo(app, cacheDir, arch)
   if saved.isNone: return none(ReleaseInfo)
   var info = saved.get
-  let option = some(ReleaseOption(version: release.version, release: some(release)))
+  var option = some(ReleaseOption(version: release.version, release: some(release)))
   if release.prerelease: info.preview = option
-  elif release.isLatest: info.stable = option
-  else: info.newerStable = option
+  elif release.isLatest or info.stable.isNone: info.stable = option
+  else:
+    let stable = info.stable.get
+    if release.version == stable.version:
+      option.get.skippedVersion = stable.skippedVersion
+      info.stable = option
+    elif versionKey(release.version) > stable.floorKey: info.newerStable = option
   try:
     atomicJson(infoPath(app, cacheDir, arch), info.toJson)
   except CatchableError:
@@ -200,13 +213,10 @@ proc inspectEntries*(c: GitHubClient, app: App, entries: openArray[JsonNode],
     if channel == "newer_stable":
       if options[0].isNone:
         continue
-      var floorKey = versionKey(options[0].get.version)
-      if options[0].get.skippedVersion.len > 0:
-        let skippedKey = versionKey(options[0].get.skippedVersion)
-        if skippedKey > floorKey: floorKey = skippedKey
+      let floor = options[0].get.floorKey
       var newer: seq[JsonNode]
       for entry in ordered:
-        if versionKey(releaseVersion(entry["tag_name"]).get) > floorKey:
+        if versionKey(releaseVersion(entry["tag_name"]).get) > floor:
           newer.add entry
       if newer.len == 0:
         continue

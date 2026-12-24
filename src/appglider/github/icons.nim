@@ -1003,7 +1003,7 @@ proc webFiles*(client: GitHubClient, app: App, cancel: CancelToken = nil,
   ## Every top-level and second-level folder is opened; deeper ones only when their path
   ## looks like artwork, most promising first. The walk is capped in pages and in time.
   ## It stops early once a strong candidate has been seen on page N after opening at least
-  ## `max(ExtraPages, N)` more pages.
+  ## `max(ExtraPages, N)` more pages, or as soon as GitHub refuses more requests.
   var repo = app.repo
   let slug = repoSlug(app.repo)
   var strongAt = none(int)
@@ -1029,9 +1029,11 @@ proc webFiles*(client: GitHubClient, app: App, cancel: CancelToken = nil,
       let listed = client.webListing(repo, path, cancel)
       items = listed.items
       repo = listed.repo
-    except ValueError:
-      if opened == 0:
-        return (files, repo)  # the very first page failed: nothing to learn here
+    except ValueError as e:
+      # Asking on after a refusal could prolong GitHub's limit; other bad pages are skipped.
+      let refused = e of RateLimited or
+        (e of StatusFailure and (ref StatusFailure)(e).code in [403, 429])
+      if opened == 0 or refused: break
       continue
     inc opened
     if notify != nil:

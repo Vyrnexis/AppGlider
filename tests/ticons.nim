@@ -606,6 +606,24 @@ suite "web folder walk":
       discard webFiles(c, custom)
       check fake.requests.len == 40
 
+  test "the walk stops when GitHub refuses more requests and keeps what it found":
+    for (code, asked) in [(429, 2), (403, 2), (404, 4)]:  # a missing folder is only skipped
+      withIconClient(c):
+        const root = "github.com/owner/example-app/tree/HEAD"
+        fake.route(root, reply(200, listingJson(@[
+          ("a", "a", "directory"), ("b", "b", "directory"), ("c", "c", "directory"),
+          ("logo.svg", "logo.svg", "file")])))
+        for name in ["a", "b", "c"]:
+          fake.route(root & "/" & name, reply(code))
+        let (files, _) = webFiles(c, custom)
+        check fake.requests.len == asked
+        check "logo.svg" in files
+        check c.retryTable.len == 0  # an icon search never blocks downloads
+    withIconClient(c):
+      c.setRetryUntil("github.com", 1e12)
+      check webFiles(c, custom).files.len == 0
+      check fake.requests.len == 0
+
   test "what counts as a strong candidate":
     for (path, strong) in [
       ("res/ExampleApp.png", true),
