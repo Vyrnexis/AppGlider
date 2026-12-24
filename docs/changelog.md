@@ -2,6 +2,14 @@
 
 What changed in each release of AppGlider, newest first. Releases up to 0.3.0 were published as AppHarbour. Full notes for each release are on the [Releases page](https://github.com/Vyrnexis/AppGlider/releases). Ideas that may come next are on the [roadmap](roadmap.md).
 
+## 2.2.1 — 24 December 2026
+
+- **Linking works with preview versions.** AppGlider now reads versions such as `0.2.0-dev.33.26` in full from file names, so apps that only publish previews, such as Kiln Launcher, can be linked to GitHub (#26). It also understands names that include a C library version, such as `.glibc2.34`, and file names that leave out the ending of the release's tag, as VSCodium's do.
+- **Linking replaces an entry that is not installed.** If the same project is already in your library from GitHub with nothing installed, linking replaces that entry after telling you. If that copy is installed, AppGlider now explains what to do instead.
+- **AppGlider's own icon on every window.** The title bar and taskbar show it for the main window, dialogs and message boxes, instead of the desktop's default icon.
+- **Gentler on GitHub's request limits.** The search for an app's icon stops when GitHub asks it to slow down, and a limit on one GitHub server no longer pauses the others.
+- **Built on nimvcl 0.10.1.** Updated the GUI toolkit from `nimvcl 0.10.0`. Message boxes too tall for the screen now scroll, so their buttons stay reachable.
+
 ## 2.2.0 — 23 December 2026
 
 - **Link an app you added from a file to GitHub.** **Link to GitHub…** on the app's page connects it to its GitHub project, so it gets updates like any other app. It keeps its file, name, icon, menu entry, pin and launch options, and AppGlider says whether your file is one of the published versions (#26). AppGlider 2.1.1 and older cannot open a library that holds a linked app; they refuse it and leave the file unchanged.
