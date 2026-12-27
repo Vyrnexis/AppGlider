@@ -113,6 +113,16 @@ proc stopLinkLookup(win: MainWindow) =
     free(win.linkCancel)
     win.linkCancel = nil
 
+proc closeAccessibility(win: MainWindow) =
+  win.a11yWatch.stop()
+  win.a11yWatch = nil
+  if win.a11yTimer != nil:
+    win.a11yTimer.free()
+    win.a11yTimer = nil
+  if win.a11y != nil:
+    win.a11y.close()
+    win.a11y = nil
+
 proc stopBackgroundWork*(win: MainWindow) =
   # Cancel every job first, so no join below waits on another job's network or copy.
   for token in [win.workCancel, win.checkCancel, win.lookupCancel, win.catalogCancel,
@@ -199,17 +209,8 @@ proc stopBackgroundWork*(win: MainWindow) =
   if win.desktopDbCancel != nil:
     free(win.desktopDbCancel)
     win.desktopDbCancel = nil
-  if win.dbusTimer != nil:
-    win.dbusTimer.free()
-    win.dbusTimer = nil
-  Application.removeIdleHook("appglider.a11y")
   Application.onClipboardChange = nil
-  if win.a11yTimer != nil:
-    win.a11yTimer.free()
-    win.a11yTimer = nil
-  if win.a11y != nil:
-    win.a11y.close()
-    win.a11y = nil
+  win.closeAccessibility()
   if win.checkTimer != nil:
     win.checkTimer.free()
     win.checkTimer = nil

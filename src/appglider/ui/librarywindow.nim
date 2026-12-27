@@ -136,9 +136,9 @@ form MainWindow:
   var trayHasUpdates: bool = false
   var trayAppsKey: seq[string]  ## id|name|update|path of each installed row in the tray menu
   var notifier: Notifier
-  var dbusTimer: Timer
   var a11y: A11yController
-  var a11yTimer: Timer
+  var a11yWatch: FdWatch
+  var a11yTimer: Timer  ## only when the bus cannot be watched
   var checkTimer: Timer
   var startupTimer: Timer
   var cleanupTimer: Timer  ## removes the file an update replaced, a while after the restart

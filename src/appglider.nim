@@ -424,28 +424,34 @@ proc main(): int =
     Application.shutdown()
     return 0
 
-  var wakeTimer: Timer = nil
+  var wakeWatch: FdWatch = nil
+  var wakeTimer: Timer = nil  # only when the socket cannot be watched
   mainForm.setupAccessibility()
   if normalMode:
     mainForm.setupDesktopIntegration(lib.defaultIcon)
     if opts.afterUpdate:
       mainForm.removeReplacedImageLater()
-    if inst.isSome:
+    if inst.isSome and inst.get.listenFd >= 0:
       let heldInst = addr inst.get
-      wakeTimer = newTimer(mainForm, interval = 200)
-      wakeTimer.onTimer = proc(_: Timer) =
+      let acceptOther = proc() =
         if heldInst[].acceptWake():
           mainForm.bringToFront()
-      wakeTimer.enabled = true
+      wakeWatch = watchFd(heldInst[].listenFd, acceptOther)
+      if wakeWatch == nil:
+        wakeTimer = newTimer(mainForm, interval = 200)
+        wakeTimer.onTimer = proc(_: Timer) = acceptOther()
+        wakeTimer.enabled = true
     if opts.tray and mainForm.trayAvailable and closeToTray(settings):
       Application.stayAliveWhenHidden = true
       Application.mainForm = mainForm
       Application.run()
+      wakeWatch.stop()
       if wakeTimer != nil: wakeTimer.free()
       mainForm.stopBackgroundWork()
       return 0
 
   Application.run(mainForm)
+  wakeWatch.stop()
   if wakeTimer != nil: wakeTimer.free()
   mainForm.stopBackgroundWork()
   0
