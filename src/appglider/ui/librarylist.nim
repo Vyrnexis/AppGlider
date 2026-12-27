@@ -420,7 +420,7 @@ method paint*(l: LibraryList, c: Canvas) =
   let lastVis = min(l.rows.high, int(ceil((l.scrollY + inner.h) / RowHeight)))
 
   for idx in firstVis .. lastVis:
-    let row = l.rows[idx]
+    template row: untyped = l.rows[idx]
     let (rowR, handleR, primaryR, overflowR) = l.rowGeometry(idx)
     let isHovered = idx == l.hoverRow
     let isSelected = idx == l.selectedRow and l.focusVisible
