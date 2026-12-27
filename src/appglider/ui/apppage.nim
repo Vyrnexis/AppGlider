@@ -3,7 +3,7 @@
 ## and danger-styled Manage panel, matching `docs/design.md`.
 
 import std/[math, options, os, strutils]
-import nimvcl
+import ./toolkit
 import ../core/catalog
 import ../github/assets
 import ../install/[launchoptions, library]

@@ -3,7 +3,7 @@
 ## with immediate-apply setting panels and a custom-painted Space Used chart.
 
 import std/[algorithm, math, options, strutils]
-import nimvcl
+import ./toolkit
 import ../version
 import ../core/preferences
 import ./[drawhelpers, hotspots, metrics, theme, tokens]

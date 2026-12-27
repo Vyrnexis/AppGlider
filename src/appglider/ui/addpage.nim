@@ -2,7 +2,7 @@
 ## Allows adding an AppImage from a GitHub repository or a local .AppImage file.
 
 import std/[options, os, strutils]
-import nimvcl
+import ./toolkit
 import ../core/catalog
 import ../github/assets
 import ./[addrules, metrics, theme, viewlogic]

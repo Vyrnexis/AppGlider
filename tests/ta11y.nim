@@ -704,6 +704,24 @@ suite "main window accessibility":
       check rows.len == env.lib.apps().len
       check snap.items(head).len == 2
 
+      let search = findControl(Control(win), SearchEdit)
+      head.selectFilter(lfInstalled)
+      check search.enabled
+      search.text = "no-such-app"
+      check list.rows.len == 0 and not list.showAllBtn.visible
+      search.text = starter[0].name
+      check list.rows.len == 0 and list.showAllBtn.visible
+      snap = snapshotOf(win.a11yForms())
+      check snap.activateNode(snap.nodes.named("Show in All").id)
+      check head.filter == lfAll and search.text == starter[0].name
+      check list.rows.len > 0 and not list.showAllBtn.visible
+      Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: win.win.id,
+                                         key: Key(ord('f')), shift: {ssCtrl}))
+      check search.edit.focused
+      Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: win.win.id, key: keyEscape))
+      check search.text == "" and list.rows.len == rows.len
+      snap = snapshotOf(win.a11yForms())
+
       check snap.activateNode(snap.items(side).named("Settings").id)
       check side.activePage == npSettings
       snap = snapshotOf(win.a11yForms())

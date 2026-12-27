@@ -1,7 +1,7 @@
 ## The toolbar's refresh button with its drawn arrow.
 
 import std/math
-import nimvcl
+import ./toolkit
 
 type
   RefreshButton* = ref object of Button

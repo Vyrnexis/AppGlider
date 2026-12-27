@@ -2,7 +2,7 @@
 ## nimvcl `Color` and `Theme` values.
 
 import std/[math, options, strtabs, strutils]
-import nimvcl
+import ./toolkit
 import ../core/preferences
 import ../install/[appimage, subprocess]
 import ./tokens

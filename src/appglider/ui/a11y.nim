@@ -6,7 +6,7 @@
 ## then calls `syncIfDirty` and `pump` from its idle handler or a timer.
 
 import std/[hashes, options, strutils, unicode]
-import nimvcl
+import ./toolkit
 import ./[addpage, apppage, appstatus, banners, filterheader, librarylist, selfrules,
           settingspage, sidebar, viewlogic]
 

@@ -4,7 +4,7 @@
 ## `--settings-section <0..4>`, `--tray`, and `--after-update`.
 
 import std/[json, options, os, sets, strutils, tables, tempfiles, times]
-import nimvcl
+import appglider/ui/toolkit
 import appglider_cli
 import appglider/[bootstrap, instance, version]
 import appglider/core/[catalog, preferences, qtini]
