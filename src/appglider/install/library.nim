@@ -47,7 +47,7 @@ export libraryregistry.Orphan, libraryregistry.PreviousCopy, libraryregistry.ent
   libraryregistry.owned
 export libraryshortcuts.iconPath, libraryshortcuts.shortcuts, libraryshortcuts.writeMenuEntry,
   libraryshortcuts.updateDesktopDatabase, libraryshortcuts.setLaunchOptions,
-  libraryshortcuts.writeIcon, libraryshortcuts.usesDefaultIcon, libraryshortcuts.setIcon,
+  libraryshortcuts.writeIcon, libraryshortcuts.usesDefaultIcon, libraryshortcuts.refreshDefaultIcons, libraryshortcuts.setIcon,
   libraryshortcuts.repairShortcut
 export librarylaunch.MaxLogBytes, librarylaunch.ForceCloseGraceSeconds,
   librarylaunch.appRunning, librarylaunch.reapProcesses, librarylaunch.takeExit,

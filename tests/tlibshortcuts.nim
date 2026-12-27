@@ -4,6 +4,7 @@
 import std/[json, options, os, sequtils, strutils, tables, unittest]
 import appglider/core/[cancel, catalog, shlex]
 import appglider/install/[desktopentry, launchoptions, library, records, shortcuts]
+from appglider/install/libraryshortcuts import isPastDefaultIcon
 import ./[fakegithub, helpers, libfixture]
 
 var fake = startFake()
@@ -390,6 +391,33 @@ suite "icons (test_icons)":
     check readFile(customPath) == readFile(lib2.defaultIcon)
     check lib2.usesDefaultIcon(app)
 
+
+suite "AppGlider's own icon in earlier releases":
+  test "copies of an earlier default icon are replaced, other icons are not":
+    let e = newLibEnv(fake)
+    defer: e.close()
+    let lib = e.lib
+    let icons = lib.dataDir / "icons"
+    let past = readFile(currentSourcePath.parentDir / "fixtures/icons/past-default.png")
+    check isPastDefaultIcon(past)
+    check not isPastDefaultIcon(past[0 .. ^2] & "x")
+    let old = customApp("owner/old-copy")
+    let own = customApp("owner/own-icon")
+    let linked = customApp("owner/linked-icon")
+    for app in [old, own, linked]: lib.addRepository(app)
+    createDir(icons)
+    let sameSize = past[0 .. ^2] & "x"
+    writeFile(icons / (old.id & ".png"), past)
+    writeFile(icons / (own.id & ".png"), sameSize)
+    writeFile(e.root / "outside.png", past)
+    createSymlink(e.root / "outside.png", icons / (linked.id & ".png"))
+    check not lib.usesDefaultIcon(old)
+
+    check lib.refreshDefaultIcons() == 1
+    check lib.usesDefaultIcon(old)
+    check readFile(icons / (own.id & ".png")) == sameSize
+    check readFile(e.root / "outside.png") == past
+    check lib.refreshDefaultIcons() == 0
 
 suite "shortcut and icon regressions":
   test "setIcon accepts a copy of the app taken before it changed":

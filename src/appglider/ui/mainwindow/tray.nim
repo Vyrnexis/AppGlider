@@ -3,6 +3,10 @@
 proc startupWorker(job: StartupJob) {.thread.} =
   {.cast(gcsafe).}:
     try:
+      discard job.lib.refreshDefaultIcons(job.cancel)
+    except CatchableError:
+      discard
+    try:
       discard job.lib.shortcuts.refreshShortcutNames(job.cancel)
     except CatchableError:
       discard
