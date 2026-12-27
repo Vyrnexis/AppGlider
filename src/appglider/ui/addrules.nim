@@ -9,7 +9,7 @@ import ../install/library
 import ./[actionrules, appstatus, pagedetails, selfrules]
 
 const
-  AddNote* = "Paste a public GitHub repository to find its latest AppImage."
+  AddNote* = "Enter a public GitHub URL or owner/repository."
   AddPrompt* = "Look up an app, or choose a file, before adding it."
   RepositoryHint* = "A GitHub address or owner/name"
   RepositoryPlaceholder* = "https://github.com/owner/application"
@@ -212,6 +212,22 @@ proc chooseBuild*(form: var AddForm, index: int): bool =
   form.build = form.choices[index - 1].pattern
   true
 
+proc repoConflict(repo: string, apps: openArray[App]): string =
+  if isOwnRepo(repo): return OwnRepoNote
+  for other in apps:
+    if cmpIgnoreCase(other.repo, repo) == 0:
+      return "Already in your library as " & other.name & "."
+  ""
+
+proc addressError*(text: string, apps: openArray[App]): string =
+  ## Local feedback only. A blank field keeps its hint until the user types.
+  if text.strip().len == 0: return ""
+  try:
+    # A custom display name can replace an invalid inferred name at lookup.
+    result = repoConflict(customApp(text, "App").repo, apps)
+  except ValueError as e:
+    result = e.msg
+
 proc beginLookup*(form: var AddForm, apps: openArray[App]): Option[LookupRequest] =
   ## Checks what was typed and starts a lookup; none when nothing is to be fetched.
   if form.busy or not form.active or form.windowBusy: return
@@ -224,15 +240,13 @@ proc beginLookup*(form: var AddForm, apps: openArray[App]): Option[LookupRequest
   except ValueError as e:
     form.say(e.msg, error = true)
     return
-  if isOwnRepo(app.repo):
-    form.say(OwnRepoNote, error = true)
+  let conflict = repoConflict(app.repo, apps)
+  if conflict.len > 0:
+    form.say(conflict, error = true)
     return
   var known: seq[KnownRepo]
   for other in apps:
     known.add (other.repo, other.name)
-    if cmpIgnoreCase(other.repo, app.repo) == 0:
-      form.say("Already in your library as " & other.name & ".", error = true)
-      return
   form.name = app.name
   form.candidate = some(app)
   form.asked = app
@@ -371,7 +385,7 @@ proc blocked*(form: AddForm): bool = form.busy or form.windowBusy
 
 proc fieldsEnabled*(form: AddForm): bool = not form.busy
 
-proc lookupButton*(form: AddForm, filePicked = false): ButtonState =
+proc lookupButton*(form: AddForm, filePicked = false, addressProblem = ""): ButtonState =
   ## Look up app, which cancels the lookup while one runs. It is the primary action until
   ## there is something to add (`filePicked`: a file waits to be added).
   result.primary = not form.ready and not filePicked
@@ -380,7 +394,7 @@ proc lookupButton*(form: AddForm, filePicked = false): ButtonState =
     result.enabled = not stopping
     result.label = if stopping: CancellingText else: CancelLabel
   else:
-    result.enabled = not form.blocked
+    result.enabled = not form.blocked and form.url.strip().len > 0 and addressProblem.len == 0
     result.label = LookUpLabel
 
 proc addTip(form: AddForm, readyTip: string): string =
