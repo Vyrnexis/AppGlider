@@ -96,6 +96,8 @@ linking an app to GitHub) and failures that need the user to act.
   AppGlider can use, or only has releases older than the installed version. Linking downloads
   nothing: the app keeps its name, icon, pin and launch options and becomes an ordinary
   GitHub app.
+- **Repository address** shows local format, duplicate and self-update errors below the field.
+  An empty field shows a hint. **Look up app** requires a valid address and never runs as you type.
 - **Add app page**: **Add from GitHub** (address, optional name, Look up app; the result
   offers an icon, Include pre-releases and Add to library), then **Add a file from this
   computer** with a one-line note that AppGlider cannot check such apps for updates and a
