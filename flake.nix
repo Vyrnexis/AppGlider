@@ -44,8 +44,11 @@
       nimFor =
         pkgs:
         pkgs.nim.override {
-          nim-unwrapped = pkgs.nim-unwrapped.overrideAttrs (_: {
+          nim-unwrapped = pkgs.nim-unwrapped.overrideAttrs (old: {
             version = "2.4.0";
+            # Links OpenSSL instead of loading it by name, and does not apply to
+            # 2.4.0. AppGlider finds its OpenSSL through `runtimeLibs`.
+            patches = builtins.filter (p: baseNameOf p != "openssl.patch") old.patches;
             src = pkgs.fetchurl {
               url = "https://nim-lang.org/download/nim-2.4.0.tar.xz";
               hash = "sha256-T6AIU7xqyS692STY4s5CUJ0/cI12o//MA04WKI4OAyU=";
