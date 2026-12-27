@@ -2,7 +2,7 @@
 ## Displays an app's header, release notes (What's new), Versions, Preferences
 ## and danger-styled Manage panel, matching `docs/design.md`.
 
-import std/[importutils, math, options, os, strutils]
+import std/[math, options, os, strutils]
 import nimvcl
 import ../core/catalog
 import ../github/assets
@@ -180,18 +180,17 @@ method canFocus*(r: NotesView): bool =
 proc revealSelectedLink(r: NotesView) =
   ## Scrolls the page to the link chosen with the keyboard: the notes are shown at their full
   ## height, so nimvcl, which scrolls the notes themselves, leaves the page where it was.
-  privateAccess(RichView)
-  privateAccess(typeof(r.fSpans[0]))
-  if not r.focusVisible or r.fLinkIndex >= r.fLinks.len: return
+  if not r.focusVisible: return
+  let bounds = r.selectedLinkBounds()
+  if bounds.isNone: return
   var page = r.parent
   while page != nil and not (page of ScrollBox): page = page.parent
   if page == nil: return
-  let link = r.fLinks[r.fLinkIndex]
-  let top = r.fSpans[link.a].rect.y
   let box = ScrollBox(page)
-  let notes = box.rectInAncestor(r)
-  box.scrollIntoView(float64(box.scrollPos.x), box.scrollPosY + float64(notes.y + top - LinkMargin), 1.0,
-                     float64(r.fSpans[link.b].rect.bottom - top + 2 * LinkMargin))
+  let link = bounds.get()
+  let origin = box.scrollPosY + float64(box.rectInAncestor(r).y + r.viewport.y) - r.scrollPosY
+  box.scrollIntoView(box.scrollPosX, origin + link.a - LinkMargin, 1.0,
+                     link.b - link.a + 2 * LinkMargin)
 
 method doKeyDown*(r: NotesView, key: var Key, shift: ShiftState) =
   let pressed = key

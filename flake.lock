@@ -37,17 +37,17 @@
     "nimvcl": {
       "flake": false,
       "locked": {
-        "lastModified": 1798053302,
-        "narHash": "sha256-Lw/9Qrkyw9fFp0sUaWWV8LIxm4H0TrWy6+7tTmf5xuQ=",
+        "lastModified": 1798336933,
+        "narHash": "sha256-lnM1qr37g/gAYOpCmybJ6LkjRqMti0tkDtSp4ONS0ec=",
         "owner": "Vyrnexis",
         "repo": "nimvcl",
-        "rev": "b0626ac5363fa857268e6eec0f0f967666a9b3c7",
+        "rev": "35619430ba05321ae8015511da9c2cafca19b0bf",
         "type": "github"
       },
       "original": {
         "owner": "Vyrnexis",
         "repo": "nimvcl",
-        "rev": "b0626ac5363fa857268e6eec0f0f967666a9b3c7",
+        "rev": "35619430ba05321ae8015511da9c2cafca19b0bf",
         "type": "github"
       }
     },
