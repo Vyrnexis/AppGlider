@@ -193,14 +193,13 @@ proc relayoutContent(v: AddPageView) =
   v.githubHeading.setBounds(CardPad, cy, innerW, 18'f32)
   cy += 18'f32 + 6'f32
 
-  let noteH = max(18'f32, estimateWrappedHeight(v.githubNoteLbl.caption, innerW, 13'f32))
-  v.githubNoteLbl.setBounds(CardPad, cy, innerW, noteH)
-  cy += noteH + 12'f32
-
   v.repoLabel.setBounds(CardPad, cy, innerW, 18'f32)
   cy += 18'f32 + 6'f32
   v.repoEdit.setBounds(CardPad, cy, innerW, ControlH)
-  cy += ControlH
+  cy += ControlH + 6'f32
+  let noteH = max(18'f32, estimateWrappedHeight(v.githubNoteLbl.caption, innerW, 13'f32))
+  v.githubNoteLbl.setBounds(CardPad, cy, innerW, noteH)
+  cy += noteH
 
   let showSuggest = v.suggestion.isSome
   v.suggestBtn.visible = showSuggest
@@ -369,6 +368,9 @@ method doResize*(v: AddPageView) =
 
 # ------------------------------------------------------------- sync & theme
 
+proc knownApps(v: AddPageView): seq[App] =
+  if v.callbacks.knownApps != nil: v.callbacks.knownApps() else: @[]
+
 proc syncForm*(v: AddPageView) =
   ## Syncs all GitHub-form widgets from `v.form`.
   v.syncingUi = true
@@ -381,6 +383,10 @@ proc syncForm*(v: AddPageView) =
   v.previewSwitch.checked = v.form.preview
 
   let editable = v.form.fieldsEnabled
+  let problem = if editable: addressError(v.form.url, v.knownApps()) else: ""
+  v.repoEdit.errorText = problem
+  v.githubNoteLbl.caption = if problem.len > 0: problem else: AddNote
+  v.githubNoteLbl.fontColor = if problem.len > 0: v.appTheme.danger else: v.appTheme.muted
   v.repoEdit.enabled = editable
   v.nameEdit.enabled = editable
   v.previewSwitch.enabled = editable
@@ -419,7 +425,7 @@ proc syncForm*(v: AddPageView) =
       v.repoIconCombo.itemIndex = items.high
     v.repoIconPreview.setPreviewPng(v.form.selectedIcon())
 
-  applyButtonState(v.lookupBtn, v.form.lookupButton(v.hasFileResult), v.appTheme)
+  applyButtonState(v.lookupBtn, v.form.lookupButton(v.hasFileResult, problem), v.appTheme)
   applyButtonState(v.confirmRepoBtn, v.form.addButton(), v.appTheme)
   applyButtonState(v.confirmInstallBtn, v.form.installButton(), v.appTheme)
 
@@ -445,7 +451,6 @@ proc applyTheme*(v: AddPageView, at: AppTheme) =
   v.githubHeading.font = font(DefaultFamily, 13'f32, {fsBold})
   v.githubHeading.fontColor = at.muted
   v.githubNoteLbl.font = font(DefaultFamily, 13'f32)
-  v.githubNoteLbl.fontColor = at.muted
   v.repoLabel.font = font(DefaultFamily, 13'f32, {fsBold})
   v.repoLabel.fontColor = at.text
   v.nameLabel.font = font(DefaultFamily, 13'f32, {fsBold})
@@ -639,10 +644,8 @@ proc triggerLookup(v: AddPageView) =
       if v.callbacks.onCancelLookup != nil:
         v.callbacks.onCancelLookup()
     return
-  let known =
-    if v.callbacks.knownApps != nil: v.callbacks.knownApps()
-    else: @[]
-  let req = v.form.beginLookup(known)
+  if not v.lookupBtn.enabled: return
+  let req = v.form.beginLookup(v.knownApps())
   v.syncForm()
   if req.isSome and v.callbacks.onLookupRepo != nil:
     v.callbacks.onLookupRepo(req.get)

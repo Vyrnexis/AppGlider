@@ -5,7 +5,7 @@ import std/[importutils, json, options, os, sequtils, strutils, unittest]
 import nimvcl
 import appglider/core/[catalog, qtini]
 import appglider/install/[launchoptions, library, records]
-import appglider/ui/[a11y, addpage, apppage, appstatus, banners, filterheader, librarylist,
+import appglider/ui/[a11y, addpage, addrules, apppage, appstatus, banners, filterheader, librarylist,
                      librarywindow, notes, selfrules, settingspage, sidebar, theme, viewlogic]
 import ./[fakegithub, helpers, libfixture]
 
@@ -443,6 +443,35 @@ suite "settings, app and add page accessibility":
       check all.nodeOf(fade).role == arPanel
       check all.nodeOf(fade).name == ""
       check all.items(fade).len == 0
+
+  test "repository errors clear on correction and only Enter starts a lookup":
+    withForm form:
+      privateAccess(AddPageView)
+      let page = newAddPageView(form)
+      page.setBounds(0, 0, 600, 500)
+      var requests = 0
+      page.callbacks.onLookupRepo = proc(req: LookupRequest) = inc requests
+      discard page.startForm()
+      let field = page.repoEdit
+      check not page.lookupBtn.enabled and field.errorText == ""
+      field.text = "owner/"
+      check field.errorText.len > 0 and not page.lookupBtn.enabled
+      check page.githubNoteLbl.caption == field.errorText
+      check asInvalid in snapshotOf(form).nodeOf(field).states
+      var key = keyEnter
+      field.onKeyDown(field, key, {})
+      check requests == 0
+      page.offerClipboard("https://github.com/owner/tool/releases")
+      check page.suggestBtn.visible and field.text == "owner/"
+      page.suggestBtn.onClick(page.suggestBtn)
+      check field.text == "https://github.com/owner/tool"
+      check field.errorText == "" and page.lookupBtn.enabled
+      check asInvalid notin snapshotOf(form).nodeOf(field).states
+      check requests == 0
+      key = keyEnter
+      field.onKeyDown(field, key, {})
+      check requests == 1 and page.lookupBtn.caption == CancelLabel
+      check page.lookupBtn.enabled
 
   test "the icon preview is an image":
     withForm form:

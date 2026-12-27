@@ -5,6 +5,20 @@ import appglider/install/library
 import appglider/ui/addrules
 
 suite "addrules":
+  test "address feedback follows the lookup parser and library":
+    let apps = @[customApp("owner/tool", "My tool")]
+    check addressError("  ", apps) == ""
+    for text in ["owner/", "https://github.com", "https://gitlab.com/owner/tool",
+                 "github.com/owner/TOOL/releases", "Vyrnexis/AppGlider"]:
+      var form = initAddForm()
+      discard form.start()
+      form.setUrl(text)
+      check form.beginLookup(apps).isNone
+      check addressError(text, apps) == form.status
+    for text in ["owner/new", " https://github.com/owner/new.git ",
+                 "github.com/owner/new/releases/tag/v2"]:
+      check addressError(text, apps) == ""
+
   test "beginLookup validates repository, own repo, and duplicates":
     var form = initAddForm()
     discard form.start()
