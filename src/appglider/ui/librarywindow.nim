@@ -536,6 +536,22 @@ form MainWindow:
     if appeared and self.visible and self.activeView == avLibrary:
       self.welcomeView.focusFirst()
 
+  proc filterLibrary(self: MainWindow) =
+    # Search and filter changes only affect the visible rows. Status, ordering,
+    # update counts and the tray menu still describe the entire library.
+    let onUpdates = self.activePage == npUpdates
+    let effectiveFilter = if onUpdates: lfUpdates else: self.activeFilter
+    let query = self.searchEdit.text
+    let visibleRows = filterRows(self.allRows, effectiveFilter, query)
+    let reorderOk = canReorder(effectiveFilter, query)
+    let hiddenMatches = visibleRows.len == 0 and effectiveFilter == lfInstalled and
+      query.strip().len > 0 and filterRows(self.allRows, lfAll, query).len > 0
+    self.libraryList.showAllBtn.visible = hiddenMatches
+    let emptyMsg = if hiddenMatches: "No installed apps match. See matching apps in All."
+                   else: emptyListMessage(self.allRows.len, onUpdates, query)
+    self.libraryList.setRows(visibleRows, reorderOk, emptyMsg)
+    self.syncWelcome(self.libraryList.rows.len, onUpdates, query)
+
   proc rebuildRows(self: MainWindow) =
     let ordered = orderApps(self.allApps, self.pinnedIds, self.customOrderIds)
     var rows: seq[RowItem]
@@ -573,17 +589,7 @@ form MainWindow:
     self.updatesBanner.visible = showBanner
     self.updatesBanner.invalidate()
 
-    let effectiveFilter = if onUpdates: lfUpdates else: self.activeFilter
-    let query = self.searchEdit.text
-    let visibleRows = filterRows(self.allRows, effectiveFilter, query)
-    let reorderOk = canReorder(effectiveFilter, query)
-    let hiddenMatches = visibleRows.len == 0 and effectiveFilter == lfInstalled and
-      query.strip().len > 0 and filterRows(self.allRows, lfAll, query).len > 0
-    self.libraryList.showAllBtn.visible = hiddenMatches
-    let emptyMsg = if hiddenMatches: "No installed apps match. See matching apps in All."
-                   else: emptyListMessage(self.allRows.len, onUpdates, query)
-    self.libraryList.setRows(visibleRows, reorderOk, emptyMsg)
-    self.syncWelcome(visibleRows.len, onUpdates, query)
+    self.filterLibrary()
     self.syncOpenAppPage()
 
   proc refreshRow(self: MainWindow, appId: string) =
@@ -742,14 +748,14 @@ form MainWindow:
 
     self.headerBar.onFilterChange = proc(f: LibraryFilter) =
       win.activeFilter = f
-      win.rebuildRows()
+      win.filterLibrary()
 
     self.libraryList.showAllBtn.onClick = proc(_: Control) =
       win.headerBar.selectFilter(lfAll)
       win.libraryList.setFocus()
 
     self.searchEdit.onChange = proc(_: Control) =
-      win.rebuildRows()
+      win.filterLibrary()
 
     self.selfUpdateBanner.onDismiss = proc(_: Control) =
       dismissSelfBanner(win.selfCheck, win.settings, win.selfUpdateReadyVersion)
