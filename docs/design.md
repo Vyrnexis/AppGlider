@@ -59,6 +59,8 @@ linking an app to GitHub) and failures that need the user to act.
   toolbar puts them back in A–Z order after a confirmation). Dragging works in Library with
   All or Installed and no search text, never in Updates; hidden apps keep their places. Pinned
   apps stay on top whatever the order.
+- **Search** filters as you type. Ctrl+F focuses the field. Escape or × clears it.
+  If Installed hides every match, **Show in All** keeps the query and switches to All.
 - Results and problems are reported in a notice line at the bottom of the window, on
   every page, which can be closed.
 - **App page**: header (large icon, name, repository as a link to GitHub and description,
