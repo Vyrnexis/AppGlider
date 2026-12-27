@@ -167,17 +167,16 @@ proc canHoldAfterRollback*(app: App): bool = not app.manual and not app.holdUpda
 
 proc rollbackPrompt*(app: App, target: string): Prompt =
   confirmation("Roll back " & app.name & "?",
-    "Go back to " & target & " of " & app.name &
-    "? The current version is kept, so you can switch back to it.", "Roll back",
+    "AppGlider will restore " & target & " and keep the current version so you can switch back.",
+    "Roll back",
     if canHoldAfterRollback(app):
-      "Hold at " & target & " so the newer version isn't offered again"
+      "Hold updates at the restored version"
     else: "",
     checked = true)
 
 proc forceClosePrompt*(name: string): Prompt =
-  result = confirmation("Force close " & name & "?", "Force close " & name & "?",
-                        "Force close")
-  result.detail = "Any unsaved work in it will be lost."
+  confirmation("Force close " & name & "?", "Any unsaved work in it will be lost.",
+               "Force close")
 
 proc closeBeforeRollback*(name: string): string =
   "Close " & name & " before rolling it back, or force close it."

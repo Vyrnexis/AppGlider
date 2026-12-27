@@ -41,8 +41,11 @@ form AskForm:
   proc setup(self: AskForm, prompt: Prompt) =
     self.caption = prompt.title
     self.chosen = prompt.escapeButton
+    # App names and paths may contain literal ampersands.
+    self.msg.showAccelChar = false
     self.msg.caption =
-      if prompt.detail.len > 0: prompt.text & "\n\n" & prompt.detail else: prompt.text
+      if prompt.detail.len > 0: prompt.text & "\n\n" & prompt.detail
+      else: prompt.title & "\n\n" & prompt.text
     self.tick.visible = prompt.checkbox.len > 0
     self.tick.caption = prompt.checkbox
     self.tick.checked = prompt.checked
@@ -59,7 +62,7 @@ form AskForm:
       widest = max(widest, b.width)
     rowW += AskGap * float32(max(self.buttonList.len - 1, 0))
     let stacked = rowW > AskRowWidth
-    var textW = AskTextWidth
+    let textW = AskTextWidth
     var textH = 20'f32
     if self.canMeasure:
       textH = ceil(self.msg.measure(self.msg.caption, self.msg.font, textW).h)
@@ -90,16 +93,16 @@ form AskForm:
     self.setBounds(self.left, self.top, w, y + AskPad - 4)
   onShow: AskForm(sender).fit()
 
-proc ask(prompt: Prompt): tuple[button: int, ticked: bool] =
+proc ask*(prompt: Prompt): tuple[button: int, ticked: bool] =
   ## Shows `prompt` modally; the button pressed (the escape one when the dialog is
-  ## closed) and whether the checkbox was ticked.
+  ## closed) and whether the accepted action includes the optional choice.
   let dlg = newAskForm()
   if gActiveWindow != nil: dlg.icon = gActiveWindow.icon
   dlg.setup(prompt)
   try:
     discard dlg.showModal()
     result = (button: dlg.chosen,
-              ticked: prompt.checkbox.len > 0 and dlg.tick.checked)
+              ticked: dlg.chosen != prompt.escapeButton and prompt.checkbox.len > 0 and dlg.tick.checked)
   finally:
     dlg.freeWindow()
 
