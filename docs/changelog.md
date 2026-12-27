@@ -2,6 +2,16 @@
 
 What changed in each release of AppGlider, newest first. Releases up to 0.3.0 were published as AppHarbour. Full notes for each release are on the [Releases page](https://github.com/Vyrnexis/AppGlider/releases). Ideas that may come next are on the [roadmap](roadmap.md).
 
+## 2.3.0 — 27 December 2026
+
+- **Starts much faster.** With 100 apps in the library, the window opened in about 0.2 seconds instead of 1.1 on the test computer. AppGlider's own icon is now a smaller file, and the copies saved for apps without an icon are replaced the first time you start this version, so that one start is not faster yet. Icons you chose yourself are not touched.
+- **Almost nothing to do in the background.** While it waits in the tray, AppGlider now wakes about once a second instead of hundreds of times, which saves battery. The tray menu and icon also respond sooner.
+- **Fast with screen readers.** A screen reader such as Orca now reads the whole window at once, where a large library used to take several seconds.
+- **Easier searching.** Escape or **×** clears the search. If **Installed** hides every match, **Show in All** shows them without typing the search again. Searching and filtering a large library is also much quicker.
+- **Clearer Add app page.** A mistake in a repository address, or an app you already have, is shown below the field as you type.
+- **Clearer confirmations.** Questions such as removing an app show what will happen below the question, and the button names the action. **Cancel** is selected first, so pressing Enter by accident changes nothing.
+- **Built on a newer nimvcl.** Updated the GUI toolkit from `nimvcl 0.10.1` to a version just after `0.11.1`.
+
 ## 2.2.1 — 24 December 2026
 
 - **Linking works with preview versions.** AppGlider now reads versions such as `0.2.0-dev.33.26` in full from file names, so apps that only publish previews, such as Kiln Launcher, can be linked to GitHub (#26). It also understands names that include a C library version, such as `.glibc2.34`, and file names that leave out the ending of the release's tag, as VSCodium's do.
