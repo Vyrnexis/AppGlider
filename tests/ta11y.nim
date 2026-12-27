@@ -492,7 +492,7 @@ suite "keyboard access":
   template duringConfirmation(body: untyped) =
     Application.queue(proc() {.closure, gcsafe.} =
       {.cast(gcsafe).}:
-        let dialog {.inject.} = TaskDlgForm(modalForm())
+        let dialog {.inject.} = modalForm()
         body)
 
   test "Enter, Escape and closing the window cancel confirmations":
@@ -500,38 +500,38 @@ suite "keyboard access":
       let prompt = rollbackPrompt(starter[0], "v1.0")
       duringConfirmation:
         check dialog.caption == prompt.title
-        check dialog.activeControl == Control(dialog.commonButtonList[0])
-        check dialog.verifyCheck.checked
+        check dialog.activeControl.caption == "Cancel"
+        check findControl(dialog, CheckBox).checked
         dialog.press(keyEnter)
-      check askConfirmation(prompt) == (prompt.escapeButton, false)
+      check ask(prompt) == (prompt.escapeButton, false)
       duringConfirmation:
         dialog.press(keyEscape)
-      check askConfirmation(prompt) == (prompt.escapeButton, false)
+      check ask(prompt) == (prompt.escapeButton, false)
       duringConfirmation:
         dialog.close()
-      check askConfirmation(prompt) == (prompt.escapeButton, false)
+      check ask(prompt) == (prompt.escapeButton, false)
 
   test "confirmation returns only the visible checkbox choice":
     withForm form:
       duringConfirmation:
-        check not dialog.verifyCheck.checked
-        check dialog.customButtons[0].caption == "Uninstall"
-        dialog.verifyCheck.checked = true
-        dialog.customButtons[0].click()
-      check askConfirmation(uninstallPrompt(starter[0])) == (0, true)
+        check not findControl(dialog, CheckBox).checked
+        check findControl(dialog, Button).caption == "Uninstall"
+        findControl(dialog, CheckBox).checked = true
+        findControl(dialog, Button).click()
+      check ask(uninstallPrompt(starter[0])) == (0, true)
       duringConfirmation:
-        check dialog.verifyCheck.checked
-        dialog.verifyCheck.checked = false
-        dialog.customButtons[0].click()
-      check askConfirmation(rollbackPrompt(starter[0], "v1.0")) == (0, false)
+        check findControl(dialog, CheckBox).checked
+        findControl(dialog, CheckBox).checked = false
+        findControl(dialog, Button).click()
+      check ask(rollbackPrompt(starter[0], "v1.0")) == (0, false)
       let manual = rollbackPrompt(manualApp("R&D Tool", "Sketch.AppImage"), "v1")
       duringConfirmation:
         check dialog.caption == manual.title
         check snapshotOf(dialog).nodeOf(dialog).name == manual.title
-        check displayText(dialog.titleLbl.caption) == manual.title
-        check not dialog.verifyCheck.visible
-        dialog.customButtons[0].click()
-      check askConfirmation(manual) == (0, false)
+        check manual.title in findControl(dialog, Label).caption
+        check not findControl(dialog, CheckBox).visible
+        findControl(dialog, Button).click()
+      check ask(manual) == (0, false)
 
   test "a row chosen with the arrow keys says what pointing at it does":
     withForm form:

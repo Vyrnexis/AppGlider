@@ -7,7 +7,6 @@
 
 import std/[hashes, options, strutils, unicode]
 import ./toolkit
-from nimvcl/controls/taskdialog import TaskDlgForm
 import ./[addpage, apppage, appstatus, banners, filterheader, librarylist, selfrules,
           settingspage, sidebar, viewlogic]
 
@@ -213,9 +212,12 @@ proc describeSpace(p: SpaceUsedPanel, node: var A11yNode,
 proc describeControl(c: Control, node: var A11yNode, items: var seq[A11yVirtualItem],
                      limit: int): bool =
   result = true
-  if c of TaskDlgForm:
+  if c of Form and '&' in c.caption:
     # Native window captions contain literal ampersands, not button mnemonics.
     node.role = arWindow
+    node.name = c.caption
+  elif c of Label and not Label(c).showAccelChar and '&' in c.caption:
+    node.role = arLabel
     node.name = c.caption
   elif c of SidebarView:
     node.role = arList
