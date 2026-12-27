@@ -237,6 +237,9 @@ secondary 13 px, hints and chips 12 px. Section headings in panels are 13 px bol
 - There is one primary (accent-filled) button per area: the action people most likely want.
 - Destructive actions use `danger` text and border, sit in a Manage area at the end of the
   page and always confirm.
+- Confirmations show the question above the consequences, with any optional choice below.
+  The action button names the operation. Cancel has initial focus. Escape and closing the
+  window cancel. Running-app choices keep stacked buttons when the labels need more room.
 - Every interactive control is reachable by keyboard with a visible focus ring (2 px accent
   outline) and has a name, role and action for screen readers (AT-SPI). A control without a
   caption of its own is named by its row's label (`focusControl`). A drawn control with
