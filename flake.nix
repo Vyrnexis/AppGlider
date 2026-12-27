@@ -7,7 +7,7 @@
     # The Nim packages AppGlider builds with. nimvcl is at the commit named
     # NIMVCL_REF in .github/workflows/appimage.yml; keep the two the same.
     nimvcl = {
-      url = "github:Vyrnexis/nimvcl/35619430ba05321ae8015511da9c2cafca19b0bf";
+      url = "github:Vyrnexis/nimvcl/ba05e409c0b6e7ca8536872b293313c898de2814";
       flake = false;
     };
     nim-sdl3 = {
