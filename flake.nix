@@ -7,7 +7,7 @@
     # The Nim packages AppGlider builds with. nimvcl is at the commit named
     # NIMVCL_REF in .github/workflows/appimage.yml; keep the two the same.
     nimvcl = {
-      url = "github:Vyrnexis/nimvcl/35619430ba05321ae8015511da9c2cafca19b0bf";
+      url = "github:Vyrnexis/nimvcl/ba05e409c0b6e7ca8536872b293313c898de2814";
       flake = false;
     };
     nim-sdl3 = {
@@ -127,7 +127,7 @@
             install -Dm644 packaging/io.github.vyrnexis.AppGlider.appdata.xml \
               $out/share/metainfo/io.github.vyrnexis.AppGlider.appdata.xml
             install -Dm644 src/appglider/assets/icons/appglider-taskbar.png \
-              $out/share/icons/hicolor/1024x1024/apps/appglider.png
+              $out/share/icons/hicolor/256x256/apps/appglider.png
             install -Dm644 -t $out/share/doc/appglider LICENSE ATTRIBUTION.md THIRD_PARTY_NOTICES.md
             runHook postInstall
           '';

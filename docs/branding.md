@@ -26,9 +26,12 @@ for both and the light-surface variant are in `docs/branding/icons/`.
 
 The vector source is `docs/branding/appglider-icon.svg`: the feathers have real gaps cut
 between them so they render cleanly across light and dark backgrounds.
-`src/appglider/assets/icons/appglider.png` is its 1024 px render. AppGlider scales these PNGs
+`src/appglider/assets/icons/appglider.png` is its 256 px render. AppGlider scales these PNGs
 to the sizes it needs for the sidebar, desktop shortcut and tray; no extra dependency is
-needed. The bundled icons for the ArtCraft example catalog's apps remain separate.
+needed. Keep them at 256 px: they are decoded at every start, and larger ones slow it down.
+When `appglider.png` changes, add the size and SHA-256 of the old file to `PastDefaultIcons`
+in `src/appglider/install/libraryshortcuts.nim`, so copies saved for apps without an icon of
+their own are still recognised. The bundled icons for the ArtCraft example catalog's apps remain separate.
 
 The names, file names and paths AppGlider uses are listed in the
 [files and folders page](how-it-works/files-and-folders.md#names-and-identifiers).

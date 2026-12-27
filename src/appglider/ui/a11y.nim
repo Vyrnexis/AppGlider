@@ -2,8 +2,8 @@
 ##
 ## `newAppGliderA11yBuilder` describes the controls nimvcl cannot infer (they
 ## draw their own items), and `A11yController` publishes the tree on the
-## accessibility bus. The owner marks the controller dirty when the UI changes,
-## then calls `syncIfDirty` and `pump` from its idle handler or a timer.
+## accessibility bus. Nothing is announced there, so the owner calls `answer` only
+## when a screen reader has asked something (see `setupAccessibility`).
 
 import std/[hashes, options, strutils, unicode]
 import ./toolkit
@@ -15,8 +15,6 @@ type
     appName*: string
     builder*: A11yBuilder
     bridge*: AtspiBridge
-    dirty: bool
-    pumping: bool
     closed: bool
 
 # ------------------------------------------------------------------ helpers
@@ -282,11 +280,7 @@ proc newA11yController*(appName = "AppGlider", connect = true): A11yController =
   ## Never raises for a missing accessibility bus; check `isAvailable`. With
   ## `connect = false` nothing goes on the bus (tests).
   A11yController(appName: appName, builder: newAppGliderA11yBuilder(),
-                 bridge: newAtspiBridge(appName, connect), dirty: true)
-
-proc markDirty*(c: A11yController) =
-  ## Asks the next `syncIfDirty` to rebuild the tree.
-  c.dirty = true
+                 bridge: newAtspiBridge(appName, connect))
 
 proc buildSnapshot*(c: A11yController, forms: openArray[Form]): A11ySnapshot =
   ## The tree of `forms`, without publishing it.
@@ -296,10 +290,6 @@ proc sync*(c: A11yController, forms: openArray[Form]) =
   ## Rebuilds the tree and publishes it.
   if c.closed: return
   c.bridge.update(c.buildSnapshot(forms))
-  c.dirty = false
-
-proc syncIfDirty*(c: A11yController, forms: openArray[Form]) =
-  if c.dirty: c.sync(forms)
 
 proc snapshot*(c: A11yController): A11ySnapshot =
   ## The last published tree.
@@ -309,16 +299,20 @@ proc isAvailable*(c: A11yController): bool =
   ## True while connected to an accessibility bus.
   not c.closed and c.bridge.isAvailable
 
-proc pump*(c: A11yController) =
-  ## Answers pending queries without blocking.
-  # An action may open a modal dialog, whose event loop calls this again while
-  # D-Bus is still dispatching; D-Bus cannot dispatch recursively.
-  if c.closed or c.pumping: return
-  c.pumping = true
-  try:
-    c.bridge.pump()
-  finally:
-    c.pumping = false
+proc answer*(c: A11yController, forms: openArray[Form]) =
+  ## Answers the waiting queries from a tree of `forms` as they are now, without
+  ## blocking. An action may open a modal dialog, whose event loop calls this again.
+  if c.closed: return
+  c.sync(forms)
+  c.bridge.pump()
+
+proc pollFd*(c: A11yController): cint =
+  ## Readable when `answer` has work; -1 without an accessibility bus.
+  if c.closed: -1.cint else: c.bridge.pollFd
+
+proc hasPending*(c: A11yController): bool =
+  ## Queries already read from `pollFd` wait for `answer`.
+  not c.closed and c.bridge.hasPending
 
 proc close*(c: A11yController) =
   ## Leaves the accessibility bus. Idempotent.

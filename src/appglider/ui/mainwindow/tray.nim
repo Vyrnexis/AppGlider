@@ -3,6 +3,10 @@
 proc startupWorker(job: StartupJob) {.thread.} =
   {.cast(gcsafe).}:
     try:
+      discard job.lib.refreshDefaultIcons(job.cancel)
+    except CatchableError:
+      discard
+    try:
       discard job.lib.shortcuts.refreshShortcutNames(job.cancel)
     except CatchableError:
       discard
@@ -54,37 +58,24 @@ proc a11yForms*(win: MainWindow): seq[Form] =
 proc setupAccessibility*(win: MainWindow, connect = true) =
   ## Connects the Linux AT-SPI bridge so screen readers can inspect and operate the UI.
   ## A no-op when `NO_AT_BRIDGE=1` is set or no accessibility bus is present.
-  if win.a11y != nil:
-    win.a11y.close()
-    win.a11y = nil
-  if win.a11yTimer != nil:
-    win.a11yTimer.free()
-    win.a11yTimer = nil
-  Application.removeIdleHook("appglider.a11y")
+  win.closeAccessibility()
   win.a11y = newA11yController("AppGlider", connect = connect)
-  if win.a11y.isAvailable:
-    win.a11y.sync(win.a11yForms())
-    let w = win
-    var fromA11yTimer = false
-    Application.addIdleHook("appglider.a11y", proc() =
-      if w.a11y == nil or not w.a11y.isAvailable or w.quitting:
-        return
-      if fromA11yTimer:
-        fromA11yTimer = false
-        w.a11y.syncIfDirty(w.a11yForms())
-      else:
-        w.a11y.sync(w.a11yForms())
-        w.a11y.pump())
-    let t = newTimer(win, interval = 100)
-    t.onTimer = proc(_: Timer) =
-      if w.a11y != nil and w.a11y.isAvailable and not w.quitting:
-        fromA11yTimer = true
-        w.a11y.pump()
-    t.enabled = true
-    win.a11yTimer = t
+  if not win.a11y.isAvailable: return
+  let controller = win.a11y  # an action may quit, which closes and clears `win.a11y`
+  let answer = proc() =
+    controller.answer(win.a11yForms())
+    if not controller.isAvailable and win.a11y == controller:
+      win.closeAccessibility()  # the bus has gone
+  # A screen reader sends one query at a time and waits, so each answer counts.
+  win.a11yWatch = watchFd(controller.pollFd, answer,
+                          proc(): bool = controller.hasPending)
+  if win.a11yWatch == nil:
+    win.a11yTimer = newTimer(win, interval = 100)
+    win.a11yTimer.onTimer = proc(_: Timer) = answer()
+    win.a11yTimer.enabled = true
 
 proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
-  ## Sets up the system tray icon, D-Bus desktop notifier + poll timer, and close-to-tray.
+  ## Sets up the system tray icon, desktop notifier and close-to-tray.
   let tray = newTrayIcon(win, tooltip = "AppGlider", iconPath = iconPath)
   tray.onClick = proc() =
     if win.visible:
@@ -131,13 +122,6 @@ proc setupDesktopIntegration*(win: MainWindow, iconPath: string) =
       win.scheduledCheck()
   restartSchedule(autoCheck, checkIntervalHours(win.settings))
   win.checkTimer = autoCheck
-
-  let timer = newTimer(win, interval = 250)
-  timer.onTimer = proc(_: Timer) =
-    if win.notifier != nil:
-      win.notifier.poll()
-  timer.enabled = true
-  win.dbusTimer = timer
 
   # Running apps: looked up every few seconds, also while hidden (the tray menu launches
   # them), less often then.

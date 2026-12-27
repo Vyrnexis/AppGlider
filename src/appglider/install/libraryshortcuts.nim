@@ -1,7 +1,8 @@
 ## The library's side of `install/shortcuts`: icons, menu entries, saved launch options and
 ## the desktop files kept about an app. Part of `install/library`.
 
-import std/[options, os, tables]
+import std/[options, os, sequtils, strutils, tables]
+import nimcrypto/[hash, sha2]
 import ../core/[cancel, catalog, storage]
 import ../github/icons
 import ./[launchoptions, librarycore, libraryprefs, libraryregistry, records, shortcuts]
@@ -97,6 +98,39 @@ proc usesDefaultIcon*(lib: Library, app: App): bool =
       readFile(path) == readFile(lib.defaultIcon)
   except OSError, IOError:
     false
+
+const PastDefaultIcons = [
+  ## Size and SHA-256 of AppGlider's own icon in earlier releases.
+  (889832, "f168539a7bcc6acb437ff97cfdf94879194a4021786c7718ee8b89f393973109"),  # 0.1.0
+  (30578, "ff74d79e73579ff9fc2cd0140b8c59e86c48fb9eaeb2988040cf565ce572bd6e"),   # 0.4.0
+  (43576, "09b2a24a55e27d5c612b0dd281ddb9da83a7ac8e6a8cb7fe1325f7df49b01db4"),   # 0.7.1
+  (95706, "564450bcf6f1247006a66aef6128d6e5aade6c010f93ee927a9bb7587db88e78")]   # 2.1.1
+
+func isPastDefaultIcon*(png: string): bool =
+  for (size, digest) in PastDefaultIcons:
+    if png.len == size: return ($sha256.digest(png)).toLowerAscii == digest
+
+proc refreshDefaultIcons*(lib: Library, cancel: CancelToken = nil): int =
+  ## Installing an app without an icon saves a copy of AppGlider's own. Replaces copies
+  ## of an earlier release's icon with the current one, so `usesDefaultIcon` still knows
+  ## them and the smaller file loads faster. Icons of any other content are not touched.
+  ## Returns how many were replaced.
+  let directory = lib.dataDir / "icons"
+  if lib.defaultIcon.len == 0 or isLink(directory): return
+  let current = readFile(lib.defaultIcon)
+  for app in lib.apps:
+    if cancel.isCancelled: break
+    let path = directory / (app.id & ".png")
+    try:
+      if isLink(path) or not fileExists(path) or
+          not PastDefaultIcons.anyIt(it[0] == getFileSize(path)): continue
+      libLocked(lib):  # an icon chosen meanwhile is saved under the same lock
+        if not isLink(directory) and not isLink(path) and
+            isPastDefaultIcon(readFile(path)):
+          atomicBytes(path, current)
+          inc result
+    except OSError, IOError:
+      continue
 
 proc refreshOwnedShortcut(lib: Library, app: App): bool =
   ## Rewrites the app's menu entry when it is installed and has a shortcut of ours.

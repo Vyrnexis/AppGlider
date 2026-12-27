@@ -723,31 +723,27 @@ suite "accessibility controller":
     withForm form:
       let c = newA11yController("AppGlider", connect = false)
       check not c.isAvailable
-      c.pump()
-      c.syncIfDirty([form])
+      check c.pollFd == -1 and not c.hasPending
+      c.answer([form])
       check c.snapshot.nodes.len > 1
       check c.snapshot.appName == "AppGlider"
       newNoticeBanner(form, 0, 0, 500, 36).appTheme = testTheme
       let before = c.snapshot.nodes.len
-      c.syncIfDirty([form])  # clean: not rebuilt
-      check c.snapshot.nodes.len == before
-      c.markDirty()
-      c.syncIfDirty([form])
-      check c.snapshot.nodes.len > before
+      c.answer([form])  # from the window as it is now
+      let last = c.snapshot.nodes.len
+      check last > before
       c.close()
       c.close()
       check not c.isAvailable
-      c.pump()
-      c.markDirty()
-      let last = c.snapshot.nodes.len
-      c.syncIfDirty([form])  # closed: nothing is published
+      newNoticeBanner(form, 0, 40, 500, 36).appTheme = testTheme
+      c.answer([form])  # closed: nothing is published
       check c.snapshot.nodes.len == last
 
   test "NO_AT_BRIDGE keeps a connecting controller off the bus":
     withEnv("NO_AT_BRIDGE", "1"):
       let c = newA11yController("AppGlider")
       check not c.isAvailable
-      c.pump()
+      check c.pollFd == -1
       c.close()
       c.close()
 
