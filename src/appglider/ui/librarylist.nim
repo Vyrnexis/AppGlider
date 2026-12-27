@@ -1,7 +1,7 @@
 ## The owner-drawn list of library rows.
 
 import std/[math, os, sets, tables]
-import nimvcl
+import ./toolkit
 import ../core/catalog
 import ./[appstatus, drawhelpers, metrics, theme, tokens, viewlogic]
 

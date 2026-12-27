@@ -1,7 +1,7 @@
 ## The library page's self-update, updates and notice banners.
 
 import std/[math, strutils]
-import nimvcl
+import ./toolkit
 import ./[drawhelpers, hotspots, metrics, selfrules, theme, tokens]
 
 # ---------------------------------------------------------- SelfUpdateBanner

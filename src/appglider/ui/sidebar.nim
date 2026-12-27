@@ -1,7 +1,7 @@
 ## The main window's owner-drawn sidebar.
 
 import std/math
-import nimvcl
+import ./toolkit
 import ../version
 import ./[appstatus, drawhelpers, hotspots, metrics, theme, tokens]
 

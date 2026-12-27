@@ -5,7 +5,7 @@
 
 import std/[locks, math, monotimes, options, os, sets, strutils, tables, times]
 from sdl3 import openURL
-import nimvcl
+import ./toolkit
 import ../core/[cancel, catalog, catalogfile, preferences, qtini]
 import ../github/[assets, download, http, icons, releaseinfo, status]
 import ../install/[appimage, hooks, launchoptions, library, linking, manual, place,
@@ -793,7 +793,7 @@ include mainwindow/tray
 proc screenArea(): Option[tuple[width, height: int]] =
   ## The primary screen's usable area in logical pixels, or none when no display is known.
   initPlatform()
-  let area = primaryScreenArea()
+  let area = primaryScreenArea(forcedScale(), userZoom())
   if area.ok and area.w > 0 and area.h > 0:
     return some((width: area.w, height: area.h))
   none(tuple[width, height: int])

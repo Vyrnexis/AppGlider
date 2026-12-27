@@ -1,7 +1,7 @@
 ## The library page's title with its All / Installed pills.
 
 import std/math
-import nimvcl
+import ./toolkit
 import ./[appstatus, hotspots, metrics, theme, viewlogic]
 
 type

@@ -1,7 +1,7 @@
 ## The first-run panel that stands in for the list while the library is empty.
 
 import std/math
-import nimvcl
+import ./toolkit
 import ./[apppage, selfrules, theme, viewlogic]
 
 const

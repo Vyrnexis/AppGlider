@@ -1,6 +1,6 @@
 ## Mouse handling shared by the owner-drawn controls that hold several clickable parts.
 
-import nimvcl
+import ./toolkit
 
 const NoSpot* = -1
 

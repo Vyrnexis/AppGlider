@@ -1,6 +1,6 @@
 ## Small drawing and formatting helpers shared by the UI modules.
 
-import nimvcl
+import ./toolkit
 import ./[theme, tokens, viewlogic]
 
 export viewlogic.primaryButtonLabel, viewlogic.appInitial, viewlogic.formatBytes
