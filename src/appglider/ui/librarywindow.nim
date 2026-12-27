@@ -177,7 +177,8 @@ form MainWindow:
           width = 240
           height = 40
 
-        Edit searchEdit:
+        SearchEdit searchEdit:
+          searchDelay = 0
           placeholder = "Search apps…"
           hint = "Search apps"
           width = 200
@@ -576,7 +577,11 @@ form MainWindow:
     let query = self.searchEdit.text
     let visibleRows = filterRows(self.allRows, effectiveFilter, query)
     let reorderOk = canReorder(effectiveFilter, query)
-    let emptyMsg = emptyListMessage(self.allRows.len, onUpdates, query)
+    let hiddenMatches = visibleRows.len == 0 and effectiveFilter == lfInstalled and
+      query.strip().len > 0 and filterRows(self.allRows, lfAll, query).len > 0
+    self.libraryList.showAllBtn.visible = hiddenMatches
+    let emptyMsg = if hiddenMatches: "No installed apps match. See matching apps in All."
+                   else: emptyListMessage(self.allRows.len, onUpdates, query)
     self.libraryList.setRows(visibleRows, reorderOk, emptyMsg)
     self.syncWelcome(visibleRows.len, onUpdates, query)
     self.syncOpenAppPage()
@@ -739,6 +744,10 @@ form MainWindow:
       win.activeFilter = f
       win.rebuildRows()
 
+    self.libraryList.showAllBtn.onClick = proc(_: Control) =
+      win.headerBar.selectFilter(lfAll)
+      win.libraryList.setFocus()
+
     self.searchEdit.onChange = proc(_: Control) =
       win.rebuildRows()
 
@@ -887,8 +896,7 @@ proc configureMainWindow*(win: MainWindow, lib: Library, settings: QtIni,
         win.rebuildRows()
         key = Key(0)
       elif win.activeView == avLibrary and win.searchEdit.text.len > 0:
-        win.searchEdit.text = ""
-        win.rebuildRows()
+        win.searchEdit.clear()
         key = Key(0)
   win.onClose = proc(sender: Form, action: var CloseAction) =
     win.stopBackgroundWork()

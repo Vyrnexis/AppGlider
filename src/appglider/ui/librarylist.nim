@@ -33,6 +33,7 @@ type
     rows*: seq[RowItem]
     reorderable*: bool
     emptyMessage*: string
+    showAllBtn*: Button
     iconPathFn*: proc(app: App): string
     vScroll: ScrollBar
     scrollY: float32
@@ -78,6 +79,8 @@ proc initLibraryList*(l: LibraryList, owner: Component = nil) =
   l.emptyMessage = "Your library is empty."
   l.iconCache = initTable[string, Image]()
   l.iconTried = initHashSet[string]()
+  l.showAllBtn = newButton(l, "Show in All")
+  l.showAllBtn.visible = false
   l.setBounds(0, 0, 500, 300)
   l.vScroll = newScrollBar(l, sbVertical)
   l.vScroll.align = alRight
@@ -262,6 +265,8 @@ method clippedHint*(l: LibraryList, local: PointF, keyboard: bool
 
 method doResize*(l: LibraryList) =
   procCall doResize(Container(l))
+  if l.showAllBtn != nil:
+    l.showAllBtn.setBounds((l.width - 120) / 2, l.height / 2 + 4, 120, 34)
   l.syncScrollbar()
 
 method doMouseMove*(l: LibraryList, shift: ShiftState, x, y: float32) =
@@ -397,7 +402,8 @@ method paint*(l: LibraryList, c: Canvas) =
   c.pushClip(inner)
 
   if l.rows.len == 0:
-    c.textRect(l.emptyMessage, font(DefaultFamily, 14'f32), inner, at.muted, taCenter, vaCenter)
+    let messageRect = if l.showAllBtn.visible: inner.offset(0, -20) else: inner
+    c.textRect(l.emptyMessage, font(DefaultFamily, 14'f32), messageRect, at.muted, taCenter, vaCenter)
     c.popClip()
     c.strokeRoundRect(r, CardRadius, at.line, 1)
     return

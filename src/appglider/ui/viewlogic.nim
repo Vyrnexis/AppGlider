@@ -126,7 +126,7 @@ proc toolbarState*(appCount, shownRows: int, onUpdates: bool, query: string): To
   let welcome = welcomeShown(appCount)
   ToolbarState(
     search: not welcome,
-    searchEnabled: shownRows > 0 or query.strip().len > 0,
+    searchEnabled: not welcome and (not onUpdates or shownRows > 0 or query.strip().len > 0),
     filters: not welcome and not onUpdates,
     sort: not welcome and not onUpdates,
     check: not welcome)
