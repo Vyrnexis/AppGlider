@@ -777,6 +777,7 @@ suite "main window accessibility":
       check rows.len == env.lib.apps().len
       check snap.items(head).len == 2
 
+      let originalIds = list.rows.mapIt(it.app.id)
       let search = findControl(Control(win), SearchEdit)
       head.selectFilter(lfInstalled)
       check search.enabled
@@ -788,11 +789,15 @@ suite "main window accessibility":
       check snap.activateNode(snap.nodes.named("Show in All").id)
       check head.filter == lfAll and search.text == starter[0].name
       check list.rows.len > 0 and not list.showAllBtn.visible
+      check not list.reorderable
+      check head.allCount == originalIds.len and head.installedCount == 0
+      check side.totalCount == originalIds.len
       Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: win.win.id,
                                          key: Key(ord('f')), shift: {ssCtrl}))
       check search.edit.focused
       Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: win.win.id, key: keyEscape))
-      check search.text == "" and list.rows.len == rows.len
+      check search.text == "" and list.reorderable
+      check list.rows.mapIt(it.app.id) == originalIds
       snap = snapshotOf(win.a11yForms())
 
       check snap.activateNode(snap.items(side).named("Settings").id)

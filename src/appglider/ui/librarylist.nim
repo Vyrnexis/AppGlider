@@ -108,7 +108,7 @@ proc cancelPress(l: LibraryList) =
 func sameApp(l: LibraryList, rows: seq[RowItem], idx: int): bool =
   idx in 0 ..< l.rows.len and idx in 0 ..< rows.len and l.rows[idx].app.id == rows[idx].app.id
 
-proc setRows*(l: LibraryList, rows: seq[RowItem], reorderable: bool, emptyMsg: string) =
+proc setRows*(l: LibraryList, rows: sink seq[RowItem], reorderable: bool, emptyMsg: string) =
   # A drag holds row numbers: a refresh that moves its rows would reorder the wrong app.
   if l.dragActive and not (l.sameApp(rows, l.dragFromIdx) and l.sameApp(rows, l.dragOverIdx)):
     l.cancelPress()
@@ -420,7 +420,7 @@ method paint*(l: LibraryList, c: Canvas) =
   let lastVis = min(l.rows.high, int(ceil((l.scrollY + inner.h) / RowHeight)))
 
   for idx in firstVis .. lastVis:
-    let row = l.rows[idx]
+    template row: untyped = l.rows[idx]
     let (rowR, handleR, primaryR, overflowR) = l.rowGeometry(idx)
     let isHovered = idx == l.hoverRow
     let isSelected = idx == l.selectedRow and l.focusVisible
