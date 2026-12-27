@@ -169,7 +169,7 @@ suite "confirmations":
   test "force close asks first and a stopped action offers it":
     let prompt = forceClosePrompt("Krita")
     check prompt.title == "Force close Krita?"
-    check prompt.detail == "Any unsaved work in it will be lost."
+    check prompt.text == "Any unsaved work in it will be lost."
     check prompt.buttons == @["Force close", "Cancel"]
     check prompt.defaultButton == 1
     let offer = runningPrompt("Krita", closeBeforeUninstall("Krita"))
@@ -249,10 +249,10 @@ suite "roll back":
       check target == "v1.0.0"
       let prompt = rollbackPrompt(app, target)
       check prompt.title == "Roll back " & app.name & "?"
-      check prompt.text == "Go back to v1.0.0 of " & app.name &
-        "? The current version is kept, so you can switch back to it."
+      check prompt.text == "AppGlider will restore v1.0.0 and keep the current version " &
+        "so you can switch back."
       check prompt.buttons == @["Roll back", "Cancel"]
-      check prompt.checkbox == "Hold at v1.0.0 so the newer version isn't offered again"
+      check prompt.checkbox == "Hold updates at the restored version"
       check prompt.checked
 
   test "an app that cannot be held, or is held already, has no checkbox":

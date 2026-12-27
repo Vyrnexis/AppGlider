@@ -11,7 +11,7 @@ const
   AskRowWidth = 520'f32  ## wider button rows are stacked instead
 
 form AskForm:
-  ## A `Prompt` as a window: warning icon, text, optional checkbox and named buttons.
+  ## Running apps can need several wide Force close buttons. TaskDialog has one row.
   borderStyle = bsSingle
   position = poScreenCenter
   var chosen: int
@@ -25,8 +25,6 @@ form AskForm:
     autoSize = false
     wordWrap = true
     layout = vaTop
-  CheckBox tick:
-    visible = false
   proc addChoice(self: AskForm, index: int, text: string, prompt: Prompt) =
     let button = newButton(self, text)
     button.tag = index
@@ -43,9 +41,6 @@ form AskForm:
     self.chosen = prompt.escapeButton
     self.msg.caption =
       if prompt.detail.len > 0: prompt.text & "\n\n" & prompt.detail else: prompt.text
-    self.tick.visible = prompt.checkbox.len > 0
-    self.tick.caption = prompt.checkbox
-    self.tick.checked = prompt.checked
     for i, text in prompt.buttons:
       self.addChoice(i, text, prompt)
   proc fit(self: AskForm) =
@@ -63,18 +58,12 @@ form AskForm:
     var textH = 20'f32
     if self.canMeasure:
       textH = ceil(self.msg.measure(self.msg.caption, self.msg.font, textW).h)
-    var tickW = 0'f32
-    if self.tick.visible:
-      tickW = self.textWidth(self.tick.caption, self.tick.font) + 32
-    let bodyW = max(AskIcon + 16 + max(textW, tickW), if stacked: widest else: rowW)
+    let bodyW = max(AskIcon + 16 + textW, if stacked: widest else: rowW)
     let w = bodyW + 2 * AskPad
     let left = AskPad + AskIcon + 16
     self.iconBox.setBounds(AskPad, AskPad, AskIcon, AskIcon)
     self.msg.setBounds(left, AskPad, textW, textH)
     var y = AskPad + max(AskIcon, textH)
-    if self.tick.visible:
-      self.tick.setBounds(left, y + 12, tickW, 22)
-      y += 34
     y += 20
     if stacked:
       for b in self.buttonList:
@@ -90,18 +79,33 @@ form AskForm:
     self.setBounds(self.left, self.top, w, y + AskPad - 4)
   onShow: AskForm(sender).fit()
 
-proc ask(prompt: Prompt): tuple[button: int, ticked: bool] =
-  ## Shows `prompt` modally; the button pressed (the escape one when the dialog is
-  ## closed) and whether the checkbox was ticked.
+proc askRunning(prompt: Prompt): int =
   let dlg = newAskForm()
   if gActiveWindow != nil: dlg.icon = gActiveWindow.icon
   dlg.setup(prompt)
   try:
     discard dlg.showModal()
-    result = (button: dlg.chosen,
-              ticked: prompt.checkbox.len > 0 and dlg.tick.checked)
+    result = dlg.chosen
   finally:
     dlg.freeWindow()
+
+proc askConfirmation*(prompt: Prompt): tuple[button: int, ticked: bool] =
+  ## Only the named action confirms. Dismissal discards the checkbox state.
+  let dlg = newTaskDialog()
+  dlg.caption = prompt.title
+  # TaskDialog labels interpret ampersands in app names and paths as mnemonics.
+  dlg.title = prompt.title.replace("&", "&&")
+  dlg.text = prompt.text.replace("&", "&&")
+  dlg.mainIcon = tdiWarning
+  dlg.buttons = @[prompt.buttons[0]]
+  dlg.commonButtons = {mbCancel}
+  # No custom default makes the first common button (Cancel) the default.
+  dlg.defaultButton = -1
+  dlg.verificationText = prompt.checkbox
+  dlg.verificationChecked = prompt.checkbox.len > 0 and prompt.checked
+  if dlg.execute() and dlg.buttonIndex == 0:
+    return (0, prompt.checkbox.len > 0 and dlg.verificationChecked)
+  result = (prompt.escapeButton, false)
 
 form OrphansForm:
   ## Lists unrecognised entries in library.json so the user can choose which to forget.
@@ -229,7 +233,7 @@ proc askForceClose(win: MainWindow, app: App) =
   ## seconds), so it also works while a task holds the work slot. One at a time.
   if win.windowGone or win.lib == nil or win.forceRunning: return
   let prompt = forceClosePrompt(app.name)
-  if not prompt.accepted(ask(prompt).button) or win.windowGone or win.forceRunning: return
+  if not prompt.accepted(askConfirmation(prompt).button) or win.windowGone or win.forceRunning: return
   if win.forceStarted:
     joinThread(win.forceThread)  # it has posted its answer
     win.forceStarted = false
@@ -245,13 +249,13 @@ proc offerForceClose(win: MainWindow, appId, message: string) =
   let row = win.findRowById(appId)
   if row.isNone: return
   let app = row.get.app
-  if ask(runningPrompt(app.name, message)).button == 1:
+  if askRunning(runningPrompt(app.name, message)) == 1:
     win.askForceClose(app)
 
 proc offerForceCloseSkipped(win: MainWindow, skipped: seq[App]) =
   ## Update all skipped running apps: list them, with a Force close… button for each.
   if win.windowGone or skipped.len == 0: return
-  let choice = ask(skippedPrompt(skipped)).button
+  let choice = askRunning(skippedPrompt(skipped))
   if choice > 0:
     win.askForceClose(skipped[choice - 1])
 
@@ -277,7 +281,7 @@ proc startAction(win: MainWindow, kind: WorkKind, app: App) =
       return
     let target = rollbackTarget(row.installed)
     let prompt = rollbackPrompt(current, target)
-    let answer = ask(prompt)
+    let answer = askConfirmation(prompt)
     if prompt.accepted(answer.button):
       win.runAction(kind, current, hold = answer.ticked, target = target)
   of wkUninstall:
@@ -285,20 +289,20 @@ proc startAction(win: MainWindow, kind: WorkKind, app: App) =
       win.offerForceClose(current.id, closeBeforeUninstall(current.name))
       return
     let prompt = uninstallPrompt(current)
-    let answer = ask(prompt)
+    let answer = askConfirmation(prompt)
     if prompt.accepted(answer.button):
       win.runAction(kind, current, alsoRemove = answer.ticked)
   of wkForgetMissing:
     let missing = win.statusMap.getOrDefault(current.id).missing
     if missing.isNone: return
     let prompt = forgetPrompt(current, missing.get.path)
-    let answer = ask(prompt)
+    let answer = askConfirmation(prompt)
     if prompt.accepted(answer.button):
       win.runAction(kind, current, alsoRemove = answer.ticked)
   of wkRemoveRepo:
     if removalKind(row) != rakRemoveFromLibrary: return
     let prompt = removePrompt(current)
-    if prompt.accepted(ask(prompt).button):
+    if prompt.accepted(askConfirmation(prompt).button):
       win.runAction(kind, current)
   else:
     discard
@@ -307,7 +311,7 @@ proc sortAlphabetically(win: MainWindow) =
   ## Replaces the user's own order with A–Z, after asking.
   if win.allApps.len < 2: return
   let prompt = sortPrompt()
-  if not prompt.accepted(ask(prompt).button) or win.windowGone: return
+  if not prompt.accepted(askConfirmation(prompt).button) or win.windowGone: return
   win.customOrderIds = alphabeticalOrder(win.allApps)
   setCustomOrder(win.settings, win.customOrderIds)
   win.saveSettingsSafe()

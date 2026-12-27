@@ -5,7 +5,7 @@ import std/[importutils, json, options, os, sequtils, strutils, unittest]
 import nimvcl
 import appglider/core/[catalog, qtini]
 import appglider/install/[launchoptions, library, records]
-import appglider/ui/[a11y, addpage, addrules, apppage, appstatus, banners, filterheader, librarylist,
+import appglider/ui/[a11y, actionrules, addpage, addrules, apppage, appstatus, banners, filterheader, librarylist,
                      librarywindow, notes, selfrules, settingspage, sidebar, theme, viewlogic]
 import ./[fakegithub, helpers, libfixture]
 
@@ -488,6 +488,50 @@ suite "settings, app and add page accessibility":
 suite "keyboard access":
   proc press(form: Form, key: Key) =
     Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: form.win.id, key: key))
+
+  template duringConfirmation(body: untyped) =
+    Application.queue(proc() {.closure, gcsafe.} =
+      {.cast(gcsafe).}:
+        let dialog {.inject.} = TaskDlgForm(modalForm())
+        body)
+
+  test "Enter, Escape and closing the window cancel confirmations":
+    withForm form:
+      let prompt = rollbackPrompt(starter[0], "v1.0")
+      duringConfirmation:
+        check dialog.caption == prompt.title
+        check dialog.activeControl == Control(dialog.commonButtonList[0])
+        check dialog.verifyCheck.checked
+        dialog.press(keyEnter)
+      check askConfirmation(prompt) == (prompt.escapeButton, false)
+      duringConfirmation:
+        dialog.press(keyEscape)
+      check askConfirmation(prompt) == (prompt.escapeButton, false)
+      duringConfirmation:
+        dialog.close()
+      check askConfirmation(prompt) == (prompt.escapeButton, false)
+
+  test "confirmation returns only the visible checkbox choice":
+    withForm form:
+      duringConfirmation:
+        check not dialog.verifyCheck.checked
+        check dialog.customButtons[0].caption == "Uninstall"
+        dialog.verifyCheck.checked = true
+        dialog.customButtons[0].click()
+      check askConfirmation(uninstallPrompt(starter[0])) == (0, true)
+      duringConfirmation:
+        check dialog.verifyCheck.checked
+        dialog.verifyCheck.checked = false
+        dialog.customButtons[0].click()
+      check askConfirmation(rollbackPrompt(starter[0], "v1.0")) == (0, false)
+      let manual = rollbackPrompt(manualApp("R&D Tool", "Sketch.AppImage"), "v1")
+      duringConfirmation:
+        check dialog.caption == manual.title
+        check snapshotOf(dialog).nodeOf(dialog).name == manual.title
+        check displayText(dialog.titleLbl.caption) == manual.title
+        check not dialog.verifyCheck.visible
+        dialog.customButtons[0].click()
+      check askConfirmation(manual) == (0, false)
 
   test "a row chosen with the arrow keys says what pointing at it does":
     withForm form:

@@ -6,6 +6,7 @@
 import std/[locks, math, monotimes, options, os, sets, strutils, tables, times]
 from sdl3 import openURL
 import ./toolkit
+import nimvcl/controls/taskdialog
 import ../core/[cancel, catalog, catalogfile, preferences, qtini]
 import ../github/[assets, download, http, icons, releaseinfo, status]
 import ../install/[appimage, hooks, launchoptions, library, linking, manual, place,
